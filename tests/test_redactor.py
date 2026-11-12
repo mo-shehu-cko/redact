@@ -100,3 +100,45 @@ def test_a_merchant_list_inside_a_src_folder_is_refused(tmp_path):
             names.write_snapshot(["Tidewater Group"], inside, hashed=False, source="x")
         assert not inside.exists()
     assert names.load_snapshot(tmp_path / "elsewhere.json")[0] is None  # absent, not refused
+
+
+EMAIL = (
+    "From: Lena Moss <lena.moss@tidewaterkites.example>\n"
+    "Subject: Payout query, Tidewater Kite Supplies Ltd\n\n"
+    "Hi Sam,\n\n"
+    'We trade as "Tidewater Kites" in older emails. Tidewater Kite Supplies Ltd is at 9 Harbour Road, Leeds, LS1 4DY.\n'
+)
+
+
+@pytest.mark.parametrize("merchant", ["", "Tidewater Kite Supplies Ltd"])
+def test_a_merchant_name_is_never_taken_for_a_person_and_is_redacted_in_full(merchant):
+    out = Redactor(name_model="off", vocabulary=common_words()).case(merchant=merchant).redact(EMAIL)
+    for part in ("Tidewater", "Kite", "LS1", "4DY"):
+        assert part not in out
+    assert out.count("[MERCHANT]") == 3 and "[PERSON" not in out.split("Hi")[1].split("\n", 1)[1]
+
+
+def test_without_the_email_domain_or_a_merchant_an_unknown_company_is_left_alone():
+    # a vendor or a scheme the reader needs: only the merchant's own names are redacted as merchants
+    text = "We screen customers with Bramblefox Screening Ltd every night."
+    assert "Bramblefox Screening Ltd" in Redactor(name_model="off", vocabulary=common_words()).case().redact(text)
+
+
+def test_a_person_whose_first_word_is_not_the_merchants_stays_a_person():
+    case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Tidewater Kite Supplies Ltd")
+    out = case.redact("Please ask Zorbalek Quintavelle at Tidewater Kite Supplies Ltd.")
+    assert out == "Please ask [PERSON-1] at [MERCHANT]."
+
+
+def test_a_whole_uk_postcode_goes_when_the_model_finds_only_part_of_it():
+    from oe_redact.redactor import _with_postcode
+
+    text = "The office is at 14 Larkspur Lane, Bristol, BS1 2AB, near the river."
+    assert _with_postcode(text, "2AB", text.index("2AB")) == "BS1 2AB"
+    assert _with_postcode(text, "14 Larkspur Lane", text.index("14")) == "14 Larkspur Lane"
+
+
+@needs_model
+def test_with_the_model_no_part_of_a_postcode_is_left():
+    out = Redactor(vocabulary=common_words()).case().redact(EMAIL)
+    assert "LS1" not in out and "4DY" not in out and "Harbour Row" not in out

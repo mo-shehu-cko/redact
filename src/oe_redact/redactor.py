@@ -26,6 +26,7 @@ from oe_redact.engine import (
     CITY_EXONYMS,
     COUNTRIES,
     LEGAL_ONLY,
+    POSTCODE_RE,
     TEAM_WORDS,
     TOKEN_RE,
     Result,
@@ -230,7 +231,7 @@ class CaseRedactor:
                 rest = re.sub(r"^[\d\s,.\-/]+", "", value).strip().lower()
                 if rest and (rest in CITIES or rest in COUNTRIES or rest in CITY_EXONYMS or ascii_fold(rest) in CITIES):
                     continue  # "80331 München", "09,Abu Dhabi": a place, which stays readable
-                run.addresses.add(value)
+                run.addresses.add(_with_postcode(text, value, span.start))
                 continue
             # keep the words that read as a name: capitalised in the text, written in another script, or coined
             # words this pass capitalised; drop the rest ("mlro" in "the mlro is tunde adeyemi")
@@ -327,6 +328,19 @@ Redactor.case_class = CaseRedactor
 
 
 _ENDINGS = ("s", "es", "ed", "d", "ing", "ly", "er", "ers", "al")
+
+
+def _with_postcode(text: str, value: str, near: int) -> str:
+    """An address the model found, widened to the whole UK postcode it's part of, so "2AB" of "BS1 2AB" doesn't
+    leave "BS1" behind."""
+    at = text.find(value, max(0, near - 2))
+    if at < 0:
+        return value
+    start, end = at, at + len(value)
+    for m in POSTCODE_RE.finditer(text, max(0, start - 10), min(len(text), end + 10)):
+        if m.start() < end and start < m.end():
+            start, end = min(start, m.start()), max(end, m.end())
+    return text[start:end]
 
 
 def known_word(word: str, vocabulary: frozenset[str]) -> bool:

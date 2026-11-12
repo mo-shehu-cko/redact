@@ -822,6 +822,11 @@ DAYS_AND_LEADERS = {"am", "pm", "on", "at", "wrote", "from", "to", "cc", "sent"}
 CAP_RUN_RE = re.compile(r"\b[A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+)*\b")
 SINGLE_CAP_RE = re.compile(r"\b[A-Z][a-z]+\b")
 TOKEN_RE = re.compile(r"\[[A-Z]+(?:-\d+)?\]")
+# a capitalised company name with a legal ending: "Northstar Bicycle Works Ltd", "NORTHSTAR CYCLES LIMITED"
+COMPANY_RE = re.compile(
+    r"\b(?:[A-Z][\w&'’-]*[ \t]+){1,5}"
+    r"(?:Ltd|LTD|Limited|LIMITED|LLC|Inc|INC|Plc|PLC|GmbH|GMBH|Corp|LLP|Pty Ltd|AG|BV|NV)\b\.?"
+)
 
 
 def luhn_ok(digits):
@@ -937,6 +942,8 @@ class Run:
         key = key.lower()
         if key.startswith("name:") and not explicit and not_person(key[5:], self.keep):
             return None
+        if key.startswith("name:") and not explicit and self._merchant_named(names):
+            return None
         if key not in self.people and key.startswith("name:"):
             existing = self.find_existing(key[5:])
             if existing:
@@ -959,6 +966,46 @@ class Run:
                 self.person_names[tok].add(n)
                 (self.cased_terms if plain_name(n) else self.private_terms).add(n)
         return tok
+
+    def _merchant_named(self, names):
+        """A detected phrase that names the merchant, not a person: its first word is one of the merchant's words
+        ("Northstar Cycles" when the merchant is "Northstar Bicycle Works Ltd"), or its words run together make a
+        merchant term, such as the name in its email domain ("Northstar Cycles" for northstarcycles.example). It
+        becomes a merchant name, so it's replaced as [MERCHANT] and never as a person."""
+        terms = {t.lower() for t in self.merchant_terms}
+        for n in names:
+            words = re.findall(r"[^\W_]+", n or "")
+            if not words:
+                continue
+            first = re.search(r"[^\W_]+", n)
+            spans = self.merchant_spans(n)
+            if any(a <= first.start() < b for a, b in spans) or "".join(words).lower() in terms:
+                self.add_merchant(n.strip())
+                return True
+        return False
+
+    def company_names(self, text):
+        """A company name with a legal ending that contains one of the merchant's distinctive words, or whose first
+        word starts a glued merchant term, is the merchant too, written in full: "Northstar Bicycle Works Ltd" once
+        "Northstar" or "northstarcycles" is known, so no part of it is left."""
+        words = {
+            t.lower()
+            for t in self.merchant_terms
+            if " " not in t and len(t) >= 4 and t.lower() not in GENERIC_COMPANY_WORDS
+        }
+        if not words:
+            return
+        # a name whose words run together make a glued merchant term: "Tidewater Kites" for tidewaterkites.example
+        for m in TITLE_SEQ_RE.finditer(text):
+            if m.group(0).replace(" ", "").replace("\t", "").lower() in words:
+                self.add_merchant(m.group(0))
+        for m in COMPANY_RE.finditer(text):
+            phrase = m.group(0).strip()
+            parts = [w.lower() for w in re.findall(r"[^\W_]+", phrase)]
+            # or its first word starts a glued merchant term, such as an email domain's ("northstarcycles")
+            glued = len(parts[0]) >= 5 and any(t.startswith(parts[0]) and t != parts[0] for t in words)
+            if (glued or any(w in words for w in parts)) and phrase not in self.merchant_terms:
+                self.add_merchant(phrase)
 
     def register_address(self, addr, display=""):
         if canon_addr(addr) in self.keep:  # a shared mailbox the user listed stays readable
@@ -1018,6 +1065,7 @@ class Run:
                     if 1 <= len(s.split()) <= 4 and all(w[:1].isupper() for w in s.split()) and not EMAIL_RE.search(s):
                         self.person("name:" + s.lower(), [s])
                         break
+        self.company_names(text)
 
 
 _WORDS: frozenset[str] | None = None
