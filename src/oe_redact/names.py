@@ -177,12 +177,10 @@ def build_index(names: list[str], key: bytes | None = None) -> NameIndex:
     return index
 
 
-PACKAGE_DIR = Path(__file__).resolve().parents[1]
-
-
 def _inside_package(path: Path) -> bool:
-    """True for a path under the src/ folder oe_redact sits in, where a build would pack it into an image."""
-    return PACKAGE_DIR in path.resolve().parents
+    """True for a path under a project's src/ folder (one with a pyproject.toml beside it), such as PACT's or this
+    package's, where a build would pack it into the image."""
+    return any(p.name == "src" and (p.parent / "pyproject.toml").is_file() for p in path.resolve().parents)
 
 
 def write_snapshot(names: list[str], path: Path, hashed: bool, source: str) -> dict:

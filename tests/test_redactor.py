@@ -84,3 +84,19 @@ def test_with_the_model_and_a_vocabulary_it_finds_people_nobody_listed():
     out = Redactor(vocabulary=common_words()).case().redact(SOP)
     for original in ("Tunde", "Adeyemi", "Grace", "Mensah"):
         assert original not in out
+
+
+def test_a_merchant_list_inside_a_src_folder_is_refused(tmp_path):
+    from pathlib import Path
+
+    import oe_redact
+    from oe_redact import names
+
+    for inside in (Path(oe_redact.__file__).parent / "merchants.json", tmp_path / "app" / "src" / "m.json"):
+        (tmp_path / "app" / "src").mkdir(parents=True, exist_ok=True)
+        (tmp_path / "app" / "pyproject.toml").write_text("")
+        assert names.load_snapshot(inside)[0] is None
+        with pytest.raises(ValueError, match="inside src/"):
+            names.write_snapshot(["Tidewater Group"], inside, hashed=False, source="x")
+        assert not inside.exists()
+    assert names.load_snapshot(tmp_path / "elsewhere.json")[0] is None  # absent, not refused

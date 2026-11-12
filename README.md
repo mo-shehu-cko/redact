@@ -11,8 +11,8 @@ from oe_redact.engine import common_words
 redactor = Redactor(vocabulary=common_words())  # one per process
 case = redactor.case(merchant="Quokka Wren Payments Ltd", people="Amara Okafor")  # one per case or document set
 out = case.redact(text, source="sop-12")  # a str with tokens such as [PERSON-1], [MERCHANT], [PHONE]
-out.report.counts      # what it replaced, by kind
-out.report.suspected   # name-like phrases it left in and couldn't classify
+out.report.counts  # what it replaced, by kind
+out.report.suspected  # name-like phrases it left in and couldn't classify
 ```
 
 - Within one case, the same person gets the same token in every text. Tokens never carry from one case to the next. The map from tokens to originals stays in memory and isn't returned.
