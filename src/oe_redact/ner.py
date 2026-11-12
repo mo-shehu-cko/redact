@@ -67,7 +67,8 @@ ONNX_SHA256 = {
 EXPORT_TOOLS = ("torch==2.15.0", "transformers==5.22.2", "onnx==1.23.2", "onnxscript==0.7.2", "numpy==2.5.4")
 RUNTIME_FILES = ("config.json", "tokenizer.json", "model.onnx", "model.onnx.data")
 MIN_SCORE = 0.5
-CHUNK_CHARS = 1200  # well under the model's 512 tokens, split at line ends so offsets stay exact
+CHUNK_CHARS = 1200  # about 300 tokens of prose, split at line ends so offsets stay exact
+MAX_TOKENS = 500  # the model reads 512 positions with <s> and </s>; a denser chunk (compact JSON, IDs) is cut again
 HOUSE_NUMBER_RE = re.compile(r"\b\d{1,5}[A-Za-z]?,?\s*$")
 
 
@@ -120,9 +121,26 @@ class NameModel:
                 cls._loaded = cls(_build_pipeline(model_dir()))
             return cls._loaded
 
+    def _pieces(self, text: str):
+        """`_chunks`, with any chunk longer than MAX_TOKENS for the tokenizer cut again, at the last space or line end
+        before the limit (or at the limit itself, in a long run with no spaces)."""
+        offsets = getattr(self._pipe, "token_offsets", None)
+        for offset, chunk in _chunks(text):
+            while chunk:
+                toks = offsets(chunk) if offsets else []
+                if len(toks) <= MAX_TOKENS:
+                    yield offset, chunk
+                    break
+                limit = toks[MAX_TOKENS][0]
+                cut = max(chunk.rfind("\n", 0, limit), chunk.rfind(" ", 0, limit)) + 1
+                if cut < limit // 2:
+                    cut = limit
+                yield offset, chunk[:cut]
+                offset, chunk = offset + cut, chunk[cut:]
+
     def spans(self, text: str) -> list[Span]:
         out: list[Span] = []
-        for offset, chunk in _chunks(text):
+        for offset, chunk in self._pieces(text):
             raw = [e for e in self._pipe(chunk) if float(e["score"]) >= MIN_SCORE]
             for e in _merge(raw):
                 start, end = offset + e["start"], offset + e["end"]
@@ -139,7 +157,7 @@ class NameModel:
         """The organisation names the model finds, as "org" spans: for guessing whose document it is, never for
         redaction (merchants are redacted from the case records and the merchant list)."""
         out: list[Span] = []
-        for offset, chunk in _chunks(text):
+        for offset, chunk in self._pieces(text):
             raw = [e for e in self._pipe(chunk) if float(e["score"]) >= MIN_SCORE]
             for e in _merge(raw):
                 if e["entity_group"] == "ORG":
@@ -168,6 +186,10 @@ class _OnnxPipe:
         self._session = ort.InferenceSession(str(path / "model.onnx"), opts, providers=["CPUExecutionProvider"])
         config = json.loads((path / "config.json").read_text())
         self._labels = {int(k): v for k, v in config["id2label"].items()}
+
+    def token_offsets(self, text: str) -> list[tuple[int, int]]:
+        """Each token's character span in `text`, without <s> and </s>."""
+        return [(a, b) for a, b in self._tok.encode(text).offsets if a != b]
 
     def __call__(self, text: str) -> list[dict]:
         np = self._np

@@ -67,3 +67,25 @@ def test_the_model_folder_is_oe_ner_model_then_pact_ner_model_then_the_default(t
     assert ner.model_dir() == tmp_path / "pact"
     monkeypatch.setenv("OE_NER_MODEL", str(tmp_path / "oe"))
     assert ner.model_dir() == tmp_path / "oe"
+
+
+class _CharPipe:
+    """Stands in for the ONNX pipeline: one token per character, and no entities."""
+
+    def token_offsets(self, text):
+        return [(i, i + 1) for i in range(len(text))]
+
+    def __call__(self, text):
+        assert len(text) <= ner.MAX_TOKENS
+        return []
+
+
+def test_a_chunk_with_too_many_tokens_is_cut_again_and_offsets_cover_the_text():
+    model = ner.NameModel.__new__(ner.NameModel)
+    model._pipe = _CharPipe()
+    text = ("word " * 150 + "\n") * 3 + "x" * 1300
+    pieces = list(model._pieces(text))
+    assert all(len(chunk) <= ner.MAX_TOKENS for _, chunk in pieces)
+    assert "".join(chunk for _, chunk in pieces) == text
+    assert all(text[o : o + len(c)] == c for o, c in pieces)
+    assert model.spans(text) == []

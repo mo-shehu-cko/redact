@@ -142,3 +142,19 @@ def test_a_whole_uk_postcode_goes_when_the_model_finds_only_part_of_it():
 def test_with_the_model_no_part_of_a_postcode_is_left():
     out = Redactor(vocabulary=common_words()).case().redact(EMAIL)
     assert "LS1" not in out and "4DY" not in out and "Harbour Row" not in out
+
+
+def test_a_bracket_the_phone_number_does_not_close_is_kept():
+    case = Redactor(name_model="off").case(people="Kemi Adeyemi")
+    out = case.redact("Call Kemi Adeyemi (07700 900123) or (020) 7946 0123.")
+    assert out == "Call [PERSON-1] ([PHONE]) or [PHONE]."
+
+
+@needs_model
+def test_dense_text_over_the_models_token_limit_is_redacted():
+    import json
+
+    graph = {f"k{i}": [f"n{i}", i, {"a": i, "b": "x"}] for i in range(400)}
+    graph["k7"] = "Ask Tunde Adeyemi"
+    out = Redactor(vocabulary=common_words()).case().redact(json.dumps(graph, separators=(",", ":")))
+    assert "Tunde" not in out and "Adeyemi" not in out

@@ -1470,6 +1470,15 @@ def sub_count(pattern, repl, text, run, label, flags=0):
 DECIMAL_RE = re.compile(r"\d+\.\d+")
 
 
+def _phone_token(m):
+    """[PHONE] for a phone number. An opening bracket the number doesn't close, as in "Kemi (07700 900123)", is
+    kept, so the text's own bracket isn't lost; one it closes, as in "(020) 7946 0123", is part of the number."""
+    s = m.group(0)
+    if not _phone_like(s):
+        return s
+    return "([PHONE]" if s.startswith("(") and s.count("(") > s.count(")") else "[PHONE]"
+
+
 def _phone_like(s):
     """Nine digits or more, and not a plain decimal such as 535.7142857142857 (a computed figure)."""
     return sum(c.isdigit() for c in s) >= 9 and not DECIMAL_RE.fullmatch(s)
@@ -1586,7 +1595,7 @@ def redact_text(text, run):
     text = CARD_RE.sub(card, text)
     text = sub_count(CASEREF_RE, lambda m: run.case_token(m.group(0)), text, run, "case_ref")
     text = sub_count(SPELLED_PHONE_RE, "[PHONE]", text, run, "phone")
-    text = sub_count(PHONE_RE, lambda m: "[PHONE]" if _phone_like(m.group(0)) else m.group(0), text, run, "phone")
+    text = sub_count(PHONE_RE, _phone_token, text, run, "phone")
     text = sub_count(PHONE_CUE_RE, lambda m: m.group(0)[: m.start(1) - m.start(0)] + "[PHONE]", text, run, "phone")
     text = sub_count(
         LONGNUM_RE,
