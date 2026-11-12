@@ -1,0 +1,86 @@
+"""The redactor as another app uses it: no merchant index, no app vocabulary, and nothing from PACT. Every name here
+is invented."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+
+import pytest
+
+from oe_redact import CaseRedactor, Redacted, Redactor, ner
+from oe_redact.engine import common_words, name_words
+
+needs_model = pytest.mark.skipif(not ner.ready(), reason="the name model isn't on this machine")
+
+SOP = (
+    "Step 3: email the payout file to amara.okafor@quokkawren.example and copy Tunde Adeyemi.\n"
+    "If the merchant hasn't replied in two days, call +44 20 7946 0123 and ask for Grace Mensah."
+)
+
+
+def test_importing_the_package_loads_nothing_from_pact():
+    code = (
+        "import sys, oe_redact, oe_redact.files, oe_redact.ner\nprint(any(m.startswith('pact') for m in sys.modules))"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "False"
+
+
+def test_the_word_lists_come_with_the_package():
+    assert len(common_words()) > 100_000
+    assert "grace" in name_words() and "grace" not in common_words()
+
+
+def test_redact_without_a_merchant_index_or_vocabulary():
+    case = Redactor(name_model="off").case(people="Tunde Adeyemi\nGrace Mensah")
+    out = case.redact(SOP, source="sop-3")
+    assert isinstance(out, Redacted)
+    for original in ("amara.okafor", "Tunde", "Adeyemi", "Grace", "Mensah", "7946"):
+        assert original not in out
+    assert "Step 3: email the payout file" in out
+    assert out.report.source == "sop-3" and out.report.counts
+
+
+def test_the_same_person_gets_the_same_token_within_a_case_and_not_across_cases():
+    first = Redactor(name_model="off").case(people="Tunde Adeyemi")
+    a = first.redact("Ask Tunde Adeyemi.")
+    b = first.redact("Tunde Adeyemi signed it off.")
+    assert a == "Ask [PERSON-1]." and b == "[PERSON-1] signed it off."
+    other = Redactor(name_model="off").case(people="Kwame Asante\nTunde Adeyemi")
+    assert other.redact("Tunde Adeyemi signed it off.") == "[PERSON-2] signed it off."
+
+
+def test_a_merchant_named_for_the_case_is_redacted():
+    case = Redactor(name_model="off").case(merchant="Quokka Wren Payments Ltd")
+    out = case.redact("Quokka Wren Payments Ltd pays out.")
+    assert "Quokka" not in out and "[MERCHANT]" in out
+
+
+def test_an_app_can_add_its_own_case_class():
+    class Mine(CaseRedactor):
+        pass
+
+    class MyRedactor(Redactor):
+        case_class = Mine
+
+    assert isinstance(MyRedactor(name_model="off").case(), Mine)
+    assert type(Redactor(name_model="off").case()) is CaseRedactor
+
+
+def test_without_the_model_a_required_redactor_refuses(monkeypatch):
+    def missing():
+        raise ner.NameModelMissing("not here")
+
+    monkeypatch.setattr(ner.NameModel, "_loaded", None)
+    monkeypatch.setattr(ner.NameModel, "load", classmethod(lambda cls: missing()))
+    with pytest.raises(ner.NameModelMissing):
+        Redactor().case()
+
+
+@needs_model
+def test_with_the_model_and_a_vocabulary_it_finds_people_nobody_listed():
+    # without a vocabulary the model alone left "Tunde" of "Tunde Adeyemi" in this text (12 Nov): pass one
+    out = Redactor(vocabulary=common_words()).case().redact(SOP)
+    for original in ("Tunde", "Adeyemi", "Grace", "Mensah"):
+        assert original not in out

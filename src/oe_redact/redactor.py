@@ -1,0 +1,350 @@
+"""Redaction before text goes to a model.
+
+One `Redactor` holds what every case shares: the merchant index, the names and leave-alone lists, the vocabulary and
+strict mode. For each case it hands out a `CaseRedactor` with `case()`, which is only the case's token map, so it costs
+almost nothing. Every document of the case (an email thread, an export, a pasted note, an SOP) goes through that case's
+`redact()`, and the same person or reference gets the same token in all of them, so a model reading two documents can
+still tell they mention the same person. Tokens never carry from one case to the next. The token map lives in memory
+for the life of the object and is never written anywhere.
+
+`redact()` fails closed: if the read-back finds something the engine knows it should have replaced, it raises
+`RedactionRefused` and returns nothing. Name-like phrases the engine can't classify are not a refusal; they are
+reported in `Redacted.report.suspected`, and `strict=True` turns them into one.
+
+An app adds its own layer by subclassing: PACT's `pact.redact.intake` sets `Redactor.case_class` to a `CaseRedactor`
+that also redacts its judge evidence, and builds its default redactor with its own vocabulary."""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from oe_redact.engine import (
+    CITIES,
+    CITY_EXONYMS,
+    COUNTRIES,
+    LEGAL_ONLY,
+    TEAM_WORDS,
+    TOKEN_RE,
+    Result,
+    Run,
+    ascii_fold,
+    name_words,
+    names_from_lines,
+    normalise,
+    read_back,
+    redact_text,
+    residual_candidates,
+)
+from oe_redact.engine import known_word as engine_known
+
+# letters written one at a time, "O L U W A S E U N  A D E L E K E", as in a scan's text layer
+SPACED_LETTERS_RE = re.compile(r"(?<![^\W\d_])[^\W\d_](?: {1,2}[^\W\d_]){4,}(?![^\W\d_])")
+
+
+class RedactionRefused(Exception):
+    """The read-back found text that should have been replaced. Nothing is returned."""
+
+    def __init__(self, source: str, problems: dict[str, int]):
+        self.source = source
+        self.problems = problems
+        kinds = ", ".join(f"{k}: {n}" for k, n in sorted(problems.items()))
+        super().__init__(f"Redaction of {source or 'the text'} failed its read-back ({kinds}); nothing was released.")
+
+
+@dataclass(frozen=True)
+class Report:
+    """What happened to one document. Counts only, never the original text."""
+
+    source: str
+    counts: dict[str, int]
+    suspected: dict[str, int] = field(default_factory=dict)  # phrase -> occurrences, left in the text
+
+    @property
+    def clean(self) -> bool:
+        return not self.suspected
+
+
+class Redacted(str):
+    """Text that went through `CaseRedactor.redact`. The only way to make one is that method."""
+
+    report: Report
+
+    def __new__(cls, text: str, report: Report):
+        obj = super().__new__(cls, text)
+        obj.report = report
+        return obj
+
+
+NAME_FIELD_RE = re.compile(
+    r"(?i)\b(?:full name|first name|last name|surname|given name|name of (?:the )?(?:mlro|director|owner|ubo|"
+    r"signatory|contact|person|officer|individual|employee|representative)|contact (?:name|person)|"
+    r"(?:mlro|director|ubo|signatory|representative|officer)(?:'s)? name)\b"
+)
+
+
+@dataclass(frozen=True)
+class RedactedDocument:
+    name: str
+    kind: str
+    segments: list[tuple[str, str]]  # (location, text), both redacted
+    reports: list[Report]
+    skipped: str = ""
+
+    @property
+    def text(self) -> str:
+        return "\n\n".join(f"[{where}]\n{text}" if where else text for where, text in self.segments)
+
+
+class Redactor:
+    """The shared settings every case goes through. Make one and call `case()` for each case.
+
+    `names`, `keep`: one per line, for every case (a plain line is a person, `merchant: Name` a company). `strict`:
+    refuse when name-like phrases are left. `global_index`: a `NameIndex` of every known merchant (`oe_redact.names`),
+    or None. `places`: also redact city names. `name_model`: "required" runs the local multilingual name model
+    (`oe_redact.ner`) on every text and refuses to redact without it; "off" skips it (tests, and PACT's localhost
+    /redact page). `vocabulary`: words the app itself uses, such as PACT's `master_vocabulary()`; a capitalised phrase
+    of two or more words that no other layer explained and that isn't made of these words is redacted as a person. None
+    turns that rule off."""
+
+    case_class: type[CaseRedactor]  # CaseRedactor, set below; an app's subclass can set its own
+
+    def __init__(
+        self,
+        *,
+        names: str = "",
+        keep: str = "",
+        strict: bool = False,
+        global_index=None,
+        places: bool = False,
+        name_model: str = "required",
+        vocabulary: frozenset[str] | None = None,
+    ):
+        if name_model not in ("required", "off"):
+            raise ValueError(f"name_model is required or off, not {name_model!r}")
+        self.names, self.keep, self.strict, self.global_index = names, keep, strict, global_index
+        self.places, self.name_model, self.vocabulary = places, name_model, vocabulary
+
+    def case(self, *, merchant: str = "", people: str = "") -> CaseRedactor:
+        """A fresh token map for one case, on these shared settings. `merchant` is the case's own merchant, as the
+        case record names it (Salesforce account, folder), so it's always redacted. `people` adds names the record
+        holds. Tokens never carry from one case to another."""
+        names = "\n".join(x for x in (self.names, f"merchant: {merchant}" if merchant else "", people) if x)
+        return self.case_class(
+            names=names,
+            keep=self.keep,
+            strict=self.strict,
+            global_index=self.global_index,
+            places=self.places,
+            name_model=self.name_model,
+            vocabulary=self.vocabulary,
+        )
+
+
+class CaseRedactor:
+    """One case's token map. Get one from `Redactor.case()`; building one directly is for tests."""
+
+    def __init__(
+        self,
+        *,
+        names: str = "",
+        keep: str = "",
+        strict: bool = False,
+        global_index=None,
+        places: bool = False,
+        name_model: str = "off",
+        vocabulary: frozenset[str] | None = None,
+    ):
+        """`names`: one per line; a plain line is a person and `merchant: Name` a company. `keep`: phrases to leave
+        alone. `global_index`: a `NameIndex` of every known merchant, from `oe_redact.names`, or None."""
+        self._run = Run(names_from_lines(names), names_from_lines(keep), global_index, places=places)
+        for n in self._run.pending_people:
+            self._run.person("name:" + n.lower(), [n], explicit=True)
+        self._run.pending_people = []
+        self.strict = strict
+        self.vocabulary = vocabulary
+        self._model = None
+        self._read: set[int] = set()  # hashes of texts `_detect` has read, so `prepare` then `redact` reads once
+        if name_model == "required":
+            from oe_redact.ner import NameModel
+
+            self._model = NameModel.load()  # raises NameModelMissing: no redaction without it
+
+    def _detect(self, text: str) -> None:
+        """Names and addresses the patterns can't see: the model's, then unexplained capitalised phrases."""
+        run = self._run
+        key = hash(text)
+        if key in self._read:
+            return
+        self._read.add(key)
+        # placeholders from an earlier redaction, such as [PERSON] or [MERCHANT], are blanked so no layer reads them
+        text = TOKEN_RE.sub(lambda m: " " * len(m.group(0)), text)
+        for m in SPACED_LETTERS_RE.finditer(text):
+            for piece in re.split(r" {2,}", m.group(0)):
+                word = piece.replace(" ", "")
+                low = word.lower()
+                if len(word) >= 5 and word.isalpha() and not engine_known(low) and low not in (self.vocabulary or ()):
+                    if not run.merchant_spans(word) and low not in run.keep:
+                        run.person("name:" + low, [piece])
+        if self._model is not None:
+            self._model_names(text)
+        if self.vocabulary is not None:
+            run.harvest(text)
+            kept = {w for phrase in run.keep for w in phrase.split()} | LEGAL_ONLY | {"pte"}
+            for phrase in residual_candidates(text, run):
+                words = phrase.split()
+                # a first name that is also a word ("Win", "Rose") counts as a word after the first position, so
+                # "Lucky Reel Bingo" is a brand while "Will Smith" is still checked
+                ok = [
+                    w.lower() in kept or known_word(w, self.vocabulary) or (i > 0 and w.lower() in name_words())
+                    for i, w in enumerate(words)
+                ]
+                if len(words) >= 2 and not all(ok):
+                    run.person("name:" + phrase.lower(), [phrase])
+
+    def _model_names(self, text: str) -> None:
+        """The model reads a copy the same length as the text, with two changes. Letters joined by "/" or "_"
+        ("Tunde/Adeyemi", "tunde_adeyemi") and table cells ("| Ngozi | Okonkwo-Eze |") are split by a space. A
+        lower-case word in no word list is capitalised ("ask kemi" reads as "ask Kemi"): the model goes by capitals."""
+        run = self._run
+        vocabulary = self.vocabulary or frozenset()
+        split = re.sub(r"(?<=[^\W\d_])[/_](?=[^\W\d_])|[|\t]", " ", text)
+        coined = set()
+
+        def cap(m):
+            w = m.group(0)
+            if len(w) >= 3 and not engine_known(w) and w not in vocabulary and w not in name_words():
+                coined.add(m.start())
+                return w[0].upper() + w[1:]
+            return w
+
+        cased = re.sub(r"(?<![^\W\d_])[a-z][a-z'’\-]*[a-z](?![^\W\d_])", cap, split)
+        spans = list(self._model.spans(cased))
+        for span in spans:
+            value = text[span.start : span.end].strip(" ,.;:()_/")
+            if len(value) < 2 or value.lower() in run.keep or re.fullmatch(r"(?:[A-Za-z]\.){2,}[A-Za-z]?\.?", value):
+                continue
+            if span.kind != "person":
+                rest = re.sub(r"^[\d\s,.\-/]+", "", value).strip().lower()
+                if rest and (rest in CITIES or rest in COUNTRIES or rest in CITY_EXONYMS or ascii_fold(rest) in CITIES):
+                    continue  # "80331 München", "09,Abu Dhabi": a place, which stays readable
+                run.addresses.add(value)
+                continue
+            # keep the words that read as a name: capitalised in the text, written in another script, or coined
+            # words this pass capitalised; drop the rest ("mlro" in "the mlro is tunde adeyemi")
+            base = text.index(value, span.start)
+            words = [
+                m.group(0)
+                for m in re.finditer(r"[^\s/_,;:()]+", value)
+                if m.group(0)[:1].isupper() or not m.group(0)[:1].isascii() or base + m.start() in coined
+            ]
+            words = [w for w in words if w.lower() not in run.keep]
+            if not words:
+                continue
+            whole = " ".join(words)
+            run.person("name:" + whole.lower(), [value if len(words) == len(value.split()) else whole])
+
+    def prepare(self, texts) -> None:
+        """Read every text of a case before any is redacted, so a name spotted in one document (an MLRO field) is
+        also replaced where another document mentions it first and less clearly ("ask kemi to resend")."""
+        for t in texts:
+            if t and t.strip():
+                t = normalise(t)
+                self._detect(t)
+                self._run.harvest(t)
+
+    def redact(self, text: str, *, source: str = "") -> Redacted:
+        run = self._run
+        before = Counter(run.counts)
+        text = normalise(text)
+        self._detect(text)
+        run.harvest(text)
+        output = redact_text(text, run)
+        problems = read_back(output, run)
+        if problems:
+            raise RedactionRefused(source, dict(problems))
+        suspected = {c["phrase"]: c["count"] for c in map(dict, _candidates(output, run))}
+        if suspected and self.strict:
+            raise RedactionRefused(source, {"suspected_name": sum(suspected.values())})
+        counts = {k: n - before.get(k, 0) for k, n in run.counts.items() if n - before.get(k, 0)}
+        return Redacted(output, Report(source=source, counts=counts, suspected=suspected))
+
+    def preview(self, text: str) -> Result:
+        """What `redact` would release, with the detail the /redact page shows: every replacement with its original,
+        the read-back problems and the leftover name-like phrases. Doesn't raise on a failed read-back: the page
+        shows the problems instead. For developers testing the redactor; never send its output to a model."""
+        run = self._run
+        text = normalise(text)
+        self._detect(text)
+        run.harvest(text)
+        start = len(run.trace)
+        output = redact_text(text, run)
+        candidates = residual_candidates(output, run)
+        return Result(
+            output=output,
+            counts={k: v for k, v in Counter(c for c, _, _ in run.trace[start:]).items() if v},
+            replaced=[{"category": c, "original": o, "token": t} for c, o, t in run.trace[start:]],
+            # a team or department word alone ("Finance" in a kept job title) isn't worth asking about
+            candidates=[
+                {"phrase": p, "count": n}
+                for p, n in candidates.most_common()
+                if not all(w.lower() in TEAM_WORDS for w in p.split())
+            ],
+            problems=dict(read_back(output, run)),
+            people=len(run.person_names),
+        )
+
+    def name_field(self, label: str, value: str) -> None:
+        """A short answer to a field that asks for a person (as in "Name of MLRO", "Full name") is that person."""
+        value = value.strip()
+        if label and NAME_FIELD_RE.search(label[-160:]) and 2 <= len(value) <= 80 and not re.search(r"\d|@", value):
+            words = value.split()
+            if 1 <= len(words) <= 5 and value.lower() not in self._run.keep:
+                self._run.person("name:" + value.lower(), [value])
+
+    def document(self, path: Path) -> RedactedDocument:
+        """Any file, read by `oe_redact.files` and redacted segment by segment, with this case's token map.
+        Raises `RedactionRefused` if any segment fails; a file with no text comes back with `skipped` set."""
+        from oe_redact.files import read
+
+        doc = read(path)
+        for seg in doc.segments:
+            self.name_field(seg.label, seg.text)
+        self.prepare([doc.name, *(t for seg in doc.segments for t in (seg.location, seg.text))])
+        name = str(self.redact(doc.name, source=f"{doc.name} name")) if doc.name else ""
+        segments, reports = [], []
+        for seg in doc.segments:
+            where = str(self.redact(seg.location, source="location")) if seg.location else ""
+            out = self.redact(seg.text, source=f"{name} {where}".strip())
+            segments.append((where, str(out)))
+            reports.append(out.report)
+        return RedactedDocument(name=name, kind=doc.kind, segments=segments, reports=reports, skipped=doc.skipped)
+
+
+Redactor.case_class = CaseRedactor
+
+
+_ENDINGS = ("s", "es", "ed", "d", "ing", "ly", "er", "ers", "al")
+
+
+def known_word(word: str, vocabulary: frozenset[str]) -> bool:
+    """The word, or its stem without a common English ending ("acquiring" from "acquire")."""
+    w = word.lower().strip("'’.-")
+    if w in vocabulary:
+        return True
+    for end in _ENDINGS:
+        if w.endswith(end) and len(w) - len(end) >= 3:
+            stem = w[: -len(end)]
+            if (
+                stem in vocabulary
+                or stem + "e" in vocabulary
+                or (len(stem) > 3 and stem[-1] == stem[-2] and stem[:-1] in vocabulary)
+            ):
+                return True
+    return False
+
+
+def _candidates(output: str, run: Run) -> list[dict]:
+    return [{"phrase": p, "count": n} for p, n in residual_candidates(output, run).most_common()]

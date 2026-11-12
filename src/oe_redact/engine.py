@@ -1,0 +1,1768 @@
+"""Email redaction for the /redact page: patterns, people and merchants, signatures, a read-back and a review scan.
+
+Ported from the standalone tool in the Strands spike (`redact_email.py`), which keeps the file and command-line
+version. Everything here works on text in memory: nothing is written, stored or logged. The result lists what was
+replaced so the page can show it, which makes the result as sensitive as the pasted email. It is never logged."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+
+from oe_redact.names import NameIndex, variants
+
+DATA = Path(__file__).resolve().parent / "data"
+
+GENERIC_DOMAINS = {
+    "gmail",
+    "googlemail",
+    "outlook",
+    "hotmail",
+    "live",
+    "yahoo",
+    "icloud",
+    "me",
+    "proton",
+    "protonmail",
+    "aol",
+    "msn",
+    "gmx",
+    "mail",
+    "zoho",
+    "yandex",
+    "qq",
+}
+DEFAULT_KEEP = {
+    "google drive",
+    "google",
+    "visa",
+    "mastercard",
+    "american express",
+    "amex",
+    "discover",
+    "jcb",
+    "unionpay",
+    "swift",
+    "sepa",
+    "pci",
+    "dss",
+    "aml",
+    "kyc",
+    "kyb",
+    "ofac",
+    "fca",
+    "psp",
+    "mcc",
+    "rfi",
+    "ptc",
+    "aft",
+    "checkout",
+    "checkout.com",
+    # infrastructure and payments companies: shown as written unless listed as "merchant: Name"
+    "dwolla",
+    "plaid",
+    "pathward",
+    "stripe",
+    "adyen",
+    "paypal",
+    "marqeta",
+    # fraud, KYC and screening vendors merchants name in passing
+    "sift",
+    "sift science",
+    "sumsub",
+    "scorechain",
+    "forter",
+    "ipinfo",
+    "onfido",
+    "jumio",
+    "veriff",
+    "trulioo",
+    "complyadvantage",
+    "chainalysis",
+    "elliptic",
+    "seon",
+    "sardine",
+    "unit21",
+    "pay to card",
+    "account to account",
+    "united kingdom",
+    "united states",
+    "european union",
+    "hm treasury",
+    "united nations",
+}
+OWN_DOMAINS = {"checkout.com"}
+# Tools, vendors and payments companies a merchant names in passing ("we screen with sumsub.com"). A bare mention stays
+# readable, subdomains included; an email address at one is still a person and is redacted, and so is any full URL.
+VENDOR_DOMAINS = {
+    "sumsub.com",
+    "ipinfo.io",
+    "onfido.com",
+    "jumio.com",
+    "veriff.com",
+    "trulioo.com",
+    "complyadvantage.com",
+    "refinitiv.com",
+    "lexisnexis.com",
+    "dowjones.com",
+    "chainalysis.com",
+    "elliptic.co",
+    "seon.io",
+    "sardine.ai",
+    "unit21.ai",
+    "alloy.com",
+    "withpersona.com",
+    "maxmind.com",
+    "stripe.com",
+    "adyen.com",
+    "paypal.com",
+    "plaid.com",
+    "dwolla.com",
+    "marqeta.com",
+    "pathward.com",
+    "visa.com",
+    "mastercard.com",
+    "amazonaws.com",
+    "aws.amazon.com",
+    "github.com",
+    "google.com",
+    "microsoft.com",
+}
+
+
+def readable_domain(domain, keep=()):
+    d = domain.lower()
+    return any(d == k or d.endswith("." + k) for k in OWN_DOMAINS | VENDOR_DOMAINS) or d in keep
+
+
+# Words that are never worth flagging as a suspected name: sentence openers, section labels and
+# payments vocabulary. Used only for the suspected-phrase review, never to decide what gets redacted.
+SUSPECT_IGNORE = {
+    "each",
+    "what",
+    "me",
+    "app",
+    "company",
+    "record",
+    "peer",
+    "source",
+    "native",
+    "year",
+    "at",
+    "automatically",
+    "user",
+    "registration",
+    "corporation",
+    "st",
+    "service",
+    "providers",
+    "provider",
+    "as",
+    "before",
+    "after",
+    "list",
+    "you",
+    "part",
+    "regarding",
+    "because",
+    "screenshot",
+    "enablement",
+    "communications",
+    "questionnaire",
+    "non",
+    "money",
+    "transfer",
+    "strategic",
+    "partnerships",
+    "financial",
+    "earned",
+    "wage",
+    "access",
+    "principal",
+    "agreement",
+    "specially",
+    "designated",
+    "nationals",
+    "processing",
+    "channel",
+    "client",
+    "admin",
+    "tool",
+    "mastercard",
+    "visa",
+    "direct",
+}
+COMMON_TITLE_WORDS = {
+    "activation",
+    "modified",
+    "entity",
+    "product",
+    "products",
+    "schemes",
+    "name",
+    "cash",
+    "advance",
+    "manager",
+    "analyst",
+    "director",
+    "officer",
+    "head",
+    "sales",
+    "senior",
+    "drive",
+    "mon",
+    "tue",
+    "wed",
+    "thu",
+    "fri",
+    "sat",
+    "sun",
+    "jan",
+    "feb",
+    "mar",
+    "apr",
+    "jun",
+    "jul",
+    "aug",
+    "sep",
+    "sept",
+    "oct",
+    "nov",
+    "dec",
+    "due",
+    "assigned",
+    "comments",
+    "body",
+    "task",
+    "additional",
+    "the",
+    "and",
+    "for",
+    "our",
+    "your",
+    "this",
+    "that",
+    "with",
+    "from",
+    "please",
+    "thank",
+    "thanks",
+    "dear",
+    "kind",
+    "best",
+    "regards",
+    "hello",
+    "team",
+    "funds",
+    "flow",
+    "pay",
+    "card",
+    "account",
+    "payout",
+    "payouts",
+    "customer",
+    "customers",
+    "merchant",
+    "merchants",
+    "business",
+    "policy",
+    "process",
+    "transaction",
+    "transactions",
+    "monitoring",
+    "fraud",
+    "risk",
+    "compliance",
+    "review",
+    "document",
+    "documents",
+    "question",
+    "questions",
+    "answer",
+    "answers",
+    "below",
+    "above",
+    "attached",
+    "see",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+    "subject",
+    "sent",
+    "date",
+    "wrote",
+    "original",
+    "message",
+    "scheme",
+    "bank",
+    "limited",
+    "ltd",
+    "inc",
+    "llc",
+    "plc",
+    "gmbh",
+    "sanctions",
+    "screening",
+    "onboarding",
+    "application",
+    "approval",
+    "approved",
+    "declined",
+    "status",
+    "update",
+    "request",
+    "information",
+    "details",
+}
+NOT_NAMES = {"all", "team", "everyone", "both", "there", "sir", "madam", "colleagues", "folks", "support", "n/a"}
+SIGNOFF = re.compile(
+    r"^\s*(?:kind regards|best regards|warm regards|regards|best wishes|best|thanks|thank you|many thanks|cheers|"
+    r"sincerely|yours sincerely|yours faithfully)\s*[,.!]?\s*$",
+    re.I,
+)
+HEADER_LINE = re.compile(r"^\s*(from|to|cc|bcc|sent|date|subject|reply-to)\s*:\s*(.*)$", re.I)
+QUOTE_INTRO = re.compile(r"^\s*on .{5,120} wrote:\s*$", re.I)
+
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}")
+URL_RE = re.compile(r"(?:https?://|www\.)[^\s<>\"')\]]+", re.I)
+TLDS = "com|net|org|io|co|uk|eu|de|fr|nl|ie|info|biz|app|dev|ae|sa|us|ca|au|in|sg|hk|ch|es|it|pl|se|no|dk|fi|pt|be|at"
+DOMAIN_RE = re.compile(rf"\b(?:[a-z0-9\-]+\.)+(?:{TLDS})\b", re.I)
+IBAN_RE = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b")
+SWIFT_RE = re.compile(r"(?i)\b(swift|bic)\b([\s:#\-]*)([A-Z0-9]{8,11})\b")
+CARD_RE = re.compile(r"\b\d(?:[ \-]?\d){12,18}\b")
+EIN_RE = re.compile(r"\b\d{2}-\d{7}\b")
+# spaces and tabs only, never a line break: two figures on consecutive lines are not one phone number
+PHONE_RE = re.compile(r"(?<![\w.])(?<![A-Za-z]-)\(?\+?\d[\d \t().\-]{7,}\d(?!\w)")
+VAT_RE = re.compile(r"\b[A-Z]{2}\d{8,12}\b")
+SORT_RE = re.compile(r"\b\d{2}-\d{2}-\d{2}\b")
+_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?"
+DOB_RE = re.compile(
+    r"(?i)\b(born(?:\s+on)?|dob|d\.o\.b\.?|date\s+of\s+birth|birth\s*date|geburtsdatum|date\s+de\s+naissance"
+    r"|fecha\s+de\s+nacimiento)(?![a-z])[\s:.\-]*("
+    r"\d{4}[/.\-]\d{1,2}[/.\-]\d{1,2}"
+    r"|\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}"
+    rf"|\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?{_MONTH},?\s+\d{{2,4}}"
+    rf"|{_MONTH}\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+\d{{2,4}})"
+)
+# identity documents: a passport number after its label in several languages, a UK National Insurance number, an
+# Indian PAN, a US SSN, and any ID after a national-ID label
+PASSPORT_RE = re.compile(
+    r"(?i)\b(passport|reisepass|passeport|pasaporte|passaporto|paspoort|passaporte)"
+    r"((?:\s+(?:no|number|nr|num|n°|#))?\.?[\s:#]*)((?=[A-Z0-9 ]*\d)[A-Z0-9](?: ?[A-Z0-9]){5,11})\b"
+)
+NINO_RE = re.compile(r"\b[A-Z]{2}\s?\d{2}\s?\d{2}\s?\d{2}\s?[A-D]\b")
+PAN_IN_RE = re.compile(r"\b[A-Z]{3}[PCHFATBLJG][A-Z]\d{4}[A-Z]\b")
+SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+NATIONAL_ID_RE = re.compile(
+    r"(?i)\b(national\s+id(?:entity)?(?:\s+(?:no|number|card))?|id\s+(?:no|number|card)|nric|nin|ssn|"
+    r"tax\s+id|tin|personalausweis|dni|nie|cpf|aadhaar|emirates\s+id|bvn)"
+    r"([\s.:#]*)((?=[A-Z0-9\-]*\d)[A-Z0-9][A-Z0-9\-]{5,20})\b"
+)
+# an IBAN in any case, kept only if its check digits are valid, so "gb82west12345698765432" goes and a product code
+# that happens to look like one stays
+IBAN_CUE_RE = re.compile(r"(?i)\b(iban)([\s:#\-]*)([a-z]{2}\d{2}(?:\s?[a-z0-9]{2,4}){3,8})\b")
+IBAN_ANY_RE = re.compile(r"(?i)\b[a-z]{2}\d{2}(?:\s?[a-z0-9]{4}){2,7}(?:\s?[a-z0-9]{1,4})?\b")
+
+
+def iban_ok(raw):
+    s = re.sub(r"\s", "", raw).upper()
+    if not 15 <= len(s) <= 34:
+        return False
+    digits = "".join(str(int(c, 36)) for c in s[4:] + s[:4])
+    return int(digits) % 97 == 1
+
+
+# an email written out to dodge filters: "jane dot doe at example dot com", "jane.doe[at]example[dot]com",
+# "tunde (at) quokkawren (dot) com", "tunde @ quokkawren.com"
+# Two shapes: a bracketed "at" or a spaced "@", with any dots; or a plain " at ", which only counts with a spelled
+# " dot " ("staff at checkout.com" is a sentence, "jane dot doe at example dot com" is an address)
+_AT = r"(?:\s*[\[({]\s*at\s*[\])}]\s*|\s+@\s*|\s*@\s+)"
+_DOT = r"(?:\s*[\[({]\s*dot\s*[\])}]\s*|\s+dot\s+|\.)"
+_SDOT = r"(?:\s*[\[({]\s*dot\s*[\])}]\s*|\s+dot\s+)"
+_PART = r"[a-z0-9_%+\-]+"
+SPELLED_EMAIL_RE = re.compile(
+    rf"(?i)(?<![\w.]){_PART}(?:{_DOT}{_PART})*{_AT}{_PART}(?:{_DOT}{_PART})*{_DOT}[a-z]{{2,24}}\b"
+    rf"|(?<![\w.]){_PART}(?:{_DOT}{_PART})*\s+at\s+{_PART}(?:{_DOT}{_PART})*{_SDOT}[a-z]{{2,24}}\b"
+)
+_DIGIT_WORD = r"(?:zero|oh|nought|one|two|three|four|five|six|seven|eight|nine|double|triple)"
+SPELLED_PHONE_RE = re.compile(rf"(?i)\b{_DIGIT_WORD}(?:[\s,\-]+{_DIGIT_WORD}){{6,}}\b")
+# a bare domain with a path, as in "linkedin.com/in/tunde-adeyemi-123": the path can carry a name
+PATH_URL_RE = re.compile(rf"(?i)\b(?:[a-z0-9\-]+\.)+(?:{TLDS})/[^\s<>\"')\]]+")
+TITLE_NAME_RE = re.compile(r"\b(?:Mr|Mrs|Ms|Miss|Dr)\.?\s+([A-Z][a-z'’\-]+)")
+CASEREF_RE = re.compile(r"\b0\d{7}\b")
+LONGNUM_RE = re.compile(r"(?<!\d\.)\b\d{7,}\b")  # not the fraction of a decimal
+AMOUNT_CUE_RE = re.compile(r"(?:[$€£¥]|\b(?:USD|EUR|GBP|AED|SGD|HKD|AUD|CAD|CHF|JPY|ILS)\b)\s*$", re.I)
+
+
+COUNT_NOUN_RE = re.compile(
+    r"[ \t]+(?:transactions?|txns?|payments?|orders?|customers?|users?|merchants?|items?|units?|records?|"
+    r"chargebacks?|disputes?|refunds?|payouts?|sessions?|visits?|downloads?|installs?|subscribers?|members?)\b",
+    re.I,
+)
+
+
+def identifier_number(text, start, end):
+    """A seven-plus digit run that could be an account or registration number. A round figure (four or more trailing
+    zeros, as in 2400000) or one right after a currency (USD 1250500) is an amount and stays."""
+    digits = text[start:end]
+    if COUNT_NOUN_RE.match(text, end):
+        return False
+    return not digits.endswith("0000") and not AMOUNT_CUE_RE.search(text[max(0, start - 6) : start])
+
+
+IP_RE = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
+POSTCODE_RE = re.compile(r"\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b")
+STREET_RE = re.compile(
+    r"\b\d{1,5}\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\s+(?:Street|St|Road|Rd|Avenue|Ave|Lane|Ln|Drive|Dr|Way|Square|"
+    r"Court|Place|Boulevard|Blvd)\b"
+)
+# the house number after the street, as in German, Dutch, Nordic and Polish addresses: "Hauptstrasse 17",
+# "Keizersgracht 123", "ul. Marszałkowska 10"; and "rue de la Paix 12" / "Calle Mayor 5" forms
+STREET_AFTER_RE = re.compile(
+    r"\b[A-ZÄÖÜÅØÆ][a-zäöüßåøæéè\-]+(?:strasse|straße|str\.|weg|gasse|platz|allee|ring|damm|ufer|gracht|laan|"
+    r"straat|plein|kade|gade|gatan|vägen|veien|vej)\s+\d{1,4}[a-zA-Z]?\b"
+    r"|\b(?:ul\.|rue|avenue|calle|carrer|via|viale|rua|avenida|boulevard|piazza|plaza)\s+(?:[A-Za-zÀ-ÿ'’\-]+\s+){1,4}"
+    r"\d{1,4}[a-zA-Z]?\b"
+)
+# local names of cities in CITIES, so an address match that is only a postcode and a city is left alone
+CITY_EXONYMS = {
+    "münchen",
+    "munchen",
+    "köln",
+    "koln",
+    "wien",
+    "praha",
+    "roma",
+    "milano",
+    "lisboa",
+    "firenze",
+    "napoli",
+    "torino",
+    "genève",
+    "geneve",
+    "zürich",
+    "warszawa",
+    "kraków",
+    "krakow",
+    "bruxelles",
+    "brussel",
+    "den haag",
+    "s-gravenhage",
+    "moskva",
+    "al qahirah",
+    "dubayy",
+}
+DISPLAY_NAME_RE = re.compile(r"([A-Z][\w'’\-]+(?:\s+[A-Z][\w'’\-]+){0,3})\s*<[^<>@\s]+@[^<>\s]+>")
+GREETING_RE = re.compile(
+    r"^\s*(?i:hi|hello|dear|hey)\s+(?:(?i:mr|mrs|ms|dr|miss)\.?\s+)?([A-Z][a-z'’\-]+(?:\s[A-Z][a-z'’\-]+)?)", re.M
+)
+TITLE_SEQ_RE = re.compile(r"\b[A-Z][a-z]{2,}(?:[ \t]+[A-Z][a-z]{2,})+\b")
+CITIES = {
+    "abu dhabi",
+    "abuja",
+    "accra",
+    "addis ababa",
+    "amman",
+    "amsterdam",
+    "ankara",
+    "antwerp",
+    "athens",
+    "atlanta",
+    "auckland",
+    "bangalore",
+    "bangkok",
+    "barcelona",
+    "beijing",
+    "beirut",
+    "belfast",
+    "berlin",
+    "birmingham",
+    "bogota",
+    "boston",
+    "brisbane",
+    "bristol",
+    "brussels",
+    "bucharest",
+    "budapest",
+    "buenos aires",
+    "cairo",
+    "calgary",
+    "cape town",
+    "cardiff",
+    "casablanca",
+    "chennai",
+    "chicago",
+    "cologne",
+    "colombo",
+    "copenhagen",
+    "cork",
+    "dakar",
+    "dallas",
+    "delhi",
+    "denver",
+    "dhaka",
+    "doha",
+    "dubai",
+    "dublin",
+    "dusseldorf",
+    "edinburgh",
+    "florence",
+    "frankfurt",
+    "geneva",
+    "gibraltar",
+    "glasgow",
+    "gothenburg",
+    "guangzhou",
+    "hamburg",
+    "hanoi",
+    "helsinki",
+    "hong kong",
+    "houston",
+    "hyderabad",
+    "islamabad",
+    "istanbul",
+    "jakarta",
+    "jeddah",
+    "jerusalem",
+    "johannesburg",
+    "kampala",
+    "karachi",
+    "kathmandu",
+    "kolkata",
+    "krakow",
+    "kuala lumpur",
+    "kuwait city",
+    "kyiv",
+    "lagos",
+    "lahore",
+    "las vegas",
+    "leeds",
+    "leicester",
+    "lima",
+    "limassol",
+    "lisbon",
+    "liverpool",
+    "london",
+    "los angeles",
+    "luxembourg",
+    "lyon",
+    "madrid",
+    "manama",
+    "manchester",
+    "manila",
+    "marseille",
+    "melbourne",
+    "mexico city",
+    "miami",
+    "milan",
+    "monaco",
+    "montreal",
+    "moscow",
+    "mumbai",
+    "munich",
+    "muscat",
+    "nairobi",
+    "naples",
+    "new york",
+    "newcastle",
+    "nicosia",
+    "nottingham",
+    "osaka",
+    "oslo",
+    "ottawa",
+    "paris",
+    "perth",
+    "philadelphia",
+    "porto",
+    "prague",
+    "pretoria",
+    "riga",
+    "rio de janeiro",
+    "riyadh",
+    "rome",
+    "rotterdam",
+    "san diego",
+    "san francisco",
+    "san jose",
+    "santiago",
+    "sao paulo",
+    "seattle",
+    "seoul",
+    "seville",
+    "shanghai",
+    "sharjah",
+    "sheffield",
+    "shenzhen",
+    "singapore",
+    "sofia",
+    "southampton",
+    "stockholm",
+    "stuttgart",
+    "sydney",
+    "taipei",
+    "tallinn",
+    "tehran",
+    "tel aviv",
+    "tokyo",
+    "toronto",
+    "toulouse",
+    "turin",
+    "utrecht",
+    "valencia",
+    "vancouver",
+    "vienna",
+    "vilnius",
+    "warsaw",
+    "washington dc",
+    "wellington",
+    "zurich",
+}
+COUNTRIES = {
+    "united kingdom",
+    "england",
+    "scotland",
+    "wales",
+    "ireland",
+    "united states",
+    "usa",
+    "uk",
+    "uae",
+    "france",
+    "germany",
+    "spain",
+    "italy",
+    "netherlands",
+    "nigeria",
+    "kenya",
+    "ghana",
+    "india",
+    "china",
+    "japan",
+    "canada",
+    "australia",
+    "european union",
+    "south africa",
+    "brazil",
+    "mexico",
+    "singapore",
+    "switzerland",
+    "sweden",
+    "norway",
+    "denmark",
+}
+LOCATION_CUE_RE = re.compile(
+    r"\b(?:based|located|headquartered|incorporated|registered|established|operating|operates|offices?|branch|"
+    r"resident|residing|living|lives|moved|relocated)\s+(?:in|at|to|from)\s+(?:the\s+)?"
+    r"([A-Z][a-z]+(?:[ \-][A-Z][a-z]+){0,2})"
+)
+CITY_RE = re.compile(
+    r"\b(?:"
+    + "|".join(r"\s+".join(map(re.escape, c.title().split())) for c in sorted(CITIES, key=len, reverse=True))
+    + r")\b"
+)
+TITLES = {"Mr", "Mrs", "Ms", "Miss", "Dr"}
+PHONE_CUE_RE = re.compile(
+    r"(?i)\b(?:tel|telephone|phone|mobile|mob|cell|fax|call|whatsapp|ext|extension)\b[\s.:#]*"
+    r"(\+?\d[\d \t\-()]{1,16}\d(?:[ \t]*\n[ \t]*\d[\d \t\-]{1,12}\d)?)\b"
+)
+ENTITY_ID_RE = re.compile(r"\b(?:ent|cli|pay|act|src|tok|sid|evt|wid|pro|cus|ps|sess|pi)_[A-Za-z0-9]{8,}\b")
+LABEL_PERSON_RE = re.compile(
+    r"(?im)^[ \t\u2022*\-]*(?:assigned to|case owner|owner|contact name|primary name|created by|last modified by|"
+    r"submitted by|requested by|signatory|director|ubo)[ \t]*:?[ \t]+([^\n@]{2,60}?)[ \t]*$"
+)
+_ROLES = (
+    r"mlro|money laundering reporting officer|compliance officer|compliance lead|head of compliance|"
+    r"ceo|cfo|coo|cto|chief executive|managing director|director|founder|co-founder|owner|ubo|"
+    r"beneficial owner|signatory|contact person|point of contact|nominated officer|deputy mlro"
+)
+# a word that doesn't start with a lower-case letter (an initial such as "J." counts); scripts without case pass
+_WORD = r"(?![a-zß-ÿā-ž])(?:[^\W\d_]\.|[^\W\d_]+(?:[\-'’][^\W\d_]+)*)"
+_NAME = rf"({_WORD}(?:[ \t]+{_WORD}){{0,3}})"
+# A role followed by a capitalised name, as in "Our MLRO is Tunde Adeyemi" or "Director: Amélie Durand". Any script's
+# letters count, but the first must be upper case where the script has case, so "the director is responsible" doesn't.
+ROLE_NAME_RE = re.compile(
+    rf"(?i:\b(?:{_ROLES})\b)(?:[ \t]+(?i:is|was|will be))?[ \t]*[:\-–]?[ \t]+(?=[^\W\d_])(?=\S*[A-ZÀ-ÞĀ-ſ])" + _NAME
+)
+# Words after a phrase that is usually followed by a person: "Prepared by", "Thanks to", "ask", "approver:".
+# `action_names` decides which of the words that follow are a name.
+ACTION_CUE_RE = re.compile(
+    r"(?i)\b(?:(?:prepared|signed|approved|reviewed|submitted|completed|authored|written|escalated|assigned|"
+    r"forwarded|requested|verified|checked|raised|owned|handled)[ \t]+(?:by|to)|thanks[ \t]+to|ask(?:ed)?|"
+    r"spoke[ \t]+(?:to|with)|talked[ \t]+to|chat(?:ted)?[ \t]+(?:w/|with)|call[ \t]+with|met[ \t]+with|"
+    r"(?:email|e-mail|message|note|call|reply|update|word|letter)[ \t]+from|"
+    r"approver|reviewer|preparer|contact|cc|applicant|customer|client|beneficiary|payee|cardholder|"
+    r"account[ \t]+holder|shareholder|guarantor|signer)(?![^\W\d_])[ \t:,\-]*"
+    r"((?:[^\W\d_][^\W\d_'’\-]*)(?:(?:[ \t]+|,[ \t]*|[ \t]*\n[ \t]*)[^\W\d_][^\W\d_'’\-]*){0,2})"
+)
+
+
+# a quoted name in a JSON or key=value field: "first":"Imani", last_name='Kimathi', "contact_name": "Ade Bello"
+KV_NAME_RE = re.compile(
+    r"(?i)[\"']?\b((?:first|last|given|family|middle|full|sur|fore|contact|owner|director|ubo|holder|applicant|"
+    r"customer|account_holder|beneficiary)[_ \-]?(?:name)?|surname|forename)[\"']?\s*[:=]\s*"
+    r"[\"']([^\"'\n,{}]{2,60})[\"']"
+)
+
+
+# cues only ever followed by a person, so a lone word ending the clause after one is a name: "chat w/ obi, risk ok"
+PERSON_ONLY_CUE_RE = re.compile(
+    r"(?i)^(?:spoke[ \t]+(?:to|with)|talked[ \t]+to|chat(?:ted)?[ \t]+(?:w/|with)|call[ \t]+with|met[ \t]+with|"
+    r"thanks[ \t]+to)"
+)
+_CLAUSE_WORD_RE = re.compile(r"([^\W\d_][^\W\d_'’\-]*)[ \t]*(?:[,;:.!?)]|$|\n)")
+# words that follow "spoke with" and aren't a person: pronouns, groups, and roles and parties met in a case
+_NOT_A_PERSON_AFTER_CUE = frozenset(
+    (
+        "him her them us me you it everyone someone somebody anyone nobody all both each others people this "
+        "that these those one team teams counsel procurement audit auditor regulator partner vendor supplier "
+        "bank acquirer merchant client customer agent broker lawyer solicitor accountant manager director "
+        "boss colleague staff leadership investors police"
+    ).split()
+)
+# capitalised words then a verb only a person does: "Our customer Hope Street called twice."
+PERSON_VERBS = frozenset(
+    (
+        "called phoned rang emailed e-mailed messaged texted wrote said says asked replied confirmed "
+        "complained mentioned explained told"
+    ).split()
+)
+PERSON_VERB_RE = re.compile(
+    r"((?:[A-ZÀ-Þ][^\W\d_'’\-]*(?:[\-'’][^\W\d_]+)*[ \t]+){1,3})(?=(?:"
+    + "|".join(sorted(PERSON_VERBS, key=len, reverse=True))
+    + r")\b)"
+)
+
+
+def cue_names(cue, value, keep=()):
+    """The person after an `ACTION_CUE_RE` cue: what `action_names` finds, else capitalised words followed by a
+    person's verb, else, after a cue only ever followed by a person, a lone word ending the clause."""
+    name = action_names(value, keep)
+    if name:
+        return name
+    if m := PERSON_VERB_RE.match(value):
+        words = m.group(1).split()
+        if not any(w.lower() in keep or w.lower() in NOT_NAMES or w.lower() in COUNTRIES for w in words):
+            return " ".join(words)
+    if PERSON_ONLY_CUE_RE.match(cue) and (m := _CLAUSE_WORD_RE.match(value)):
+        low = m.group(1).lower()
+        plural = low.endswith("s") and low not in name_words() and known_word(low[:-1])  # "regulators", "auditors"
+        if (
+            not plural
+            and low not in keep
+            and low not in _NOT_A_PERSON_AFTER_CUE
+            and low not in NOT_NAMES
+            and low not in TEAM_WORDS
+            and low not in COUNTRIES
+            and low not in CITIES
+            and len(low) >= 2
+        ):
+            return m.group(1)
+    return ""
+
+
+def action_names(value, keep=()):
+    """The leading words of an `ACTION_CUE_RE` match that read as a person, joined by spaces, or "".
+
+    A word counts when it's coined (in no word list: "tunde", "Folasade"), or capitalised and either a first name
+    that's also a word ("Will", "Grace") or after an accepted word on the same line ("Smith" in "Will Smith").
+    The first word that doesn't count ends the name, so "Contact Support" and "Prepared by Risk team" give ""."""
+    out, line_break = [], False
+    for m in re.finditer(r"[^\s,]+|\n", value):
+        w = m.group(0)
+        if w == "\n":
+            line_break = True
+            continue
+        low = w.lower().strip("'’-")
+        if low in keep or low in COMMON_TITLE_WORDS or low in NOT_NAMES or len(low) < 2 or low in CITIES:
+            break
+        if len(low) < 3 and not w[:1].isupper():  # "to", "at", "on": the word list has nothing under 3 letters
+            break
+        if low in PERSON_VERBS:  # "Grace Hope emailed us": the verb ends the name, though no word list has it
+            break
+        if low in COUNTRIES or low in CITY_EXONYMS or ascii_fold(low) in CITIES:
+            break
+        coined = not known_word(low) and low not in name_words() and _latin(w[0])
+        capital = w[:1].isupper()
+        if coined or (capital and (low in name_words() or (out and not line_break))):
+            out.append(w)
+            line_break = False
+            continue
+        break
+    return " ".join(out)
+
+
+LABEL_MERCHANT_RE = re.compile(
+    r"(?im)^[ \t\u2022*\-]*(?:merchant name|account name|legal name|trading name|company name|business name|merchant)"
+    r"[ \t]*:[ \t]*([^\n]{2,80}?)[ \t]*$"
+)
+LEGAL_SUFFIX_RE = re.compile(
+    r"[ ,]+(?:inc|ltd|limited|llc|plc|gmbh|corp|corporation|co|sa|ag|bv|nv|pty|lp|llp)\.?$", re.I
+)
+DAYS_AND_LEADERS = {"am", "pm", "on", "at", "wrote", "from", "to", "cc", "sent"}
+CAP_RUN_RE = re.compile(r"\b[A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+)*\b")
+SINGLE_CAP_RE = re.compile(r"\b[A-Z][a-z]+\b")
+TOKEN_RE = re.compile(r"\[[A-Z]+(?:-\d+)?\]")
+
+
+def luhn_ok(digits):
+    total, flip = 0, False
+    for ch in reversed(digits):
+        d = int(ch)
+        if flip:
+            d = d * 2 - 9 if d * 2 > 9 else d * 2
+        total += d
+        flip = not flip
+    return total % 10 == 0
+
+
+def canon_addr(addr):
+    """An address without any `+folder` tag, so john.doe+billing@x.com and john.doe@x.com are one person."""
+    local, _, domain = addr.lower().partition("@")
+    return local.split("+", 1)[0] + "@" + domain
+
+
+def name_from_local(local):
+    parts = [p for p in re.split(r"[._\-+]", local) if p.isalpha() and len(p) > 1]
+    return " ".join(p.capitalize() for p in parts) if len(parts) >= 2 else ""
+
+
+class Run:
+    """State shared by every email in one input file."""
+
+    def __init__(self, extra_names, keep, global_index=None, places=False):
+        # a plain line is a person; "merchant: Name" is a company
+        self.people = {}  # normalised key -> token
+        self.person_names = {}  # token -> set of name strings
+        self.counts = Counter()
+        self.trace = []  # (category, original text) in the order replaced, for the page's "what was replaced" list
+        self.merchant_terms = set()
+        self.merchant_res = []  # spellings of the case's own merchant the index can't match: initials, glued, spaced
+        self.global_index = global_index
+        # City names and "based in X" places. Off by default: only people and merchants need hiding, and a judge
+        # needs to read where a merchant operates. Street addresses and postcodes are always redacted.
+        self.places = places
+        self.addresses = set()  # street addresses found by the name model (oe_redact.ner), replaced as [ADDRESS]
+        self.case_ids = {}
+        self._explicit = (-1, None)
+        self.private_terms = set()  # everything the read-back must not find
+        self.cased_terms = set()  # names made of ordinary words: checked only as written
+        self.part_terms = set()  # lone parts that are ordinary words: checked as written, mid-sentence
+        user_keep = {k.lower() for k in keep}
+        self.user_keep = user_keep
+        self.keep = user_keep | DEFAULT_KEEP
+        self.n_external = self.n_checkout = self.n_person = 0
+        self.pending_people = []
+        for n in extra_names:
+            if n.lower().startswith("merchant:"):
+                self.add_merchant(n.split(":", 1)[1].strip(), explicit=True)
+            else:
+                self.pending_people.append(n)
+
+    def add_merchant(self, name, explicit=False):
+        """A company name, without its legal ending, and its first word when that word is distinctive."""
+        for term in variants(name):
+            first = term.split()[0] if term.split() else ""
+            if term == first and (term.lower() in COMMON_TITLE_WORDS or (term.lower() in self.keep and not explicit)):
+                continue
+            if explicit and term.lower() not in self.user_keep:
+                self.keep.discard(term.lower())  # listing a company as a merchant overrides the built-in keep list
+            self.merchant_terms.add(term)
+        if explicit:
+            terms, res = merchant_forms(name, self.keep)
+            self.merchant_terms |= terms
+            self.merchant_res += res
+
+    def case_token(self, number):
+        """The same case number gets the same token, [CASE-1], [CASE-2], through the whole thread."""
+        if number not in self.case_ids:
+            self.case_ids[number] = f"[CASE-{len(self.case_ids) + 1}]"
+        return self.case_ids[number]
+
+    def explicit_index(self):
+        """The merchants named in this run (names box, labels, email domains), matched in any case."""
+        if self._explicit[0] != len(self.merchant_terms):
+            index = NameIndex(cased_singles=False)
+            for term in self.merchant_terms:
+                index.add(term)
+            self._explicit = (len(self.merchant_terms), index)
+        return self._explicit[1]
+
+    def merchant_spans(self, text):
+        spans = list(self.explicit_index().find(text))
+        for rx in self.merchant_res:
+            spans += [m.span() for m in rx.finditer(text) if not _known_glued(m.group(0))]
+        if self.global_index is not None:
+            spans += self.global_index.find(text)
+        out = []
+        for a, b in sorted(spans, key=lambda x: (x[0], -(x[1] - x[0]))):
+            if out and a < out[-1][1]:
+                continue
+            if text[a:b].lower() in self.keep:
+                continue
+            out.append((a, b))
+        return out
+
+    def find_existing(self, name):
+        parts = {p.lower() for p in name.split() if len(p) >= 3}
+        for tok, names in self.person_names.items():
+            for n in names:
+                nparts = {p.lower() for p in n.split()}
+                if name.lower() == n.lower() or (parts and parts <= nparts):
+                    return tok
+        return None
+
+    def person(self, key, names, domain=None, explicit=False):
+        """The token for one person. A detected phrase that names a team, a place or a kept company is skipped
+        (`not_person`); a person the caller lists (`explicit`) never is."""
+        key = key.lower()
+        if key.startswith("name:") and not explicit and not_person(key[5:], self.keep):
+            return None
+        if key not in self.people and key.startswith("name:"):
+            existing = self.find_existing(key[5:])
+            if existing:
+                self.people[key] = existing
+        if key not in self.people:
+            if domain in OWN_DOMAINS:
+                self.n_checkout += 1
+                tok = f"[CHECKOUT-{self.n_checkout}]"
+            elif domain:
+                self.n_external += 1
+                tok = f"[EXTERNAL-{self.n_external}]"
+            else:
+                self.n_person += 1
+                tok = f"[PERSON-{self.n_person}]"
+            self.people[key] = tok
+            self.person_names[tok] = set()
+        tok = self.people[key]
+        for n in names:
+            if n and n.lower() not in NOT_NAMES:
+                self.person_names[tok].add(n)
+                (self.cased_terms if plain_name(n) else self.private_terms).add(n)
+        return tok
+
+    def register_address(self, addr, display=""):
+        if canon_addr(addr) in self.keep:  # a shared mailbox the user listed stays readable
+            return None
+        local, _, domain = canon_addr(addr).partition("@")
+        names = {display.strip(), name_from_local(local)}
+        tok = self.person(canon_addr(addr), names, domain)
+        self.private_terms.add(addr.lower())
+        self.private_terms.add(canon_addr(addr))
+        if not readable_domain(domain):  # a vendor's domain names a tool, not the merchant
+            label = domain.split(".")[0] if "." in domain else domain
+            if label not in GENERIC_DOMAINS and len(label) >= 4:
+                self.merchant_terms.add(label)
+        return tok
+
+    def harvest(self, text):
+        for m in DISPLAY_NAME_RE.finditer(text):
+            name = m.group(1)
+            addr = EMAIL_RE.search(text[m.start() : m.end() + 80])
+            words = name.split()
+            while words and (words[0].lower() in COMMON_TITLE_WORDS or words[0].lower() in DAYS_AND_LEADERS):
+                words.pop(0)
+            if addr and words:
+                self.register_address(addr.group(0), " ".join(words))
+        for m in EMAIL_RE.finditer(text):
+            self.register_address(m.group(0))
+        for m in GREETING_RE.finditer(text):
+            name = m.group(1)
+            if name.lower() not in NOT_NAMES:
+                self.person("name:" + name.lower(), [name])
+        for m in TITLE_NAME_RE.finditer(text):
+            self.person("name:" + m.group(1).lower(), [m.group(1)])
+        for m in LABEL_PERSON_RE.finditer(text):
+            value = m.group(1).strip()
+            if 1 <= len(value.split()) <= 4 and all(w[:1].isupper() for w in value.split()):
+                self.person("name:" + value.lower(), [value])
+        for m in ROLE_NAME_RE.finditer(text):
+            value = m.group(1).strip()
+            if value.lower() not in NOT_NAMES:
+                self.person("name:" + value.lower(), [value])
+        for m in KV_NAME_RE.finditer(text):
+            value = m.group(2).strip()
+            words = value.replace(",", " ").split()
+            if 1 <= len(words) <= 4 and not re.search(r"\d|@", value) and value.lower() not in self.keep:
+                self.person("name:" + value.lower(), [value])
+        for m in ACTION_CUE_RE.finditer(text):
+            name = cue_names(m.group(0), m.group(1), self.keep)
+            if name:
+                self.person("name:" + name.lower(), [name])
+        for m in LABEL_MERCHANT_RE.finditer(text):
+            self.add_merchant(m.group(1))
+        lines = text.splitlines()
+        for i, ln in enumerate(lines):
+            if SIGNOFF.match(ln):
+                for nxt in lines[i + 1 : i + 3]:
+                    s = nxt.strip()
+                    if 1 <= len(s.split()) <= 4 and all(w[:1].isupper() for w in s.split()) and not EMAIL_RE.search(s):
+                        self.person("name:" + s.lower(), [s])
+                        break
+
+
+_WORDS: frozenset[str] | None = None
+_NAME_WORDS: frozenset[str] | None = None
+
+
+def name_words() -> frozenset[str]:
+    """data/name-words.txt: ordinary words that are also first names ("will", "grace", "bill"). Loaded once."""
+    global _NAME_WORDS
+    if _NAME_WORDS is None:
+        path = DATA / "name-words.txt"
+        try:
+            _NAME_WORDS = frozenset(w for w in path.read_text().split() if w[:1] != "#" and w.islower())
+        except OSError:
+            _NAME_WORDS = frozenset()
+    return _NAME_WORDS
+
+
+_ENDINGS = ("s", "es", "ed", "d", "ing", "ly", "er", "ers", "al")
+
+
+def common_words() -> frozenset[str]:
+    """data/common-words.txt.gz: lower-case English words without first names. Loaded once."""
+    global _WORDS
+    if _WORDS is None:
+        import gzip
+
+        path = DATA / "common-words.txt.gz"
+        try:
+            with gzip.open(path, "rt") as f:
+                _WORDS = frozenset(line.strip() for line in f if line[:1] != "#")
+        except OSError:
+            _WORDS = frozenset()
+    return _WORDS
+
+
+def known_word(word, vocabulary=None) -> bool:
+    """An ordinary word: in the vocabulary (default: the common-words list), or its stem without a common ending."""
+    vocabulary = common_words() if vocabulary is None else vocabulary
+    w = word.lower().strip("'’.-")
+    if w in vocabulary:
+        return True
+    for end in _ENDINGS:
+        if w.endswith(end) and len(w) - len(end) >= 3:
+            stem = w[: -len(end)]
+            if stem in vocabulary or stem + "e" in vocabulary:
+                return True
+            if len(stem) > 3 and stem[-1] == stem[-2] and stem[:-1] in vocabulary:
+                return True
+    return False
+
+
+GENERIC_COMPANY_WORDS = {
+    "payments",
+    "payment",
+    "pay",
+    "group",
+    "holdings",
+    "holding",
+    "technologies",
+    "technology",
+    "tech",
+    "services",
+    "solutions",
+    "global",
+    "international",
+    "digital",
+    "systems",
+    "ventures",
+    "partners",
+    "labs",
+    "capital",
+    "the",
+    "and",
+    "of",
+    "online",
+    "trading",
+    "company",
+    "enterprises",
+    "industries",
+    "worldwide",
+    "uk",
+    "us",
+    "eu",
+}
+_LEGAL_WORDS = {
+    "inc",
+    "ltd",
+    "llc",
+    "plc",
+    "limited",
+    "co",
+    "corp",
+    "corporation",
+    "gmbh",
+    "sa",
+    "ag",
+    "bv",
+    "nv",
+    "llp",
+    "pty",
+    "pte",
+    "lp",
+}
+
+
+def _known_glued(word):
+    """A run-on match that is itself a dictionary word ("Wrench" for the merchant word "Wren") is not the merchant."""
+    w = word.strip(" .*@_-").lower()
+    return w.isalpha() and (w in common_words() or w in name_words())
+
+
+def merchant_forms(name, keep=()):
+    """Other ways a case's own merchant gets written, from its registered name "Quokka Wren Payments Ltd":
+    sub-phrases ("Wren Payments"), its distinctive words alone ("Quokka"; "Wren" only as written), the words glued
+    or run into a longer word ("QuokkaWren", "WrenPay", "Wrenly", "QUOKKAWREN*ORDER"), spelled out with spaces or
+    dots ("Q U O K K A"), and initials ("QWP", "Q.W.P."). Returns (terms for the name index, regexes)."""
+    words = [w for w in re.findall(r"[^\W_]+", name) if w.lower() not in _LEGAL_WORDS]
+    distinct = [w for w in words if w.lower() not in GENERIC_COMPANY_WORDS and len(w) >= 3]
+    terms, res = set(), []
+    for i in range(len(words)):
+        for j in range(i + 2, len(words) + 1):
+            sub = words[i:j]
+            if any(w in distinct for w in sub):
+                terms.add(" ".join(sub))
+    for w in distinct:
+        low = w.lower()
+        if low in keep or low in COMMON_TITLE_WORDS:
+            continue
+        ordinary = known_word(low) or low in name_words()
+        if len(w) >= 4:
+            # the word, alone or with letters run on ("Wrenly", "WrenPay", "quokkawren"): any case for a coined
+            # word, as written or in capitals for an ordinary one; a run-on result that is itself a word stays
+            flags = 0 if ordinary else re.I
+            body = re.escape(w) if not ordinary else f"(?:{re.escape(w)}|{re.escape(w.upper())})"
+            res.append(re.compile(rf"(?<![^\W\d_]){body}[^\W\d_]*", flags))
+            res.append(
+                re.compile(rf"(?<![^\W\d_])[^\W\d_]+{re.escape(low)}(?![^\W\d_])", re.I)
+                if not ordinary
+                else re.compile(r"(?!x)x")
+            )
+            spaced = r"[ .]{1,2}".join(re.escape(c) for c in w)
+            res.append(re.compile(rf"(?<![^\W\d_]){spaced}(?![^\W\d_])", re.I))
+        # the word straight after an earlier match of the merchant, in any case: "[MERCHANT]_wren", "Quokka & Wren"
+        res.append(re.compile(rf"(?<=\[MERCHANT\])[\s_&.\-]{{0,3}}{re.escape(w)}(?![^\W\d_])", re.I))
+    caps = [w[0] for w in words if w[:1].isalpha()]
+    if len(caps) >= 3:
+        initials = r"\.?\s?".join(re.escape(c.upper()) for c in caps) + r"\.?"
+        res.append(re.compile(rf"(?<![\w.]){initials}(?![\w])"))
+    return terms, res
+
+
+ZERO_WIDTH_RE = re.compile("[\u00ad\u034f\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
+# Cyrillic and Greek letters drawn like Latin ones, as in "Сhinedu Okаfor"
+_LOOKALIKE = dict(
+    zip(
+        "АВЕКМНОРСТХаеорсухіјѕԁԛԝΑΒΕΖΗΙΚΜΝΟΡΤΥΧαοιν",
+        "ABEKMHOPCTXaeopcyxijsdqwABEZHIKMNOPTYXaoiv",
+        strict=True,
+    )
+)
+_MIXED_WORD_RE = re.compile(r"[^\W\d_]+")
+
+
+def normalise(text):
+    """Text as a reader sees it: compatibility forms folded (fullwidth letters, ligatures), invisible characters
+    dropped, and lookalike Cyrillic or Greek letters inside an otherwise Latin word turned into Latin ones."""
+    text = ZERO_WIDTH_RE.sub("", unicodedata.normalize("NFKC", text))
+
+    def fix(m):
+        w = m.group(0)
+        if any(c in _LOOKALIKE for c in w) and any(c.isascii() for c in w):
+            return "".join(_LOOKALIKE.get(c, c) for c in w)
+        return w
+
+    return _MIXED_WORD_RE.sub(fix, text)
+
+
+def ascii_fold(term):
+    """ "Zoë Ångström-Müller" -> "Zoe Angstrom-Muller": the way a name gets retyped without accents."""
+    folded = unicodedata.normalize("NFKD", term.replace("ß", "ss").replace("ø", "o").replace("Ø", "O"))
+    return "".join(c for c in folded if not unicodedata.combining(c))
+
+
+TEAM_WORDS = {
+    "compliance",
+    "risk",
+    "payments",
+    "payment",
+    "operations",
+    "ops",
+    "finance",
+    "legal",
+    "support",
+    "onboarding",
+    "underwriting",
+    "sales",
+    "accounts",
+    "billing",
+    "security",
+    "fraud",
+    "kyc",
+    "aml",
+    "admin",
+    "hr",
+    "team",
+    "teams",
+    "treasury",
+    "partnerships",
+    "product",
+    "engineering",
+    "marketing",
+    "customer",
+    "success",
+    "service",
+    "services",
+    "management",
+    "board",
+    "department",
+    "dept",
+    "desk",
+    "office",
+    "unit",
+    "division",
+    "committee",
+    "group",
+}
+# a last word that makes a phrase an organisation or a place, not a person
+ORG_ENDINGS = {
+    "team",
+    "teams",
+    "services",
+    "service",
+    "house",
+    "state",
+    "kingdom",
+    "emirates",
+    "republic",
+    "department",
+    "dept",
+    "operations",
+    "ops",
+    "group",
+    "office",
+    "desk",
+    "division",
+    "unit",
+    "committee",
+    "board",
+    "council",
+    "ministry",
+    "authority",
+    "commission",
+    "agency",
+    "university",
+    "college",
+    "school",
+    "hospital",
+    "airport",
+    "station",
+    "province",
+    "region",
+    "county",
+    "district",
+    "territory",
+    "islands",
+    "union",
+    "association",
+    "foundation",
+    "institute",
+    "bureau",
+    "court",
+    "exchange",
+    "network",
+    "platform",
+    "programme",
+    "program",
+}
+
+
+def not_person(value, keep=()):
+    """True for a phrase that names a team, a place or a kept company: "Payments Team", "Compliance",
+    "United Kingdom", "Lagos State", "Amazon Web Services", "Visa Direct"."""
+    words = [w.lower().strip(".,'’") for w in value.split()]
+    if not words:
+        return True
+    low = " ".join(words)
+    if low in COUNTRIES or low in CITIES or all(w in TEAM_WORDS for w in words):
+        return True
+    if len(words) >= 2 and (words[-1] in ORG_ENDINGS or words[0] in keep or low in keep):
+        return True
+    return False
+
+
+def _latin(ch):
+    return unicodedata.name(ch, "").startswith("LATIN")
+
+
+def plain_name(name) -> bool:
+    """True when every word of a name is also an ordinary English word ("Will", "Grace Hope")."""
+    parts = [p for p in re.split(r"[\s,]+", name) if p]
+    return bool(parts) and all(_ordinary(p) for p in parts)
+
+
+def _ordinary(word) -> bool:
+    low = word.lower().strip(".")
+    return word[:1].isalpha() and _latin(word[0]) and (low in name_words() or known_word(low))
+
+
+def _cased_regex(term, mid_sentence=False):
+    variants = {term, term.upper(), term[:1].upper() + term[1:]}
+    rx = "|".join(name_regex(v).pattern.replace("(?i)", "") for v in sorted(variants, key=len, reverse=True))
+    if mid_sentence:
+        rx = r"(?<!^)(?<![.!?;:] )(?<![.!?;:]  )(?<!\n)(?:" + rx + ")"
+    return re.compile(rx, re.M if mid_sentence else 0)
+
+
+def name_regex(term):
+    """The term with flexible spaces and hyphens. A Latin-script term needs a letter boundary on each side (so "Ana"
+    isn't found inside "Banana", accented letters included); a term in a script written without spaces, such as
+    Chinese, matches anywhere."""
+    term = term.strip()
+    parts = [re.escape(p) for p in re.split(r"[\s\-_]+", term) if p]
+    body = r"[\s\-_]?".join(parts)
+    head = r"(?<![^\W\d_])" if term and _latin(term[0]) else ""
+    tail = r"(?![^\W\d_])" if term and _latin(term[-1]) else ""
+    return re.compile(head + body + tail, re.I)
+
+
+JOB_TITLE_RE = re.compile(
+    r"(?i)(?:(?:senior|junior|lead|chief|deputy|assistant|group|global|regional|interim|acting)[ \t]+)*"
+    r"(?:head[ \t]+of[ \t]+[a-z &]+|director(?:[ \t]+of[ \t]+[a-z &]+)?|[a-z &]*(?:manager|officer|analyst|"
+    r"lead|specialist|partner|associate|consultant|engineer|advisor|adviser|controller)|mlro|ceo|cfo|coo|cto|cco|"
+    r"founder|co-founder|managing[ \t]+director|vice[ \t]+president(?:[ \t]+of[ \t]+[a-z &]+)?|vp[ \t]+[a-z &]+)"
+)
+
+
+def _prose(line):
+    """A line of body text rather than a signature: a sentence that starts with an article or pronoun, or one with
+    six words or more that ends in a full stop."""
+    s = line.strip()
+    words = s.split()
+    return bool(re.match(r"(?i)(the|a|an|we|i|our|this|please|thanks|thank)\b", s) and len(words) >= 3) or (
+        len(words) >= 6 and s.endswith((".", "!", "?"))
+    )
+
+
+def strip_signatures(text, run):
+    out, lines, i = [], text.splitlines(), 0
+    while i < len(lines):
+        out.append(lines[i])
+        if SIGNOFF.match(lines[i]):
+            j, dropped = i + 1, 0
+            while (
+                j < len(lines)
+                and lines[j].strip()
+                and dropped < 7
+                and not HEADER_LINE.match(lines[j])
+                and not QUOTE_INTRO.match(lines[j])
+                and not _prose(lines[j])
+            ):
+                j += 1
+                dropped += 1
+            if dropped:
+                out.append("[SIGNATURE REMOVED]")
+                out += [ln for ln in lines[i + 1 : j] if JOB_TITLE_RE.fullmatch(ln.strip())]
+                run.counts["signature_blocks"] += 1
+            i = j
+            continue
+        i += 1
+    return "\n".join(out)
+
+
+def redact_headers(text, run):
+    out = []
+    for ln in text.splitlines():
+        m = HEADER_LINE.match(ln)
+        if m and m.group(1).lower() in {"from", "to", "cc", "bcc", "reply-to"}:
+            addrs = EMAIL_RE.findall(m.group(2))
+            toks = sorted({run.people[canon_addr(a)] for a in addrs if canon_addr(a) in run.people})
+            toks += sorted({a for a in addrs if canon_addr(a) in run.keep})
+            line = f"{m.group(1)}: " + (", ".join(toks) if toks else "[HEADER REDACTED]")
+            out.append(line)
+            run.counts["header_lines"] += 1
+            run.trace.append(("header_lines", ln, line))
+        else:
+            out.append(ln)
+    return "\n".join(out)
+
+
+def sub_count(pattern, repl, text, run, label, flags=0):
+    def fn(m):
+        out = repl(m) if callable(repl) else repl
+        if out != m.group(0):
+            run.counts[label] += 1
+            run.trace.append((label, m.group(0), out))
+        return out
+
+    return pattern.sub(fn, text)
+
+
+DECIMAL_RE = re.compile(r"\d+\.\d+")
+
+
+def _phone_like(s):
+    """Nine digits or more, and not a plain decimal such as 535.7142857142857 (a computed figure)."""
+    return sum(c.isdigit() for c in s) >= 9 and not DECIMAL_RE.fullmatch(s)
+
+
+DOB_HEADER_RE = re.compile(r"(?i)^\s*(?:dob|d\.o\.b\.?|date[ _]of[ _]birth|birth[ _]?date|birthday|geburtsdatum)\s*$")
+_ANY_DATE_RE = re.compile(
+    rf"(?i)^\s*(?:\d{{4}}[/.\-]\d{{1,2}}[/.\-]\d{{1,2}}|\d{{1,2}}[/.\-]\d{{1,2}}[/.\-]\d{{2,4}}|"
+    rf"\d{{1,2}}\s+{_MONTH}\s+\d{{4}})\s*$"
+)
+
+
+_PERSON_CELL_RE = re.compile(r"\[(?:EMAIL|EXTERNAL|PERSON|PHONE)(?:-\d+)?\]|@")
+
+
+def _birth_year(cell):
+    years = [int(y) for y in re.findall(r"(?<!\d)(19\d{2}|20\d{2})(?!\d)", cell)]
+    return bool(years) and 1900 <= years[0] <= date.today().year - 16
+
+
+def dob_columns(text, run):
+    """Dates under a date-of-birth column of comma- or tab-separated text ("id,name,dob"). With no header, a cell
+    that is only a date with a birth year (16 or more years ago), in a row that also holds an email, a phone number
+    or a person, is a date of birth too: '"Hassan, Layla",layla@x.example,+971 50 123 4567,1985-02-09'."""
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        for d in (",", "\t", ";", "|"):
+            cells = line.split(d)
+            if len(cells) < 3 or any(DOB_HEADER_RE.match(c) for c in cells):
+                continue
+            person = any(_PERSON_CELL_RE.search(c) or _phone_like(c.strip()) for c in cells)
+            dated = [k for k, c in enumerate(cells) if _ANY_DATE_RE.match(c) and _birth_year(c)]
+            if person and dated:
+                for k in dated:
+                    cells[k] = "[DOB]"
+                    run.counts["dob"] += 1
+                lines[i] = d.join(cells)
+                break
+    text = "\n".join(lines)
+    lines = text.split("\n")
+    col, sep = None, None
+    for i, line in enumerate(lines):
+        for d in (",", "\t", ";", "|"):
+            cells = line.split(d)
+            if len(cells) < 2:
+                continue
+            hit = [k for k, c in enumerate(cells) if DOB_HEADER_RE.match(c)]
+            if hit:
+                col, sep = hit[0], d
+                break
+            if col is not None and d == sep and col < len(cells) and _ANY_DATE_RE.match(cells[col]):
+                cells[col] = "[DOB]"
+                run.counts["dob"] += 1
+                lines[i] = d.join(cells)
+                break
+    return "\n".join(lines)
+
+
+def _spelled_email(run):
+    def repl(m):
+        raw = m.group(0)
+        if re.fullmatch(r"[^\s@]+@[^\s@]+", raw):  # a plain address: EMAIL_RE's
+            return raw
+        return "[EMAIL]"
+
+    return repl
+
+
+def redact_text(text, run):
+    text = strip_signatures(text, run)
+    run.harvest(text)
+    text = redact_headers(text, run)
+    # addresses, then URLs and domains
+    text = sub_count(
+        EMAIL_RE,
+        lambda m: (
+            m.group(0) if canon_addr(m.group(0)) in run.keep else run.people.get(canon_addr(m.group(0)), "[EMAIL]")
+        ),
+        text,
+        run,
+        "email",
+    )
+    text = sub_count(SPELLED_EMAIL_RE, _spelled_email(run), text, run, "email")
+    text = sub_count(URL_RE, "[URL]", text, run, "url")
+    text = sub_count(PATH_URL_RE, "[URL]", text, run, "url")
+    text = sub_count(
+        DOMAIN_RE, lambda m: m.group(0) if readable_domain(m.group(0), run.keep) else "[DOMAIN]", text, run, "domain"
+    )
+    # identifiers
+    text = sub_count(ENTITY_ID_RE, "[ID]", text, run, "id")
+    text = sub_count(IBAN_RE, "[IBAN]", text, run, "iban")
+    text = sub_count(IBAN_CUE_RE, lambda m: f"{m.group(1)}{m.group(2)}[IBAN]", text, run, "iban")
+    text = sub_count(IBAN_ANY_RE, lambda m: "[IBAN]" if iban_ok(m.group(0)) else m.group(0), text, run, "iban")
+    text = sub_count(PASSPORT_RE, lambda m: f"{m.group(1)}{m.group(2)}[PASSPORT]", text, run, "passport")
+    text = sub_count(NATIONAL_ID_RE, lambda m: f"{m.group(1)}{m.group(2)}[ID]", text, run, "national_id")
+    text = sub_count(NINO_RE, "[ID]", text, run, "national_id")
+    text = sub_count(PAN_IN_RE, "[ID]", text, run, "national_id")
+    text = sub_count(SSN_RE, "[ID]", text, run, "national_id")
+    text = sub_count(SWIFT_RE, lambda m: f"{m.group(1)}{m.group(2)}[BIC]", text, run, "bic")
+    text = sub_count(EIN_RE, "[EIN]", text, run, "ein")
+    text = sub_count(DOB_RE, lambda m: f"{m.group(1)} [DOB]", text, run, "dob")
+    text = dob_columns(text, run)
+    text = sub_count(SORT_RE, "[SORTCODE]", text, run, "sort_code")
+    text = sub_count(VAT_RE, "[VAT]", text, run, "vat")
+
+    def card(m):
+        digits = re.sub(r"\D", "", m.group(0))
+        if 13 <= len(digits) <= 19 and luhn_ok(digits):
+            run.counts["card"] += 1
+            run.trace.append(("card", m.group(0), "[CARD]"))
+            return "[CARD]"
+        return m.group(0)
+
+    text = CARD_RE.sub(card, text)
+    text = sub_count(CASEREF_RE, lambda m: run.case_token(m.group(0)), text, run, "case_ref")
+    text = sub_count(SPELLED_PHONE_RE, "[PHONE]", text, run, "phone")
+    text = sub_count(PHONE_RE, lambda m: "[PHONE]" if _phone_like(m.group(0)) else m.group(0), text, run, "phone")
+    text = sub_count(PHONE_CUE_RE, lambda m: m.group(0)[: m.start(1) - m.start(0)] + "[PHONE]", text, run, "phone")
+    text = sub_count(
+        LONGNUM_RE,
+        lambda m: "[NUMBER]" if identifier_number(m.string, m.start(), m.end()) else m.group(0),
+        text,
+        run,
+        "number",
+    )
+    text = sub_count(IP_RE, "[IP]", text, run, "ip")
+    for addr in sorted(run.addresses, key=len, reverse=True):
+        text = sub_count(re.compile(re.escape(addr)), "[ADDRESS]", text, run, "address")
+        run.private_terms.add(addr)
+    text = sub_count(POSTCODE_RE, "[ADDRESS]", text, run, "address")
+    text = sub_count(STREET_RE, "[ADDRESS]", text, run, "address")
+    text = sub_count(STREET_AFTER_RE, "[ADDRESS]", text, run, "address")
+    # the postcode after a street address, as in "[ADDRESS], 80331 München": the city stays
+    text = sub_count(re.compile(r"\[ADDRESS\],?[ \t]*\d{4,6}(?=[ \t]+[A-ZÀ-Þ])"), "[ADDRESS]", text, run, "address")
+    if run.places:
+        text = sub_count(
+            CITY_RE, lambda m: m.group(0) if m.group(0).lower() in run.keep else "[LOCATION]", text, run, "location"
+        )
+
+    def cue(m):
+        place = m.group(1)
+        if place.lower() in COUNTRIES or place.lower() in run.keep or place.startswith("["):
+            return m.group(0)
+        return m.group(0)[: m.start(1) - m.start(0)] + "[LOCATION]"
+
+    if run.places:
+        text = sub_count(LOCATION_CUE_RE, cue, text, run, "location")
+    # people and merchants, longest strings first so "Amara Okafor" goes before "Amara"
+    replacements = []
+    for tok, names in run.person_names.items():
+        for n in names:
+            parts = [p for p in re.split(r"[\s,]+", n) if p]
+            # a name made only of ordinary words ("Will", "Grace Hope", "Mark Price") goes only as written or in
+            # capitals; any other name goes in any case
+            replacements.append((n, tok, plain_name(n)))
+            if ascii_fold(n) != n:
+                replacements.append((ascii_fold(n), tok, False))
+            if len(parts) < 2:
+                continue
+            for part in parts + [ascii_fold(p) for p in parts if ascii_fold(p) != p]:
+                low = part.lower().strip(".")
+                if len(low) < 3 or low in COMMON_TITLE_WORDS or low in run.keep or low in CITIES or low in COUNTRIES:
+                    continue
+                # a lone part that is also an ordinary word ("Will", "Grace", "Mark") goes only as written or in
+                # capitals, so "we will" stays; any other part ("Adeola", "kemi") goes in any case
+                replacements.append((part, tok, "part" if _ordinary(part) else False))
+    for term, tok, cased in sorted(set(replacements), key=lambda x: -len(x[0])):
+        if term.lower() in run.keep or len(term) < 2:
+            continue
+        if cased == "part":
+            # a lone first name or surname that is also a word ("Rich", "Price") stays when it opens a sentence,
+            # as in "Price list attached"
+            text = sub_count(_cased_regex(term, mid_sentence=True), tok, text, run, "person")
+            run.part_terms.add(term)
+        else:
+            text = sub_count(_cased_regex(term) if cased else name_regex(term), tok, text, run, "person")
+            (run.cased_terms if cased else run.private_terms).add(term)
+    spans = run.merchant_spans(text)
+    if spans:
+        out, last = [], 0
+        for a, b in spans:
+            out.append(text[last:a])
+            out.append("[MERCHANT]")
+            run.counts["merchant"] += 1
+            run.trace.append(("merchant", text[a:b], "[MERCHANT]"))
+            last = b
+        out.append(text[last:])
+        text = "".join(out)
+    return text
+
+
+def residual_candidates(text, run):
+    """Title-case phrases that no layer explained and the keep list does not cover."""
+    found = Counter()
+    clean = TOKEN_RE.sub(" ", text)
+    for m in TITLE_SEQ_RE.finditer(clean):
+        phrase = m.group(0)
+        words = [w.lower() for w in phrase.split()]
+        if phrase.lower() in CITIES or phrase.lower() in COUNTRIES:
+            continue  # a place, left readable on purpose (Run.places)
+        if phrase.lower() in run.keep or any(w in COMMON_TITLE_WORDS or w in SUSPECT_IGNORE for w in words):
+            continue
+        if all(w in run.keep for w in words):
+            continue
+        found[phrase] += 1
+    # a single capitalised word in the middle of a sentence may be a first name or a nickname
+    kept_words = {w for phrase in run.keep for w in phrase.split()}
+    for m in SINGLE_CAP_RE.finditer(clean):
+        before = clean[: m.start()].rstrip(" \t")
+        word = m.group(0)
+        if (
+            not before
+            or before[-1] in ".!?:\n\"'("
+            or word.lower() in CITIES
+            or word.lower() in COUNTRIES
+            or word.lower() in COMMON_TITLE_WORDS
+            or word.lower() in SUSPECT_IGNORE
+            or word.lower() in kept_words
+            or word in TITLES
+        ):
+            continue
+        after = clean[m.end() : m.end() + 2].lstrip(" \t")[:1]
+        if after in (":", "(") or any(word in phrase.split() for phrase in found):
+            continue
+        spans = [r for r in CAP_RUN_RE.finditer(clean[max(0, m.start() - 60) : m.end() + 60])]
+        around = next((r.group(0) for r in spans if word in r.group(0).split()), word)
+        if around.lower() in CITIES or any(
+            w.lower() in COMMON_TITLE_WORDS or w.lower() in kept_words for w in around.split()
+        ):
+            continue
+        found[word] += 1
+    return found
+
+
+def read_back(text, run):
+    """Return the kinds of identifier still present (counts only)."""
+    problems = Counter()
+    for pat, label in (
+        (EMAIL_RE, "email"),
+        (URL_RE, "url"),
+        (IBAN_RE, "iban"),
+        (EIN_RE, "ein"),
+        (SORT_RE, "sort_code"),
+        (VAT_RE, "vat"),
+        (IP_RE, "ip"),
+        (POSTCODE_RE, "address"),
+        (STREET_AFTER_RE, "address"),
+        (NINO_RE, "national_id"),
+        (PAN_IN_RE, "national_id"),
+        (SSN_RE, "national_id"),
+    ):
+        found = [f for f in pat.findall(text) if not (label == "email" and canon_addr(f) in run.keep)]
+        if pat.search(text) and found:
+            problems[label] += len(found)
+    for m in CITY_RE.finditer(text) if run.places else ():
+        if m.group(0).lower() not in run.keep:
+            problems["location"] += 1
+    problems["number"] += sum(1 for m in LONGNUM_RE.finditer(text) if identifier_number(text, m.start(), m.end()))
+    if not problems["number"]:
+        del problems["number"]
+    for m in DOMAIN_RE.finditer(text):
+        if not readable_domain(m.group(0), run.keep):
+            problems["domain"] += 1
+    for m in CARD_RE.finditer(text):
+        digits = re.sub(r"\D", "", m.group(0))
+        if 13 <= len(digits) <= 19 and luhn_ok(digits):
+            problems["card"] += 1
+    problems["iban"] += sum(1 for m in IBAN_ANY_RE.finditer(text) if iban_ok(m.group(0)))
+    problems["dob"] += len(DOB_RE.findall(text))
+    problems["passport"] += len(PASSPORT_RE.findall(text))
+    problems["email"] += sum(1 for m in SPELLED_EMAIL_RE.finditer(text) if _spelled_email(run)(m) != m.group(0))
+    for k in ("iban", "dob", "passport", "email"):
+        if not problems[k]:
+            del problems[k]
+    problems["merchant_name"] += len(run.merchant_spans(text))
+    if not problems["merchant_name"]:
+        del problems["merchant_name"]
+    for term in run.private_terms:
+        if len(term) >= 3 and term.lower() not in run.keep and name_regex(term).search(text):
+            problems["known_name_or_address"] += 1
+    for term in run.cased_terms:
+        if term.lower() not in run.keep and _cased_regex(term).search(text):
+            problems["known_name_or_address"] += 1
+    for term in run.part_terms:
+        if term.lower() not in run.keep and _cased_regex(term, mid_sentence=True).search(text):
+            problems["known_name_or_address"] += 1
+    return problems
+
+
+@dataclass
+class Result:
+    output: str
+    counts: dict[str, int]
+    replaced: list[dict[str, str]]
+    candidates: list[dict[str, object]]
+    problems: dict[str, int]
+    people: int = 0
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def safe(self) -> bool:
+        """True only when the read-back found nothing it knows about and no unexplained name-like phrase is left."""
+        return not self.problems and not self.candidates
+
+
+LEGAL_ONLY = {"inc", "ltd", "llc", "plc", "limited", "co", "corp", "corporation", "gmbh", "sa", "ag", "bv", "nv", "llp"}
+
+
+def names_from_lines(lines: str) -> list[str]:
+    """Entries separated by new lines or commas. A lone legal ending left by "Acme, Inc." is dropped."""
+    out = []
+    for line in lines.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        for part in line.split(","):
+            part = part.strip()
+            if part and part.strip(" .").lower() not in LEGAL_ONLY:
+                out.append(part)
+    return out
+
+
+def redact_pasted(text: str, names: str = "", keep: str = "", index=None, places: bool = False) -> Result:
+    """Redact one pasted email or thread the way the command-line tool does for a .txt file.
+
+    `names`: one per line; a plain line is a person and `merchant: Name` is a company.
+    `keep`: phrases to leave alone."""
+    text = normalise(text)
+    run = Run(names_from_lines(names), names_from_lines(keep), index, places=places)
+    for n in run.pending_people:
+        run.person("name:" + n.lower(), [n], explicit=True)
+    run.harvest(text)
+    output = redact_text(text, run)
+    problems = read_back(output, run)
+    candidates = residual_candidates(output, run)
+    replaced = [{"category": c, "original": o, "token": t} for c, o, t in run.trace]
+    counts = {k: v for k, v in run.counts.items() if v}
+    return Result(
+        output=output,
+        counts=counts,
+        replaced=replaced,
+        candidates=[{"phrase": p, "count": n} for p, n in candidates.most_common()],
+        problems=dict(problems),
+        people=len(run.person_names),
+    )
