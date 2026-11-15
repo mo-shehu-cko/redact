@@ -936,11 +936,15 @@ class Run:
                     return tok
         return None
 
-    def person(self, key, names, domain=None, explicit=False):
+    def person(self, key, names, domain=None, explicit=False, strong=False):
         """The token for one person. A detected phrase that names a team, a place or a kept company is skipped
-        (`not_person`); a person the caller lists (`explicit`) never is."""
+        (`not_person`); a person the caller lists (`explicit`) never is. A single ordinary word that isn't also a
+        first name ("Customer", "Policy", "COMPLIANCE") is skipped too, unless the cue is `strong`: a title
+        ("Mr Price") or a confident model hit."""
         key = key.lower()
         if key.startswith("name:") and not explicit and not_person(key[5:], self.keep):
+            return None
+        if key.startswith("name:") and not explicit and not strong and any(_lone_word(n) for n in names if n):
             return None
         if key.startswith("name:") and not explicit and self._merchant_named(names):
             return None
@@ -1037,7 +1041,7 @@ class Run:
             if name.lower() not in NOT_NAMES:
                 self.person("name:" + name.lower(), [name])
         for m in TITLE_NAME_RE.finditer(text):
-            self.person("name:" + m.group(1).lower(), [m.group(1)])
+            self.person("name:" + m.group(1).lower(), [m.group(1)], strong=True)
         for m in LABEL_PERSON_RE.finditer(text):
             value = m.group(1).strip()
             if 1 <= len(value.split()) <= 4 and all(w[:1].isupper() for w in value.split()):
@@ -1344,6 +1348,17 @@ ORG_ENDINGS = {
     "programme",
     "program",
 }
+
+
+def _lone_word(value) -> bool:
+    """One capitalised ordinary word on its own that isn't also a first name: "Customer", "POLICY". A lower-case hit
+    ("obi" in "per chat w/ obi") isn't one: a word a writer didn't capitalise and a layer still took for a name is
+    more likely a name."""
+    words = value.split()
+    if len(words) != 1 or not words[0][:1].isupper():
+        return False
+    low = words[0].lower().strip(".,'’")
+    return low not in name_words() and _ordinary(low)
 
 
 def not_person(value, keep=()):

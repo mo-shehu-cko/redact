@@ -186,3 +186,14 @@ def test_a_phrase_of_ordinary_words_taken_for_a_person_does_not_spread_word_by_w
 def test_a_surname_that_is_also_a_word_still_goes_alone_in_a_name_with_other_parts():
     out = Redactor(name_model="off", names="Pieter van der Berg").case().redact("Pieter van der Berg wrote. Ask Berg.")
     assert "Berg" not in out and "Pieter" not in out
+
+
+@pytest.mark.parametrize("word", ["Policy", "COMPLIANCE", "Customer"])
+def test_a_single_capitalised_ordinary_word_is_not_a_person_from_a_weak_cue(word):
+    out = Redactor(name_model="off").case().redact(f"Our MLRO is {word}. The {word.lower()} team signs off.")
+    assert word in out and "[PERSON" not in out
+
+
+def test_a_title_or_a_first_name_still_makes_one_word_a_person():
+    out = Redactor(name_model="off").case().redact("Mr Price approved it. Our MLRO is Grace.")
+    assert "Price" not in out and "Grace" not in out

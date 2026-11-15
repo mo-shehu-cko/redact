@@ -41,6 +41,9 @@ from oe_redact.engine import (
 )
 from oe_redact.engine import known_word as engine_known
 
+# a model hit this sure is a person even when it's one ordinary word ("Smith" alone)
+STRONG_MODEL_SCORE = 0.9
+
 # letters written one at a time, "O L U W A S E U N  A D E L E K E", as in a scan's text layer
 SPACED_LETTERS_RE = re.compile(r"(?<![^\W\d_])[^\W\d_](?: {1,2}[^\W\d_]){4,}(?![^\W\d_])")
 
@@ -245,7 +248,11 @@ class CaseRedactor:
             if not words:
                 continue
             whole = " ".join(words)
-            run.person("name:" + whole.lower(), [value if len(words) == len(value.split()) else whole])
+            run.person(
+                "name:" + whole.lower(),
+                [value if len(words) == len(value.split()) else whole],
+                strong=span.score >= STRONG_MODEL_SCORE,
+            )
 
     def prepare(self, texts) -> None:
         """Read every text of a case before any is redacted, so a name spotted in one document (an MLRO field) is
