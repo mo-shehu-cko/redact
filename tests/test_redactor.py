@@ -197,3 +197,16 @@ def test_a_single_capitalised_ordinary_word_is_not_a_person_from_a_weak_cue(word
 def test_a_title_or_a_first_name_still_makes_one_word_a_person():
     out = Redactor(name_model="off").case().redact("Mr Price approved it. Our MLRO is Grace.")
     assert "Price" not in out and "Grace" not in out
+
+
+def test_an_app_word_after_an_action_cue_is_not_a_person():
+    vocabulary = common_words() | {"mlro"}
+    out = Redactor(name_model="off", vocabulary=vocabulary).case().redact("Escalated to MLRO. The MLRO decides.")
+    assert out == "Escalated to MLRO. The MLRO decides."
+    assert "[PERSON-1]" in Redactor(name_model="off", vocabulary=vocabulary).case().redact("Escalated to Tunde.")
+
+
+def test_the_ordinary_words_of_a_weakly_found_name_are_not_hidden_alone():
+    case = Redactor(name_model="off", vocabulary=common_words()).case()
+    out = case.redact("We use Ledger Bridge Zorbalek daily. Each Ledger entry and every Bridge Payment is logged.")
+    assert out == "We use [PERSON-1] daily. Each Ledger entry and every Bridge Payment is logged."

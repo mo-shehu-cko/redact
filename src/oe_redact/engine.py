@@ -753,10 +753,10 @@ PERSON_VERB_RE = re.compile(
 )
 
 
-def cue_names(cue, value, keep=()):
+def cue_names(cue, value, keep=(), vocabulary=frozenset()):
     """The person after an `ACTION_CUE_RE` cue: what `action_names` finds, else capitalised words followed by a
     person's verb, else, after a cue only ever followed by a person, a lone word ending the clause."""
-    name = action_names(value, keep)
+    name = action_names(value, keep, vocabulary)
     if name:
         return name
     if m := PERSON_VERB_RE.match(value):
@@ -780,7 +780,7 @@ def cue_names(cue, value, keep=()):
     return ""
 
 
-def action_names(value, keep=()):
+def action_names(value, keep=(), vocabulary=frozenset()):
     """The leading words of an `ACTION_CUE_RE` match that read as a person, joined by spaces, or "".
 
     A word counts when it's coined (in no word list: "tunde", "Folasade"), or capitalised and either a first name
@@ -801,7 +801,7 @@ def action_names(value, keep=()):
             break
         if low in COUNTRIES or low in CITY_EXONYMS or ascii_fold(low) in CITIES:
             break
-        coined = not known_word(low) and low not in name_words() and _latin(w[0])
+        coined = not known_word(low) and low not in vocabulary and low not in name_words() and _latin(w[0])
         capital = w[:1].isupper()
         if coined or (capital and (low in name_words() or (out and not line_break))):
             out.append(w)
@@ -877,6 +877,10 @@ class Run:
         self.keep = user_keep | DEFAULT_KEEP
         self.n_external = self.n_checkout = self.n_person = 0
         self.pending_people = []
+        # the app's own words (`Redactor(vocabulary=...)`), read as ordinary words, never as coined names
+        self.vocabulary: frozenset[str] = frozenset()
+        # names a weak layer registered (an unexplained capitalised phrase): their ordinary words never go alone
+        self.weak_names: set[str] = set()
         for n in extra_names:
             if n.lower().startswith("merchant:"):
                 self.add_merchant(n.split(":", 1)[1].strip(), explicit=True)
@@ -944,7 +948,12 @@ class Run:
         key = key.lower()
         if key.startswith("name:") and not explicit and not_person(key[5:], self.keep):
             return None
-        if key.startswith("name:") and not explicit and not strong and any(_lone_word(n) for n in names if n):
+        if (
+            key.startswith("name:")
+            and not explicit
+            and not strong
+            and any(_lone_word(n, self.vocabulary) for n in names if n)
+        ):
             return None
         if key.startswith("name:") and not explicit and self._merchant_named(names):
             return None
@@ -1056,7 +1065,7 @@ class Run:
             if 1 <= len(words) <= 4 and not re.search(r"\d|@", value) and value.lower() not in self.keep:
                 self.person("name:" + value.lower(), [value])
         for m in ACTION_CUE_RE.finditer(text):
-            name = cue_names(m.group(0), m.group(1), self.keep)
+            name = cue_names(m.group(0), m.group(1), self.keep, self.vocabulary)
             if name:
                 self.person("name:" + name.lower(), [name])
         for m in LABEL_MERCHANT_RE.finditer(text):
@@ -1350,7 +1359,7 @@ ORG_ENDINGS = {
 }
 
 
-def _lone_word(value) -> bool:
+def _lone_word(value, vocabulary=frozenset()) -> bool:
     """One capitalised ordinary word on its own that isn't also a first name: "Customer", "POLICY". A lower-case hit
     ("obi" in "per chat w/ obi") isn't one: a word a writer didn't capitalise and a layer still took for a name is
     more likely a name."""
@@ -1358,7 +1367,7 @@ def _lone_word(value) -> bool:
     if len(words) != 1 or not words[0][:1].isupper():
         return False
     low = words[0].lower().strip(".,'’")
-    return low not in name_words() and _ordinary(low)
+    return low not in name_words() and (_ordinary(low) or low in vocabulary)
 
 
 def not_person(value, keep=()):
@@ -1654,6 +1663,7 @@ def redact_text(text, run):
             if len(parts) < 2:
                 continue
             all_ordinary = plain_name(n)
+            weak = n in run.weak_names
             for part in parts + [ascii_fold(p) for p in parts if ascii_fold(p) != p]:
                 low = part.lower().strip(".")
                 if len(low) < 3 or low in COMMON_TITLE_WORDS or low in run.keep or low in CITIES or low in COUNTRIES:
@@ -1665,6 +1675,9 @@ def redact_text(text, run):
                 if low in GENERIC_COMPANY_WORDS or low in ORG_ENDINGS or low in TEAM_WORDS:
                     continue
                 if all_ordinary and low not in name_words():
+                    continue
+                # a phrase only the capitalised-phrase rule took for a person: its ordinary and app words stay
+                if weak and low not in name_words() and (_ordinary(part) or low in run.vocabulary):
                     continue
                 # a lone part that is also a first name ("Will", "Grace", "Mark") goes only as written or in
                 # capitals, so "we will" stays; any other part ("Adeola", "kemi") goes in any case

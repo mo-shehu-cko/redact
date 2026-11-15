@@ -167,6 +167,7 @@ class CaseRedactor:
         for n in self._run.pending_people:
             self._run.person("name:" + n.lower(), [n], explicit=True)
         self._run.pending_people = []
+        self._run.vocabulary = vocabulary or frozenset()
         self.strict = strict
         self.vocabulary = vocabulary
         self._model = None
@@ -206,7 +207,8 @@ class CaseRedactor:
                     for i, w in enumerate(words)
                 ]
                 if len(words) >= 2 and not all(ok):
-                    run.person("name:" + phrase.lower(), [phrase])
+                    if run.person("name:" + phrase.lower(), [phrase]):
+                        run.weak_names.add(phrase)
 
     def _model_names(self, text: str) -> None:
         """The model reads a copy the same length as the text, with two changes. Letters joined by "/" or "_"
