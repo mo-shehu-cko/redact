@@ -1638,11 +1638,20 @@ def redact_text(text, run):
                 replacements.append((ascii_fold(n), tok, False))
             if len(parts) < 2:
                 continue
+            all_ordinary = plain_name(n)
             for part in parts + [ascii_fold(p) for p in parts if ascii_fold(p) != p]:
                 low = part.lower().strip(".")
                 if len(low) < 3 or low in COMMON_TITLE_WORDS or low in run.keep or low in CITIES or low in COUNTRIES:
                     continue
-                # a lone part that is also an ordinary word ("Will", "Grace", "Mark") goes only as written or in
+                # never alone: a company or team word ("Group", "Services", "Compliance"), or an ordinary word of a
+                # name made only of ordinary words ("Due" of "Customer Due Diligence", "Price" of "Grace Price") unless
+                # it's also a first name. The whole name is still hidden. A surname in a name with other parts
+                # ("Berg" of "Pieter van der Berg") still goes alone.
+                if low in GENERIC_COMPANY_WORDS or low in ORG_ENDINGS or low in TEAM_WORDS:
+                    continue
+                if all_ordinary and low not in name_words():
+                    continue
+                # a lone part that is also a first name ("Will", "Grace", "Mark") goes only as written or in
                 # capitals, so "we will" stays; any other part ("Adeola", "kemi") goes in any case
                 replacements.append((part, tok, "part" if _ordinary(part) else False))
     for term, tok, cased in sorted(set(replacements), key=lambda x: -len(x[0])):

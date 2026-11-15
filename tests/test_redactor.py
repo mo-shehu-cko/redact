@@ -158,3 +158,31 @@ def test_dense_text_over_the_models_token_limit_is_redacted():
     graph["k7"] = "Ask Tunde Adeyemi"
     out = Redactor(vocabulary=common_words()).case().redact(json.dumps(graph, separators=(",", ":")))
     assert "Tunde" not in out and "Adeyemi" not in out
+
+
+def test_an_ordinary_word_in_a_persons_name_is_not_hidden_on_its_own():
+    text = (
+        "Brindle Oversight Group meets monthly. Tessaly Ravenhurst Group sends reports. The Group signs off. "
+        "Tessaly agreed, and Ravenhurst too."
+    )
+    out = Redactor(name_model="off", names="Tessaly Ravenhurst Group").case().redact(text)
+    assert out == (
+        "Brindle Oversight Group meets monthly. [PERSON-1] sends reports. The Group signs off. "
+        "[PERSON-1] agreed, and [PERSON-1] too."
+    )
+
+
+def test_a_part_that_is_also_a_first_name_is_still_hidden_alone():
+    out = Redactor(name_model="off", names="Grace Price").case().redact("Ask Grace. The price list is attached.")
+    assert out == "Ask [PERSON-1]. The price list is attached."
+
+
+def test_a_phrase_of_ordinary_words_taken_for_a_person_does_not_spread_word_by_word():
+    case = Redactor(name_model="off", names="Customer Due Diligence").case()
+    out = case.redact("Customer Due Diligence is done first. Payment is due on receipt. Every customer is screened.")
+    assert out == "[PERSON-1] is done first. Payment is due on receipt. Every customer is screened."
+
+
+def test_a_surname_that_is_also_a_word_still_goes_alone_in_a_name_with_other_parts():
+    out = Redactor(name_model="off", names="Pieter van der Berg").case().redact("Pieter van der Berg wrote. Ask Berg.")
+    assert "Berg" not in out and "Pieter" not in out
