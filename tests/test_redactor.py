@@ -229,3 +229,11 @@ def test_a_listed_one_word_merchant_is_hidden_and_never_left_as_suspected(word):
     )
     out = case.redact(f"Approved by {word} on 3 March. [PERSON-1] {word} signed. {word} [PERSON-1] checked.")
     assert word not in str(out) and word not in out.report.suspected
+
+
+def test_a_merchant_word_after_a_listed_one_word_merchant_joins_its_token():
+    case = CaseRedactor(
+        names="merchant: Quokka Wren Payments Ltd\nmerchant: Ab", vocabulary=common_words(), name_model="off"
+    )
+    out = str(case.redact("Ab wren policy and Ab_wren staff."))
+    assert out == "[MERCHANT] policy and [MERCHANT] staff."

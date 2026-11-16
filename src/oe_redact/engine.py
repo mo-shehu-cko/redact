@@ -1706,6 +1706,12 @@ def redact_text(text, run):
         else:
             text = sub_count(_cased_regex(term) if cased else name_regex(term), tok, text, run, "person")
             (run.cased_terms if cased else run.private_terms).add(term)
+    # a one-word merchant the caller listed is hidden as written even where the merchant layers skip it (two letters,
+    # or a word they read as ordinary), and the read-back checks for it; first, so the passes below can join a merchant
+    # word that follows it
+    for word in sorted(run.listed_words, key=len, reverse=True):
+        text = sub_count(_cased_regex(word), "[MERCHANT]", text, run, "merchant")
+        run.cased_terms.add(word)
     # Some forms only show once an earlier part is replaced ("Quokka & wren" becomes "[MERCHANT] & wren"), and the
     # read-back runs the same patterns on the output, so repeat until nothing new matches. A match straight after
     # a [MERCHANT] token joins that token rather than adding another.
@@ -1724,11 +1730,6 @@ def redact_text(text, run):
             last = b
         out.append(text[last:])
         text = "".join(out)
-    # a one-word merchant the caller listed is hidden as written even where the layers above skip it (two letters,
-    # or a word they read as ordinary), and the read-back checks for it
-    for word in sorted(run.listed_words, key=len, reverse=True):
-        text = sub_count(_cased_regex(word), "[MERCHANT]", text, run, "merchant")
-        run.cased_terms.add(word)
     return text
 
 
