@@ -57,6 +57,16 @@ def test_a_merchant_named_for_the_case_is_redacted():
     assert "Quokka" not in out and "[MERCHANT]" in out
 
 
+@pytest.mark.parametrize(
+    "text",
+    ["Quokka & wren group policy.", "Quokka - wren staff", "QUOKKA_wren and Quokka.wren", "Quokka & wren & WREN"],
+)
+def test_a_merchant_part_that_only_shows_after_the_first_pass_is_replaced_too(text):
+    case = Redactor(vocabulary=common_words(), name_model="off").case(merchant="Quokka Wren Payments Ltd")
+    out = str(case.redact(text))
+    assert "uokka" not in out.lower() and "wren" not in out.lower() and "[MERCHANT][MERCHANT]" not in out
+
+
 def test_an_app_can_add_its_own_case_class():
     class Mine(CaseRedactor):
         pass

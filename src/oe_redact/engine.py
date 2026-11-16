@@ -919,7 +919,9 @@ class Run:
     def merchant_spans(self, text):
         spans = list(self.explicit_index().find(text))
         for rx in self.merchant_res:
-            spans += [m.span() for m in rx.finditer(text) if not _known_glued(m.group(0))]
+            # a word straight after a [MERCHANT] token is the merchant's, even when it's also a dictionary word
+            after_token = rx.pattern.startswith(_AFTER_TOKEN)
+            spans += [m.span() for m in rx.finditer(text) if after_token or not _known_glued(m.group(0))]
         if self.global_index is not None:
             spans += self.global_index.find(text)
         out = []
@@ -1185,6 +1187,9 @@ _LEGAL_WORDS = {
 }
 
 
+_AFTER_TOKEN = r"(?<=\[MERCHANT\])"
+
+
 def _known_glued(word):
     """A run-on match that is itself a dictionary word ("Wrench" for the merchant word "Wren") is not the merchant."""
     w = word.strip(" .*@_-").lower()
@@ -1223,7 +1228,7 @@ def merchant_forms(name, keep=()):
             spaced = r"[ .]{1,2}".join(re.escape(c) for c in w)
             res.append(re.compile(rf"(?<![^\W\d_]){spaced}(?![^\W\d_])", re.I))
         # the word straight after an earlier match of the merchant, in any case: "[MERCHANT]_wren", "Quokka & Wren"
-        res.append(re.compile(rf"(?<=\[MERCHANT\])[\s_&.\-]{{0,3}}{re.escape(w)}(?![^\W\d_])", re.I))
+        res.append(re.compile(rf"{_AFTER_TOKEN}[\s_&.\-]{{0,3}}{re.escape(w)}(?![^\W\d_])", re.I))
     caps = [w[0] for w in words if w[:1].isalpha()]
     if len(caps) >= 3:
         initials = r"\.?\s?".join(re.escape(c.upper()) for c in caps) + r"\.?"
@@ -1693,18 +1698,28 @@ def redact_text(text, run):
         else:
             text = sub_count(_cased_regex(term) if cased else name_regex(term), tok, text, run, "person")
             (run.cased_terms if cased else run.private_terms).add(term)
-    spans = run.merchant_spans(text)
-    if spans:
+    # Some forms only show once an earlier part is replaced ("Quokka & wren" becomes "[MERCHANT] & wren"), and the
+    # read-back runs the same patterns on the output, so repeat until nothing new matches. A match straight after
+    # a [MERCHANT] token joins that token rather than adding another.
+    for _ in range(MERCHANT_PASSES):
+        spans = run.merchant_spans(text)
+        if not spans:
+            break
         out, last = [], 0
         for a, b in spans:
-            out.append(text[last:a])
-            out.append("[MERCHANT]")
-            run.counts["merchant"] += 1
+            between = text[last:a]
+            out.append(between)
+            if not (text[:a].endswith("[MERCHANT]") or (between == "" and last > 0)):
+                out.append("[MERCHANT]")
+                run.counts["merchant"] += 1
             run.trace.append(("merchant", text[a:b], "[MERCHANT]"))
             last = b
         out.append(text[last:])
         text = "".join(out)
     return text
+
+
+MERCHANT_PASSES = 4  # each pass can only reveal a form that touches a token made by the pass before
 
 
 def residual_candidates(text, run):
