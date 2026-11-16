@@ -1642,7 +1642,7 @@ def redact_text(text, run):
         "number",
     )
     text = sub_count(IP_RE, "[IP]", text, run, "ip")
-    for addr in sorted(run.addresses, key=len, reverse=True):
+    for addr in sorted(run.addresses, key=lambda a: (-len(a), a)):
         text = sub_count(re.compile(re.escape(addr)), "[ADDRESS]", text, run, "address")
         run.private_terms.add(addr)
     text = sub_count(POSTCODE_RE, "[ADDRESS]", text, run, "address")
@@ -1695,7 +1695,7 @@ def redact_text(text, run):
                 # a lone part that is also a first name ("Will", "Grace", "Mark") goes only as written or in
                 # capitals, so "we will" stays; any other part ("Adeola", "kemi") goes in any case
                 replacements.append((part, tok, "part" if _ordinary(part) else False))
-    for term, tok, cased in sorted(set(replacements), key=lambda x: -len(x[0])):
+    for term, tok, cased in sorted(set(replacements), key=lambda x: (-len(x[0]), x[0], x[1], str(x[2]))):
         if term.lower() in run.keep or len(term) < 2:
             continue
         if cased == "part":
@@ -1719,7 +1719,7 @@ def redact_text(text, run):
             if listed_done:
                 break
             listed_done = True
-            for word in sorted(run.listed_words, key=len, reverse=True):
+            for word in sorted(run.listed_words, key=lambda w: (-len(w), w)):
                 text = sub_count(_cased_regex(word), "[MERCHANT]", text, run, "merchant")
                 run.cased_terms.add(word)
             continue

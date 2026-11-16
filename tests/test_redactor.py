@@ -3,6 +3,7 @@ is invented."""
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 
@@ -256,3 +257,28 @@ def test_a_listed_one_word_merchant_never_splits_a_longer_merchant_name(names, t
     assert "Payments" not in out and "wren" not in out.lower() and " Ab" not in out
     if expected:
         assert out == expected
+
+
+def test_the_same_input_gives_the_same_output_in_every_process():
+    # Python orders sets of strings differently in each process, so names that tie on length (a shared surname) must
+    # be ordered by something fixed, or the tokens and what's left as suspected change from run to run
+    script = (
+        "from oe_redact import Redactor\n"
+        "from oe_redact.engine import common_words\n"
+        "case = Redactor(vocabulary=common_words(), name_model='off').case(merchant='Quokka Wren Payments Ltd',"
+        " people='Amara Okafor\\nChinwe Okafor\\nTunde Okafor Adeyemi\\nKemi Adeyemi')\n"
+        "for t in ['Applicant: Okafor, Chinwe Amara.', 'Okafor signed; Adeyemi checked.', 'Ask Kemi Okafor and Tunde"
+        " Adeyemi.']:\n"
+        "    print(case.redact(t))\n"
+    )
+    outputs = {
+        subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            check=True,
+            env={**os.environ, "PYTHONHASHSEED": seed},
+        ).stdout
+        for seed in ("0", "1", "2", "3", "4", "5")
+    }
+    assert len(outputs) == 1
