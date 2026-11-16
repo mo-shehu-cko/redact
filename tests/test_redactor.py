@@ -220,3 +220,12 @@ def test_the_ordinary_words_of_a_weakly_found_name_are_not_hidden_alone():
     case = Redactor(name_model="off", vocabulary=common_words()).case()
     out = case.redact("We use Ledger Bridge Zorbalek daily. Each Ledger entry and every Bridge Payment is logged.")
     assert out == "We use [PERSON-1] daily. Each Ledger entry and every Bridge Payment is logged."
+
+
+@pytest.mark.parametrize("word", ["Ab", "Brindlecote", "Ledger"])
+def test_a_listed_one_word_merchant_is_hidden_and_never_left_as_suspected(word):
+    case = CaseRedactor(
+        names=f"merchant: Quokka Wren Payments Ltd\nmerchant: {word}", vocabulary=common_words(), name_model="off"
+    )
+    out = case.redact(f"Approved by {word} on 3 March. [PERSON-1] {word} signed. {word} [PERSON-1] checked.")
+    assert word not in str(out) and word not in out.report.suspected

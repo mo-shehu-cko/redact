@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from oe_redact.names import NameIndex, variants
+from oe_redact.names import NameIndex, _legal_free, variants
 
 DATA = Path(__file__).resolve().parent / "data"
 
@@ -862,6 +862,7 @@ class Run:
         self.trace = []  # (category, original text) in the order replaced, for the page's "what was replaced" list
         self.merchant_terms = set()
         self.merchant_res = []  # spellings of the case's own merchant the index can't match: initials, glued, spaced
+        self.listed_words = set()  # one-word merchants the caller listed, hidden as written whatever the other layers skip
         self.global_index = global_index
         # City names and "based in X" places. Off by default: only people and merchants need hiding, and a judge
         # needs to read where a merchant operates. Street addresses and postcodes are always redacted.
@@ -900,6 +901,13 @@ class Run:
             terms, res = merchant_forms(name, self.keep)
             self.merchant_terms |= terms
             self.merchant_res += res
+            word = _legal_free(name)
+            if (
+                re.fullmatch(r"[^\W\d_]{2,}", word)
+                and word.lower() not in COMMON_TITLE_WORDS
+                and word.lower() not in self.user_keep
+            ):
+                self.listed_words.add(word)
 
     def case_token(self, number):
         """The same case number gets the same token, [CASE-1], [CASE-2], through the whole thread."""
@@ -1716,6 +1724,11 @@ def redact_text(text, run):
             last = b
         out.append(text[last:])
         text = "".join(out)
+    # a one-word merchant the caller listed is hidden as written even where the layers above skip it (two letters,
+    # or a word they read as ordinary), and the read-back checks for it
+    for word in sorted(run.listed_words, key=len, reverse=True):
+        text = sub_count(_cased_regex(word), "[MERCHANT]", text, run, "merchant")
+        run.cased_terms.add(word)
     return text
 
 
