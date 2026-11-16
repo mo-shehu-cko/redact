@@ -1706,19 +1706,23 @@ def redact_text(text, run):
         else:
             text = sub_count(_cased_regex(term) if cased else name_regex(term), tok, text, run, "person")
             (run.cased_terms if cased else run.private_terms).add(term)
-    # a one-word merchant the caller listed is hidden as written even where the merchant layers skip it (two letters,
-    # or a word they read as ordinary), and the read-back checks for it; first, so the passes below can join a merchant
-    # word that follows it
-    for word in sorted(run.listed_words, key=len, reverse=True):
-        text = sub_count(_cased_regex(word), "[MERCHANT]", text, run, "merchant")
-        run.cased_terms.add(word)
     # Some forms only show once an earlier part is replaced ("Quokka & wren" becomes "[MERCHANT] & wren"), and the
     # read-back runs the same patterns on the output, so repeat until nothing new matches. A match straight after
-    # a [MERCHANT] token joins that token rather than adding another.
+    # a [MERCHANT] token joins that token rather than adding another. Once the patterns find nothing, a one-word
+    # merchant the caller listed is hidden as written where they skip it (two letters, or a word they read as
+    # ordinary), and the passes run again so a merchant word after it joins its token. Listed words go after the
+    # first passes so they never split a longer merchant name ("Quokka Wren Payments" with "Wren" listed).
+    listed_done = False
     for _ in range(MERCHANT_PASSES):
         spans = run.merchant_spans(text)
         if not spans:
-            break
+            if listed_done:
+                break
+            listed_done = True
+            for word in sorted(run.listed_words, key=len, reverse=True):
+                text = sub_count(_cased_regex(word), "[MERCHANT]", text, run, "merchant")
+                run.cased_terms.add(word)
+            continue
         out, last = [], 0
         for a, b in spans:
             between = text[last:a]
@@ -1730,10 +1734,13 @@ def redact_text(text, run):
             last = b
         out.append(text[last:])
         text = "".join(out)
+    if not listed_done:
+        for word in run.listed_words:
+            run.cased_terms.add(word)  # the read-back still checks for it if the passes ran out first
     return text
 
 
-MERCHANT_PASSES = 4  # each pass can only reveal a form that touches a token made by the pass before
+MERCHANT_PASSES = 6  # each pass can only reveal a form that touches a token made by the pass before
 
 
 def residual_candidates(text, run):

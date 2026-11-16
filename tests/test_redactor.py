@@ -237,3 +237,22 @@ def test_a_merchant_word_after_a_listed_one_word_merchant_joins_its_token():
     )
     out = str(case.redact("Ab wren policy and Ab_wren staff."))
     assert out == "[MERCHANT] policy and [MERCHANT] staff."
+
+
+@pytest.mark.parametrize(
+    ("names", "text", "expected"),
+    [
+        ("merchant: Wren", "Quokka Wren Payments policy.", "[MERCHANT] policy."),
+        ("merchant: Quokka", "Quokka Wren Payments and QuokkaWren.", "[MERCHANT] and [MERCHANT]."),
+        ("merchant: Ledger", "Ledger Quokka Wren Payments.", "[MERCHANT]."),
+        ("merchant: Harbour Ab\nmerchant: Ab", "Signed by Harbour Ab today. Ab wren too.", None),
+    ],
+)
+def test_a_listed_one_word_merchant_never_splits_a_longer_merchant_name(names, text, expected):
+    case = CaseRedactor(
+        names=f"merchant: Quokka Wren Payments Ltd\n{names}", vocabulary=common_words(), name_model="off", strict=True
+    )
+    out = str(case.redact(text))
+    assert "Payments" not in out and "wren" not in out.lower() and " Ab" not in out
+    if expected:
+        assert out == expected
