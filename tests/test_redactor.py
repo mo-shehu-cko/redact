@@ -388,3 +388,16 @@ def test_a_name_broken_across_a_quoted_line_is_still_found():
     case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Zorbalek Technology Quintavelle Co Ltd")
     out = str(case.redact("> On Monday, Zorbalek Technology\n> Quintavelle Co. Ltd. wrote:"))
     assert "Quintavelle" not in out and "Zorbalek" not in out
+
+
+def test_each_distinctive_word_of_a_merchant_name_is_hidden_on_its_own():
+    case = CaseRedactor(names="merchant: Quokka Brindlecote Payments Ltd", vocabulary=common_words(), name_model="off")
+    out = str(case.redact("Brindlecote sent the file. We asked BRINDLECOTE and Quokka about Payments."))
+    assert "rindlecote" not in out.lower() and "Quokka" not in out
+    assert "Payments" in out
+
+
+def test_an_ordinary_word_of_a_merchant_name_is_hidden_only_mid_sentence():
+    case = CaseRedactor(names="merchant: Quokka Wren Payments Ltd", vocabulary=common_words(), name_model="off")
+    out = str(case.redact("We asked Wren for the file. A wren sang. Payments are due."))
+    assert out == "We asked [MERCHANT] for the file. A wren sang. Payments are due."

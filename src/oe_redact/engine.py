@@ -912,6 +912,7 @@ class Run:
         self.merchant_res = []  # spellings of the case's own merchant the index can't match: initials, glued, spaced
         # one-word merchants the caller listed, hidden as written whatever the other layers skip
         self.listed_words = set()
+        self.listed_mid = set()  # ordinary words of a merchant's name, hidden only mid-sentence
         self.global_index = global_index
         # City names and "based in X" places. Off by default: only people and merchants need hiding, and a judge
         # needs to read where a merchant operates. Street addresses and postcodes are always redacted.
@@ -957,6 +958,20 @@ class Run:
                 and word.lower() not in self.user_keep
             ):
                 self.listed_words.add(word)
+            # each distinctive word of a longer name is hidden on its own too ("Wren" from "Quokka Wren Payments"):
+            # people shorten a merchant to any one of its words, not only the first
+            # people shorten a merchant to any one of its words, not only the first. A distinctive word ("Wren" from
+            # "Quokka Wren Payments") is hidden wherever it's written with a capital; an ordinary English word only
+            # mid-sentence, where its capital marks it as a name. Company words ("Payments", "Group") stay.
+            for part in re.split(r"[\s\-_/&,.]+", word):
+                if (
+                    re.fullmatch(r"[^\W\d_]{3,}", part)
+                    and part != word
+                    and not _never_a_lone_name(part)
+                    and part.lower() not in self.user_keep
+                    and part.lower() not in self.keep
+                ):
+                    (self.listed_mid if _ordinary(part) else self.listed_words).add(part)
 
     def case_token(self, number):
         """The same case number gets the same token, [CASE-1], [CASE-2], through the whole thread."""
@@ -1836,6 +1851,8 @@ def redact_text(text, run):
             for word in sorted(run.listed_words, key=lambda w: (-len(w), w)):
                 text = sub_count(_cased_regex(word), "[MERCHANT]", text, run, "merchant")
                 run.cased_terms.add(word)
+            for word in sorted(run.listed_mid, key=lambda w: (-len(w), w)):
+                text = sub_count(_cased_regex(word, mid_sentence=True), "[MERCHANT]", text, run, "merchant")
             continue
         out, last = [], 0
         for a, b in spans:
