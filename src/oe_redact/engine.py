@@ -853,6 +853,16 @@ LABEL_MERCHANT_RE = re.compile(
     r"(?im)^[ \t\u2022*\-]*(?:merchant name|account name|legal name|trading name|company name|business name|merchant)"
     r"[ \t]*:[ \t]*([^\n]{2,80}?)[ \t]*$"
 )
+# the merchant's other names: a trading name ("d/b/a Zorbalek Pay", "trading as 'Brindle'"), a former name, or a
+# company of its group ("our sister company, Quokka Labs"). Each one is hidden as the merchant is.
+_COMPANY_NAME = r"((?:The[ \t]+)?[A-Z0-9][\w&'’.\-]*(?:[ \t]+(?:&|and|of|[A-Z0-9][\w&'’.\-]*)){0,5})"
+OTHER_NAME_CUE_RE = re.compile(
+    r"(?<![^\W\d_])(?:(?i:d/b/a|d\.b\.a\.?|dba|doing[ \t]+business[ \t]+as|trading[ \t]+as|trades[ \t]+as|t/a|"
+    r"operating[ \t]+as|formerly(?:[ \t]+known[ \t]+as)?|f/k/a|fka|also[ \t]+known[ \t]+as|a/k/a|"
+    r"(?:parent|sister|holding|group|affiliated?|related|associated)[ \t]+(?:company|entity|business)"
+    r"(?:[ \t]+(?:is|called|named))?|subsidiary(?:[ \t]+of)?))"
+    r"[ \t]*[,:]?[ \t]*[\"'“‘(]?[ \t]*" + _COMPANY_NAME
+)
 LEGAL_SUFFIX_RE = re.compile(
     r"[ ,]+(?:inc|ltd|limited|llc|plc|gmbh|corp|corporation|co|sa|ag|bv|nv|pty|lp|llp)\.?$", re.I
 )
@@ -1122,6 +1132,10 @@ class Run:
                 self.person("name:" + name.lower(), [name])
         for m in LABEL_MERCHANT_RE.finditer(text):
             self.add_merchant(m.group(1))
+        for m in OTHER_NAME_CUE_RE.finditer(text):
+            name = re.sub(r"(?:[ \t]+(?:&|and|of))+$", "", m.group(1)).strip(" .'’")
+            if len(name) >= 2 and name.lower() not in self.keep and not known_word(name.lower()):
+                self.add_merchant(name, explicit=True)
         lines = text.splitlines()
         for i, ln in enumerate(lines):
             if SIGNOFF.match(ln):

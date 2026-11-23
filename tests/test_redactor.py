@@ -349,3 +349,22 @@ def test_a_name_after_a_sign_off_on_the_same_line_is_a_person(text, expected):
 def test_people_added_to_a_thread_are_hidden(text, expected):
     out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text))
     assert out == (expected or text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Quintavelle Ltd d/b/a Zorbalek Pay. The Zorbalek Pay app and ZORBALEK PAY receipts.",
+        'Quintavelle Ltd, trading as "Zorbalek Pay", sends Zorbalek Pay receipts.',
+        "Our sister company, Zorbalek Pay Ltd, holds the licence. Zorbalek Pay signs too.",
+        "Quintavelle Ltd (formerly Zorbalek Pay) signs. Zorbalek Pay was the old name.",
+    ],
+)
+def test_the_merchants_other_names_are_hidden_as_the_merchant(text):
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case(merchant="Quintavelle Ltd").redact(text))
+    assert "Zorbalek" not in out and "ZORBALEK" not in out and "Quintavelle" not in out
+
+
+def test_a_trading_name_cue_followed_by_an_ordinary_word_hides_nothing():
+    text = "We trade as normal. The parent company is responsible."
+    assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == text
