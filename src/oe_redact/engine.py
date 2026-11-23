@@ -1005,6 +1005,8 @@ class Run:
         first name ("Customer", "Policy", "COMPLIANCE") is skipped too, unless the cue is `strong`: a title
         ("Mr Price") or a confident model hit."""
         key = key.lower()
+        if key.startswith("name:") and _never_a_lone_name(key[5:]):
+            return None  # "Re", "Be", "Pay": not a person's whole name, even when listed
         if key.startswith("name:") and not explicit and not_person(key[5:], self.keep):
             return None
         if (
@@ -1498,6 +1500,25 @@ def plain_name(name) -> bool:
 SHORT_WORDS = frozenset("a i am an as at be by do go he if in is it me my no of oh ok on or ox so to up us we".split())
 
 
+# words that are never a person's whole name, even in the caller's list: short words, the start of a subject line
+# ("Re:", "Fw:"), and company or team words. "Or" and "Oh" stay possible: they are names ("Dear Or").
+_EMAIL_WORDS = {"re", "fw", "fwd", "cc", "bcc", "ps", "hi"}
+
+
+def _never_a_lone_name(name) -> bool:
+    low = name.strip(" .:").lower()
+    if " " in low:
+        return False
+    return (
+        (low in SHORT_WORDS and low not in {"or", "oh"})
+        or low in _EMAIL_WORDS
+        or low in GENERIC_COMPANY_WORDS
+        or low in TEAM_WORDS
+        or low in ORG_ENDINGS
+        or low in COMMON_TITLE_WORDS
+    )
+
+
 def _ordinary(word) -> bool:
     low = word.lower().strip(".")
     return word[:1].isalpha() and _latin(word[0]) and (low in name_words() or known_word(low))
@@ -1518,7 +1539,9 @@ def name_regex(term):
     term = term.strip()
     parts = [re.escape(p) for p in re.split(r"[\s\-_]+", term) if p]
     body = r"[\s\-_]?".join(parts)
-    head = r"(?<![^\W\d_])" if term and _latin(term[0]) else ""
+    # a word starting in lower case straight after a letter and an apostrophe is the end of a contraction ("you're",
+    # "don't"), never a name
+    head = r"(?<![^\W\d_])(?!(?<=[^\W\d_]['’])(?-i:[a-z]))" if term and _latin(term[0]) else ""
     tail = r"(?![^\W\d_])" if term and _latin(term[-1]) else ""
     return re.compile(head + body + tail, re.I)
 

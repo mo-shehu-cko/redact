@@ -38,7 +38,9 @@ def _fold_char(c: str) -> str:
     return base if len(base) == 1 and base.isalpha() else c
 
 
-GAP_OK = re.compile(r"^[\s\-_]+$")
+# what may come between two words of a name: spaces, hyphens, underscores, or a line break inside a quoted reply
+# ("Zorbalek Technology\n> Quintavelle")
+GAP_OK = re.compile(r"^(?:[\s\-_]+|[ \t]*\n(?:[ \t]*>)+[ \t]*)$")
 MAX_WORDS = 6
 STALE_DAYS = 3
 KEYCHAIN_SERVICE = "pact-redact"

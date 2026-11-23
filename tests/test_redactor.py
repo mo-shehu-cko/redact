@@ -368,3 +368,23 @@ def test_the_merchants_other_names_are_hidden_as_the_merchant(text):
 def test_a_trading_name_cue_followed_by_an_ordinary_word_hides_nothing():
     text = "We trade as normal. The parent company is responsible."
     assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == text
+
+
+@pytest.mark.parametrize("listed", ["Re", "Be", "Pay", "Compliance"])
+def test_a_listed_person_that_is_only_a_short_or_company_word_is_not_a_person(listed):
+    case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Zorbalek Ltd", people=listed)
+    text = "Re: Case review. Hope you’re well; it could not be located. Zorbalek - Pay to Card. Compliance signs."
+    assert str(case.redact(text)) == text.replace("Zorbalek", "[MERCHANT]")
+
+
+def test_the_end_of_a_contraction_is_never_a_name():
+    case = Redactor(name_model="off").case(people="Ve")
+    assert str(case.redact("Ve wrote. I’ve read it, and we've signed. Ask Ve.")) == (
+        "[PERSON-1] wrote. I’ve read it, and we've signed. Ask [PERSON-1]."
+    )
+
+
+def test_a_name_broken_across_a_quoted_line_is_still_found():
+    case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Zorbalek Technology Quintavelle Co Ltd")
+    out = str(case.redact("> On Monday, Zorbalek Technology\n> Quintavelle Co. Ltd. wrote:"))
+    assert "Quintavelle" not in out and "Zorbalek" not in out

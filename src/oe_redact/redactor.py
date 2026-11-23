@@ -48,6 +48,11 @@ STRONG_MODEL_SCORE = 0.9
 SPACED_LETTERS_RE = re.compile(r"(?<![^\W\d_])[^\W\d_](?: {1,2}[^\W\d_]){4,}(?![^\W\d_])")
 
 
+_COMPANY_AFTER_RE = re.compile(
+    r"[ \t,]*(?:\n(?:[ \t]*>)*[ \t]*)?(?:co|ltd|limited|llc|inc|plc|gmbh|corp|corporation|pty|llp)\b\.?", re.I
+)
+
+
 class RedactionRefused(Exception):
     """The read-back found text that should have been replaced. Nothing is returned."""
 
@@ -250,6 +255,10 @@ class CaseRedactor:
             if not words:
                 continue
             whole = " ".join(words)
+            # a "person" followed by a legal ending is a company: "Zorbalek Technology Quintavelle Co. Ltd."
+            if _COMPANY_AFTER_RE.match(text, span.end):
+                run.add_merchant(whole)
+                continue
             run.person(
                 "name:" + whole.lower(),
                 [value if len(words) == len(value.split()) else whole],
