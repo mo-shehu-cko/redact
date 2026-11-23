@@ -282,3 +282,50 @@ def test_the_same_input_gives_the_same_output_in_every_process():
         for seed in ("0", "1", "2", "3", "4", "5")
     }
     assert len(outputs) == 1
+
+
+@pytest.mark.parametrize(
+    "text", ["Dear Or,\nThe details are missing or not clearly defined.", "Ask Or. Either or both."]
+)
+def test_a_one_word_name_that_is_also_a_short_word_goes_only_as_written(text):
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case(people="Or").redact(text))
+    assert "Or" not in out.replace("OR", "") and " or " in out
+
+
+def test_country_names_are_neither_people_nor_suspected():
+    text = "Allowed countries:\n> Åland Islands > Belgium > Bulgaria > Czech Republic > Spain > El Salvador >"
+    out = Redactor(name_model="off", vocabulary=common_words()).case().redact(text)
+    assert str(out) == text and not out.report.suspected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Dear QUOKKA WRÉN PAYMENTS team,",
+        "Dear QUOKKA WREN PAYMENTS team,",
+        "Dear Quokka Wrén team,",
+    ],
+)
+def test_a_merchant_written_with_accents_or_in_capitals_is_one_token(text):
+    case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Quokka Wren Payments Ltd")
+    assert str(case.redact(text)) == "Dear [MERCHANT] team,"
+
+
+def test_a_shortened_merchant_word_after_the_merchant_is_hidden():
+    case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Nordvik Spelautomatforening")
+    out = str(case.redact("NORDVIK SPELAUTFÖRENING has sent the form. A spelling error stays."))
+    assert out == "[MERCHANT] has sent the form. A spelling error stays."
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Thanks, Zorbalek", "Thanks, [PERSON-1]"),
+        ("Kind regards, Grace\nThe file is late.", "Kind regards, [PERSON-1]\nThe file is late."),
+        ("Thanks, all. The file is late.", None),
+        ("Thanks, Team", None),
+    ],
+)
+def test_a_name_after_a_sign_off_on_the_same_line_is_a_person(text, expected):
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text))
+    assert out == (expected or text)

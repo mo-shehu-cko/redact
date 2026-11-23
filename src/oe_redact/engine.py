@@ -6,6 +6,7 @@ replaced so the page can show it, which makes the result as sensitive as the pas
 
 from __future__ import annotations
 
+import functools
 import re
 import unicodedata
 from collections import Counter
@@ -670,6 +671,18 @@ COUNTRIES = {
     "norway",
     "denmark",
 }
+
+
+def _country_names() -> frozenset[str]:
+    """data/countries.txt: every country and territory, as places that stay readable."""
+    try:
+        text = (DATA / "countries.txt").read_text(encoding="utf-8")
+    except OSError:
+        return frozenset()
+    return frozenset(ln.strip() for ln in text.splitlines() if ln.strip() and not ln.startswith("#"))
+
+
+COUNTRIES |= _country_names()
 LOCATION_CUE_RE = re.compile(
     r"\b(?:based|located|headquartered|incorporated|registered|established|operating|operates|offices?|branch|"
     r"resident|residing|living|lives|moved|relocated)\s+(?:in|at|to|from)\s+(?:the\s+)?"
@@ -708,6 +721,8 @@ ROLE_NAME_RE = re.compile(
 ACTION_CUE_RE = re.compile(
     r"(?i)\b(?:(?:prepared|signed|approved|reviewed|submitted|completed|authored|written|escalated|assigned|"
     r"forwarded|requested|verified|checked|raised|owned|handled)[ \t]+(?:by|to)|thanks[ \t]+to|ask(?:ed)?|"
+    # a sign-off with the name on the same line: "Thanks, Tunde", "Kind regards, Grace"
+    r"(?:(?:many[ \t]+)?thanks|thank[ \t]+you|(?:kind|best|warm|warmest)[ \t]+regards|regards|cheers|best)(?=[ \t]*,)|"
     r"spoke[ \t]+(?:to|with)|talked[ \t]+to|chat(?:ted)?[ \t]+(?:w/|with)|call[ \t]+with|met[ \t]+with|"
     r"(?:email|e-mail|message|note|call|reply|update|word|letter)[ \t]+from|"
     r"approver|reviewer|preparer|contact|cc|applicant|customer|client|beneficiary|payee|cardholder|"
@@ -862,7 +877,8 @@ class Run:
         self.trace = []  # (category, original text) in the order replaced, for the page's "what was replaced" list
         self.merchant_terms = set()
         self.merchant_res = []  # spellings of the case's own merchant the index can't match: initials, glued, spaced
-        self.listed_words = set()  # one-word merchants the caller listed, hidden as written whatever the other layers skip
+        # one-word merchants the caller listed, hidden as written whatever the other layers skip
+        self.listed_words = set()
         self.global_index = global_index
         # City names and "based in X" places. Off by default: only people and merchants need hiding, and a judge
         # needs to read where a merchant operates. Street addresses and postcodes are always redacted.
@@ -1198,6 +1214,34 @@ _LEGAL_WORDS = {
 _AFTER_TOKEN = r"(?<=\[MERCHANT\])"
 
 
+@functools.cache
+def _accented() -> dict[str, str]:
+    """Each ASCII letter and the Latin letters that fold to it: "o" -> "oòóôõöøō…"."""
+    out: dict[str, set[str]] = {}
+    for cp in range(0xC0, 0x250):
+        c = chr(cp)
+        base = ascii_fold(c)
+        if len(base) == 1 and base.isascii() and base.isalpha():
+            out.setdefault(base.lower(), set()).add(c.lower())
+            out.setdefault(base.upper(), set()).add(c.upper())
+    return {b: "".join(sorted(v)) for b, v in out.items()}
+
+
+def _fold_escape(word):
+    """`re.escape(word)`, with each plain letter also matching its accented forms, so a merchant registered as
+    "Spelautomatforening" is found where an email writes "SPELAUTOMATFÖRENING"."""
+    acc = _accented()
+    return "".join(f"[{c}{acc[c]}]" if c in acc else re.escape(c) for c in word)
+
+
+def _shortened(word):
+    """A shortened form of a long merchant word straight after a [MERCHANT] token: its first four and last four
+    letters with letters left out between ("SPELAUTFÖRENING" for "Spelautomatforening")."""
+    if len(word) < 10:
+        return ""
+    return rf"{_fold_escape(word[:4])}[^\W\d_]{{0,{len(word) - 8}}}{_fold_escape(word[-4:])}"
+
+
 def _known_glued(word):
     """A run-on match that is itself a dictionary word ("Wrench" for the merchant word "Wren") is not the merchant."""
     w = word.strip(" .*@_-").lower()
@@ -1226,17 +1270,19 @@ def merchant_forms(name, keep=()):
             # the word, alone or with letters run on ("Wrenly", "WrenPay", "quokkawren"): any case for a coined
             # word, as written or in capitals for an ordinary one; a run-on result that is itself a word stays
             flags = 0 if ordinary else re.I
-            body = re.escape(w) if not ordinary else f"(?:{re.escape(w)}|{re.escape(w.upper())})"
+            body = _fold_escape(w) if not ordinary else f"(?:{_fold_escape(w)}|{_fold_escape(w.upper())})"
             res.append(re.compile(rf"(?<![^\W\d_]){body}[^\W\d_]*", flags))
             res.append(
-                re.compile(rf"(?<![^\W\d_])[^\W\d_]+{re.escape(low)}(?![^\W\d_])", re.I)
+                re.compile(rf"(?<![^\W\d_])[^\W\d_]+{_fold_escape(low)}(?![^\W\d_])", re.I)
                 if not ordinary
                 else re.compile(r"(?!x)x")
             )
-            spaced = r"[ .]{1,2}".join(re.escape(c) for c in w)
+            spaced = r"[ .]{1,2}".join(_fold_escape(c) for c in w)
             res.append(re.compile(rf"(?<![^\W\d_]){spaced}(?![^\W\d_])", re.I))
-        # the word straight after an earlier match of the merchant, in any case: "[MERCHANT]_wren", "Quokka & Wren"
-        res.append(re.compile(rf"{_AFTER_TOKEN}[\s_&.\-]{{0,3}}{re.escape(w)}(?![^\W\d_])", re.I))
+        # the word straight after an earlier match of the merchant, in any case and with or without accents
+        # ("[MERCHANT]_wren", "Quokka & Wren"), or shortened ("[MERCHANT] SPELAUTFÖRENING")
+        after = f"(?:{_fold_escape(w)}|{_shortened(w)})" if _shortened(w) else _fold_escape(w)
+        res.append(re.compile(rf"{_AFTER_TOKEN}[\s_&.\-]{{0,3}}{after}(?![^\W\d_])", re.I))
     caps = [w[0] for w in words if w[:1].isalpha()]
     if len(caps) >= 3:
         initials = r"\.?\s?".join(re.escape(c.upper()) for c in caps) + r"\.?"
@@ -1402,9 +1448,14 @@ def _latin(ch):
 
 
 def plain_name(name) -> bool:
-    """True when every word of a name is also an ordinary English word ("Will", "Grace Hope")."""
+    """True when every word of a name is also an ordinary English word ("Will", "Grace Hope", "Or")."""
     parts = [p for p in re.split(r"[\s,]+", name) if p]
-    return bool(parts) and all(_ordinary(p) for p in parts)
+    return bool(parts) and all(p.lower().strip(".") in SHORT_WORDS or _ordinary(p) for p in parts)
+
+
+# English words of one or two letters, which the common-words list leaves out: a person found as "Or" ("Dear Or")
+# is hidden only as written or in capitals, so every "or" in the text stays
+SHORT_WORDS = frozenset("a i am an as at be by do go he if in is it me my no of oh ok on or ox so to up us we".split())
 
 
 def _ordinary(word) -> bool:
@@ -1726,6 +1777,10 @@ def redact_text(text, run):
         out, last = [], 0
         for a, b in spans:
             between = text[last:a]
+            # two parts of the merchant's name next to each other ("NORDVIK SPELAUTOMATFÖRENING", each found on
+            # its own) are one name, so one token
+            if last > 0 and re.fullmatch(r"[ \t_&.\-]{1,3}", between):
+                between = ""
             out.append(between)
             if not (text[:a].endswith("[MERCHANT]") or (between == "" and last > 0)):
                 out.append("[MERCHANT]")
@@ -1741,6 +1796,11 @@ def redact_text(text, run):
 
 
 MERCHANT_PASSES = 6  # each pass can only reveal a form that touches a token made by the pass before
+
+
+@functools.cache
+def _multi_word_places() -> tuple[str, ...]:
+    return tuple(sorted({ascii_fold(p) for p in COUNTRIES | CITIES if " " in p}))
 
 
 def residual_candidates(text, run):
@@ -1759,6 +1819,14 @@ def residual_candidates(text, run):
         found[phrase] += 1
     # a single capitalised word in the middle of a sentence may be a first name or a nickname
     kept_words = {w for phrase in run.keep for w in phrase.split()}
+    # the words of a place written in more than one word ("Czech Republic", "Åland Islands") aren't names alone
+    folded = ascii_fold(clean).lower()
+    kept_words |= {
+        w
+        for place in _multi_word_places()
+        if place in folded and re.search(rf"(?<![^\W\d_]){re.escape(place)}(?![^\W\d_])", folded)
+        for w in place.split()
+    }
     for m in SINGLE_CAP_RE.finditer(clean):
         before = clean[: m.start()].rstrip(" \t")
         word = m.group(0)
@@ -1770,6 +1838,7 @@ def residual_candidates(text, run):
             or word.lower() in COMMON_TITLE_WORDS
             or word.lower() in SUSPECT_IGNORE
             or word.lower() in kept_words
+            or ascii_fold(word).lower() in kept_words
             or word in TITLES
         ):
             continue

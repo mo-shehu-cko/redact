@@ -23,10 +23,21 @@ import secrets
 import stat
 import subprocess
 import sys
+import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
 
 WORD_RE = re.compile(r"[A-Za-z0-9&]+")
+
+
+def _fold_char(c: str) -> str:
+    """A Latin letter without its accent ("é" -> "e", "Ø" -> "O"), when that is one plain letter; else as it is."""
+    if c.isascii():
+        return c
+    base = "".join(x for x in unicodedata.normalize("NFKD", c.replace("ø", "o").replace("Ø", "O")) if x.isascii())
+    return base if len(base) == 1 and base.isalpha() else c
+
+
 GAP_OK = re.compile(r"^[\s\-_]+$")
 MAX_WORDS = 6
 STALE_DAYS = 3
@@ -80,7 +91,9 @@ class NameIndex:
         """Spans of text that are names in the index, longest first, never overlapping."""
         if not self:
             return []
-        words = [(m.start(), m.end(), m.group(0)) for m in WORD_RE.finditer(text)]
+        # read accented letters as plain ones, one for one so the spans still fit the text: "Wrén" is "Wren"
+        folded = "".join(_fold_char(c) for c in text)
+        words = [(m.start(), m.end(), m.group(0)) for m in WORD_RE.finditer(folded)]
         spans: list[tuple[int, int]] = []
         i = 0
         while i < len(words):

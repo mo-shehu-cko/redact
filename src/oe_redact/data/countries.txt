@@ -1,0 +1,291 @@
+# Countries and territories (ISO 3166-1 short names and common forms), one per line, lower case. A name here is
+# a place: never a person, never a suspected name. Names that are also common first names (jordan, chad, georgia,
+# israel, mali) are left out on purpose, so a person called Jordan is still hidden.
+afghanistan
+åland islands
+aland islands
+albania
+algeria
+american samoa
+andorra
+angola
+anguilla
+antarctica
+antigua and barbuda
+argentina
+armenia
+aruba
+australia
+austria
+azerbaijan
+bahamas
+the bahamas
+bahrain
+bangladesh
+barbados
+belarus
+belgium
+belize
+benin
+bermuda
+bhutan
+bolivia
+bonaire
+bosnia and herzegovina
+bosnia
+herzegovina
+botswana
+bouvet island
+brazil
+british indian ocean territory
+british virgin islands
+brunei
+brunei darussalam
+bulgaria
+burkina faso
+burundi
+cabo verde
+cape verde
+cambodia
+cameroon
+canada
+cayman islands
+central african republic
+chile
+china
+christmas island
+cocos islands
+colombia
+comoros
+congo
+republic of the congo
+democratic republic of the congo
+dr congo
+drc
+cook islands
+costa rica
+côte d'ivoire
+cote d'ivoire
+ivory coast
+croatia
+cuba
+curaçao
+curacao
+cyprus
+czech republic
+czechia
+denmark
+djibouti
+dominica
+dominican republic
+ecuador
+egypt
+el salvador
+equatorial guinea
+eritrea
+estonia
+eswatini
+swaziland
+ethiopia
+falkland islands
+faroe islands
+fiji
+finland
+france
+french guiana
+french polynesia
+french southern territories
+gabon
+gambia
+the gambia
+germany
+ghana
+gibraltar
+greece
+greenland
+grenada
+guadeloupe
+guam
+guatemala
+guernsey
+guinea
+guinea-bissau
+guyana
+haiti
+heard island and mcdonald islands
+holy see
+vatican
+vatican city
+honduras
+hong kong
+hungary
+iceland
+india
+indonesia
+iran
+iraq
+ireland
+isle of man
+italy
+jamaica
+japan
+jersey
+kazakhstan
+kenya
+kiribati
+north korea
+south korea
+korea
+kosovo
+kuwait
+kyrgyzstan
+laos
+latvia
+lebanon
+lesotho
+liberia
+libya
+liechtenstein
+lithuania
+luxembourg
+macao
+macau
+madagascar
+malawi
+malaysia
+maldives
+malta
+marshall islands
+martinique
+mauritania
+mauritius
+mayotte
+mexico
+micronesia
+moldova
+monaco
+mongolia
+montenegro
+montserrat
+morocco
+mozambique
+myanmar
+burma
+namibia
+nauru
+nepal
+netherlands
+the netherlands
+holland
+new caledonia
+new zealand
+nicaragua
+niger
+nigeria
+niue
+norfolk island
+north macedonia
+macedonia
+northern mariana islands
+norway
+oman
+pakistan
+palau
+palestine
+panama
+papua new guinea
+paraguay
+peru
+philippines
+the philippines
+pitcairn
+poland
+portugal
+puerto rico
+qatar
+réunion
+reunion
+romania
+russia
+russian federation
+rwanda
+saint barthélemy
+saint helena
+saint kitts and nevis
+saint lucia
+saint martin
+saint pierre and miquelon
+saint vincent and the grenadines
+samoa
+san marino
+são tomé and príncipe
+sao tome and principe
+saudi arabia
+senegal
+serbia
+seychelles
+sierra leone
+singapore
+sint maarten
+slovakia
+slovenia
+solomon islands
+somalia
+south africa
+south georgia and the south sandwich islands
+south sudan
+spain
+sri lanka
+sudan
+suriname
+svalbard
+sweden
+switzerland
+syria
+taiwan
+tajikistan
+tanzania
+thailand
+timor-leste
+east timor
+togo
+tokelau
+tonga
+trinidad and tobago
+tunisia
+turkey
+türkiye
+turkiye
+turkmenistan
+turks and caicos islands
+tuvalu
+uganda
+ukraine
+united arab emirates
+uae
+united kingdom
+uk
+great britain
+britain
+england
+scotland
+wales
+northern ireland
+united states
+united states of america
+usa
+us virgin islands
+uruguay
+uzbekistan
+vanuatu
+venezuela
+vietnam
+viet nam
+wallis and futuna
+western sahara
+yemen
+zambia
+zimbabwe
+european union
+eu
+eea
