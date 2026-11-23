@@ -731,6 +731,29 @@ ACTION_CUE_RE = re.compile(
 )
 
 
+# people brought into a thread: "adding Tariq and Nayomi to help", "looping in Kemi", "cc'ing Ade + Tunde"
+ADD_PEOPLE_CUE_RE = re.compile(
+    r"(?i)(?<![^\W\d_])(?:adding|added|looping[ \t]+in|looped[ \t]+in|loop[ \t]+in|cc['’]?ing|cc['’]?d|"
+    r"copying[ \t]+in|copied[ \t]+in|introducing|welcoming)[ \t]+([^\n]{1,120})"
+)
+_NAME_LIST_SPLIT = re.compile(r"(?i)[ \t]*(?:,|&|\+|(?<![^\W\d_])and(?![^\W\d_]))[ \t]*")
+
+
+def added_names(value, keep=(), vocabulary=frozenset()):
+    """The people after an `ADD_PEOPLE_CUE_RE` cue, up to four, joined by commas, "and", "&" or "+": each item as
+    `action_names` reads it ("Tariq", "Grace Hope"; never "Policy" or "the team"). The first item that isn't a
+    person ends the list."""
+    out = []
+    for item in _NAME_LIST_SPLIT.split(value)[:4]:
+        name = action_names(item, keep, vocabulary)
+        if not name:
+            break
+        out.append(name)
+        if name != item.strip():
+            break  # "Nayomi to help push": the name ended inside this item, so the list ends too
+    return out
+
+
 # a quoted name in a JSON or key=value field: "first":"Imani", last_name='Kimathi', "contact_name": "Ade Bello"
 KV_NAME_RE = re.compile(
     r"(?i)[\"']?\b((?:first|last|given|family|middle|full|sur|fore|contact|owner|director|ubo|holder|applicant|"
@@ -1093,6 +1116,9 @@ class Run:
         for m in ACTION_CUE_RE.finditer(text):
             name = cue_names(m.group(0), m.group(1), self.keep, self.vocabulary)
             if name:
+                self.person("name:" + name.lower(), [name])
+        for m in ADD_PEOPLE_CUE_RE.finditer(text):
+            for name in added_names(m.group(1), self.keep, self.vocabulary):
                 self.person("name:" + name.lower(), [name])
         for m in LABEL_MERCHANT_RE.finditer(text):
             self.add_merchant(m.group(1))

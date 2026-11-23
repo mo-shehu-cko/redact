@@ -329,3 +329,23 @@ def test_a_shortened_merchant_word_after_the_merchant_is_hidden():
 def test_a_name_after_a_sign_off_on_the_same_line_is_a_person(text, expected):
     out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text))
     assert out == (expected or text)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "> > the reviews and\n> > adding Zorbalek and Quintavelle to help push for a quick approval.",
+            "> > the reviews and\n> > adding [PERSON-1] and [PERSON-2] to help push for a quick approval.",
+        ),
+        (
+            "Looping in Zorbalek, Quintavelle + Brindlecote here.",
+            "Looping in [PERSON-1], [PERSON-2] + [PERSON-3] here.",
+        ),
+        ("Adding Policy and Procedure to the pack.", None),
+        ("We are adding the team and the MLRO.", None),
+    ],
+)
+def test_people_added_to_a_thread_are_hidden(text, expected):
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text))
+    assert out == (expected or text)
