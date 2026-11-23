@@ -401,3 +401,16 @@ def test_an_ordinary_word_of_a_merchant_name_is_hidden_only_mid_sentence():
     case = CaseRedactor(names="merchant: Quokka Wren Payments Ltd", vocabulary=common_words(), name_model="off")
     out = str(case.redact("We asked Wren for the file. A wren sang. Payments are due."))
     assert out == "We asked [MERCHANT] for the file. A wren sang. Payments are due."
+
+
+@pytest.mark.parametrize(
+    ("merchant", "text"),
+    [
+        ("Zorbalek Quintavelle Kappa Ltd", "Ref ZQK2 for ZQK_ops, and the ZQKs agreed."),
+        ("Zorbalek and Quintavelle Kappa Ltd", "Ask ZQK or ZAQK for the file."),
+    ],
+)
+def test_a_merchants_initials_are_hidden_next_to_a_number_a_code_or_a_plural(merchant, text):
+    case = CaseRedactor(names=f"merchant: {merchant}", vocabulary=common_words(), name_model="off")
+    out = str(case.redact(text))
+    assert "ZQK" not in out and "ZAQK" not in out

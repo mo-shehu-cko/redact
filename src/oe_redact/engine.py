@@ -1305,6 +1305,9 @@ def _known_glued(word):
     return w.isalpha() and (w in common_words() or w in name_words())
 
 
+_JOINING_WORDS = {"and", "of", "the", "for", "und", "et", "de", "y"}
+
+
 def merchant_forms(name, keep=()):
     """Other ways a case's own merchant gets written, from its registered name "Quokka Wren Payments Ltd":
     sub-phrases ("Wren Payments"), its distinctive words alone ("Quokka"; "Wren" only as written), the words glued
@@ -1340,10 +1343,13 @@ def merchant_forms(name, keep=()):
         # ("[MERCHANT]_wren", "Quokka & Wren"), or shortened ("[MERCHANT] SPELAUTFÖRENING")
         after = f"(?:{_fold_escape(w)}|{_shortened(w)})" if _shortened(w) else _fold_escape(w)
         res.append(re.compile(rf"{_AFTER_TOKEN}[\s_&.\-]{{0,3}}{after}(?![^\W\d_])", re.I))
-    caps = [w[0] for w in words if w[:1].isalpha()]
-    if len(caps) >= 3:
-        initials = r"\.?\s?".join(re.escape(c.upper()) for c in caps) + r"\.?"
-        res.append(re.compile(rf"(?<![\w.]){initials}(?![\w])"))
+    # initials, with and without the small joining words ("ZQK" and "ZAQK" for "Zorbalek and Quintavelle Kappa"),
+    # also run into a number, a code or a plural ("ZQK2", "ZQK_ops", "ZQKs")
+    for kept in (words, [w for w in words if w.lower() not in _JOINING_WORDS]):
+        caps = [w[0] for w in kept if w[:1].isalpha()]
+        if len(caps) >= 3:
+            initials = r"\.?\s?".join(re.escape(c.upper()) for c in caps) + r"\.?"
+            res.append(re.compile(rf"(?<![^\W\d_])(?<!\.){initials}(?=s?(?![^\W\d_]))"))
     return terms, res
 
 
