@@ -414,3 +414,26 @@ def test_a_merchants_initials_are_hidden_next_to_a_number_a_code_or_a_plural(mer
     case = CaseRedactor(names=f"merchant: {merchant}", vocabulary=common_words(), name_model="off")
     out = str(case.redact(text))
     assert "ZQK" not in out and "ZAQK" not in out
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Card: 4111 1111\n1111 1111", "Card: [CARD] [CARD]\n[CARD] [CARD]"),
+        ("| 4111 1111 | 1111 1111 |", "| [CARD] [CARD] | [CARD] [CARD] |"),
+        ("| 4111 | 1111 | 1111 | 1111 |", "| [CARD] | [CARD] | [CARD] | [CARD] |"),
+        ("Card 4111-1111-\n1111-1111", "Card [CARD]-[CARD]-\n[CARD]-[CARD]"),
+        ("Card 4111 1111\n> 1111 1111", "Card [CARD] [CARD]\n> [CARD] [CARD]"),
+        ("Amex | 3782 | 822463 | 10005 |", "Amex | [CARD] | [CARD] | [CARD] |"),
+        ("| 1200 | 3400 |\n| 5600 | 7800 |", "| 1200 | 3400 |\n| 5600 | 7800 |"),
+    ],
+)
+def test_a_card_number_split_across_table_cells_or_lines_is_hidden(text, expected):
+    out = CaseRedactor(vocabulary=common_words(), name_model="off").redact(text)
+    assert str(out) == expected
+
+
+def test_the_read_back_pattern_finds_a_split_card_number():
+    from oe_redact.engine import SPLIT_CARD_RE
+
+    assert SPLIT_CARD_RE.search("| 4111 1111 | 1111 1111 |")

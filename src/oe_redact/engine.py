@@ -351,6 +351,14 @@ DOMAIN_RE = re.compile(rf"\b(?:[a-z0-9\-]+\.)+(?:{TLDS})\b", re.I)
 IBAN_RE = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b")
 SWIFT_RE = re.compile(r"(?i)\b(swift|bic)\b([\s:#\-]*)([A-Z0-9]{8,11})\b")
 CARD_RE = re.compile(r"\b\d(?:[ \-]?\d){12,18}\b")
+# a card number split across table cells, tabs or lines ("| 4111 1111 | 1111 1111 |", "4111 1111\n1111 1111"): groups
+# of four (or Amex's 4-6-5), with at least one break that isn't a plain space or hyphen. It's a card only when the
+# digits pass the Luhn check, as for CARD_RE.
+_CARD_BREAK = r"[ \t\-]*(?:[|\t]|\n(?:[ \t]*[>|])*)[ \t|\-]*|[ \-]"
+SPLIT_CARD_RE = re.compile(
+    rf"(?<![\d.,])(?:[2-6]\d{{3}}(?:(?:{_CARD_BREAK})\d{{4}}){{2,3}}(?:(?:{_CARD_BREAK})\d{{1,3}})?"
+    rf"|3\d{{3}}(?:{_CARD_BREAK})\d{{6}}(?:{_CARD_BREAK})\d{{5}})(?![\d.,])"
+)
 EIN_RE = re.compile(r"\b\d{2}-\d{7}\b")
 # spaces and tabs only, never a line break: two figures on consecutive lines are not one phone number
 PHONE_RE = re.compile(r"(?<![\w.])(?<![A-Za-z]-)\(?\+?\d[\d \t().\-]{7,}\d(?!\w)")
@@ -1765,6 +1773,16 @@ def redact_text(text, run):
         return m.group(0)
 
     text = CARD_RE.sub(card, text)
+
+    def split_card(m):
+        digits = re.sub(r"\D", "", m.group(0))
+        if not re.search(r"[|\t\n]", m.group(0)) or not (13 <= len(digits) <= 19 and luhn_ok(digits)):
+            return m.group(0)
+        run.counts["card"] += 1
+        run.trace.append(("card", m.group(0), "[CARD]"))
+        return re.sub(r"\d+", "[CARD]", m.group(0))  # each group, so the table or the lines keep their shape
+
+    text = SPLIT_CARD_RE.sub(split_card, text)
     text = sub_count(CASEREF_RE, lambda m: run.case_token(m.group(0)), text, run, "case_ref")
     text = sub_count(SPELLED_PHONE_RE, "[PHONE]", text, run, "phone")
     text = sub_count(PHONE_RE, _phone_token, text, run, "phone")
@@ -1973,6 +1991,10 @@ def read_back(text, run):
     for m in CARD_RE.finditer(text):
         digits = re.sub(r"\D", "", m.group(0))
         if 13 <= len(digits) <= 19 and luhn_ok(digits):
+            problems["card"] += 1
+    for m in SPLIT_CARD_RE.finditer(text):
+        digits = re.sub(r"\D", "", m.group(0))
+        if re.search(r"[|\t\n]", m.group(0)) and 13 <= len(digits) <= 19 and luhn_ok(digits):
             problems["card"] += 1
     problems["iban"] += sum(1 for m in IBAN_ANY_RE.finditer(text) if iban_ok(m.group(0)))
     problems["dob"] += len(DOB_RE.findall(text))
