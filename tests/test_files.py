@@ -1,0 +1,207 @@
+"""Tests for the file reader and the shared label helpers. Every file and name here is invented."""
+
+from __future__ import annotations
+
+import logging
+import subprocess
+import sys
+import zipfile
+from datetime import date
+from email.message import EmailMessage
+from pathlib import Path
+
+import pytest
+
+from oe_redact import files, labels
+
+TEXT = "Hi team,\r\nPlease call Kemi Balogun-Arvelo on +44 20 7946 0123.\rThanks,\n"
+
+
+def _pdf(path: Path, text: str) -> None:
+    """A one-page PDF with a text layer, written by hand so the test needs no PDF writer."""
+    stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode()
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+        b"/Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out, offsets = b"%PDF-1.4\n", []
+    for n, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{n} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{o:010d} 00000 n \n".encode() for o in offsets)
+    out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    path.write_bytes(out)
+
+
+def _workbook(path: Path) -> None:
+    openpyxl = pytest.importorskip("openpyxl")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws["A1"] = "Phone"
+    ws["B1"] = 35799726775
+    ws["B1"].number_format = "yyyy-mm-dd"
+    ws["C1"] = date(2026, 11, 3)
+    ws["D1"] = "#VALUE!"
+    ws["A2"] = "Account"
+    ws["B2"] = 4417
+    wb.save(path)
+
+
+@pytest.fixture()
+def folder(tmp_path):
+    (tmp_path / "note.txt").write_bytes(TEXT.encode())
+    (tmp_path / "bad.txt").write_bytes(b"Caf\xe9 Larkspur\n")
+    _workbook(tmp_path / "form.xlsx")
+    _pdf(tmp_path / "letter.pdf", "Director: Ada Okonkwo-Fernsby")
+    msg = EmailMessage()
+    msg["From"] = "Kemi Balogun-Arvelo <kemi@quokkawren.example>"
+    msg["Subject"] = "Payout"
+    msg.set_content("Please call me on +44 20 7946 0123.")
+    (tmp_path / "mail.eml").write_bytes(bytes(msg))
+    with zipfile.ZipFile(tmp_path / "memo.docx", "w") as z:
+        z.writestr(
+            "word/document.xml",
+            "<w:document><w:body><w:p><w:r><w:t>Ada Okonkwo-Fernsby</w:t></w:r></w:p></w:body></w:document>",
+        )
+    (tmp_path / "photo.png").write_bytes(b"\x89PNG\r\n")
+    (tmp_path / "broken.xlsx").write_bytes(b"not a workbook")
+    return tmp_path
+
+
+def test_read_bytes_gives_what_read_gives_for_every_kind(folder):
+    for path in sorted(folder.iterdir()):
+        a, b = files.read(path), files.read_bytes(path.name, path.read_bytes())
+        assert (a.name, a.kind, a.segments, a.skipped, a.numbers_from_dates) == (
+            b.name,
+            b.kind,
+            b.segments,
+            b.skipped,
+            b.numbers_from_dates,
+        ), path.name
+    assert files.read(folder / "letter.pdf").segments[-1].text.startswith("Director")
+    assert files.read(folder / "memo.docx").segments[0].text == "Ada Okonkwo-Fernsby"
+
+
+def test_text_reads_as_read_text_does(folder):
+    for name in ("note.txt", "bad.txt"):
+        assert files.read(folder / name).segments[0].text == (folder / name).read_text(errors="replace")
+
+
+def test_a_number_too_large_for_a_date_is_read_as_the_number(folder):
+    doc = files.read(folder / "form.xlsx")
+    texts = [s.text for s in doc.segments]
+    assert texts == ["Phone", "35799726775", "#VALUE!", "Account", "4417"]
+    assert doc.numbers_from_dates == [1]
+    ft = labels.read_for_labels("form.xlsx", (folder / "form.xlsx").read_bytes())
+    assert ft.changed == {1} and ft.text_sha == labels.text_hash(texts)
+    assert ft.earlier_sha == labels.text_hash(["Phone", "#VALUE!", "#VALUE!", "Account", "4417"])
+
+
+def test_the_date_fallback_prints_no_warning(folder):
+    code = "import sys, pathlib; from oe_redact import files; files.read(pathlib.Path(sys.argv[1]))"
+    run = subprocess.run([sys.executable, "-c", code, str(folder / "form.xlsx")], capture_output=True, text=True)
+    assert run.returncode == 0 and run.stderr == ""
+
+
+def test_only_pypdf_repair_notes_are_quiet(caplog):
+    log = logging.getLogger("pypdf._reader")
+    with caplog.at_level(logging.WARNING, logger="pypdf"):
+        values = {"id": 6, "gen": 0, "offset": 9}
+        log.warning("Ignoring wrong pointing object %(id)d %(gen)d (offset %(offset)d)", values)
+        log.warning("Some other pypdf warning")
+    assert [r.getMessage() for r in caplog.records] == ["Some other pypdf warning"]
+
+
+def test_text_hash_counts_where_segments_split():
+    assert labels.text_hash(["ab", "c"]) != labels.text_hash(["a", "bc"])
+
+
+def test_read_for_labels_hashes_the_bytes_and_the_text(folder):
+    data = (folder / "note.txt").read_bytes()
+    ft = labels.read_for_labels("note.txt", data)
+    assert ft.file_sha == __import__("hashlib").sha256(data).hexdigest()
+    assert ft.segments == [(s.location, s.text) for s in files.read(folder / "note.txt").segments]
+    assert ft.earlier_sha == ft.text_sha and ft.changed == frozenset()
+    assert labels.read_for_labels("note.txt", data, reader=files) == ft
+
+
+def test_check_labels_keeps_four_fields_and_refuses_bad_ones():
+    lengths = [len("Kemi Balogun-Arvelo called.")]
+    rec = {"labels": [{"segment": 0, "start": 0, "end": 19, "type": "person", "text": "Kemi Balogun-Arvelo"}]}
+    assert labels.check_labels(rec, lengths) == [{"segment": 0, "start": 0, "end": 19, "type": "person"}]
+    for bad in (
+        {"segment": 0, "start": 0, "end": 4, "type": "pet"},
+        {"segment": 1, "start": 0, "end": 4, "type": "person"},
+        {"segment": 0, "start": 4, "end": 4, "type": "person"},
+        {"segment": 0, "start": 0, "end": 99, "type": "person"},
+    ):
+        with pytest.raises(ValueError):
+            labels.check_labels({"labels": [bad]}, lengths)
+    with pytest.raises(ValueError):
+        labels.check_labels({"labels": [{**rec["labels"][0], "end": 10}, {**rec["labels"][0], "start": 5}]}, lengths)
+
+
+def test_usable_labels_keep_earlier_labels_except_on_changed_cells(folder):
+    ft = labels.read_for_labels("form.xlsx", (folder / "form.xlsx").read_bytes())
+    earlier = {
+        "text_sha256": ft.earlier_sha,
+        "labels": [
+            {"segment": 1, "start": 0, "end": 7, "type": "phone"},
+            {"segment": 4, "start": 0, "end": 4, "type": "number"},
+        ],
+    }
+    assert labels.usable_labels(earlier, ft) == [{"segment": 4, "start": 0, "end": 4, "type": "number"}]
+    assert labels.usable_labels({**earlier, "text_sha256": ft.text_sha}, ft) == earlier["labels"]
+    assert labels.usable_labels({**earlier, "text_sha256": "other"}, ft) is None
+
+
+def test_record_and_export_hold_no_text():
+    lab = [{"segment": 0, "start": 0, "end": 4, "type": "person", "text": "Kemi"}]
+    rec = labels.record(" Ada Reviewer ", "f" * 64, "t" * 64, [27, 5], lab, 1)
+    assert set(rec) == {"version", "reviewer", "file_sha256", "text_sha256", "segments", "done", "saved", "labels"}
+    assert rec["reviewer"] == "Ada Reviewer" and rec["segments"] == 2 and rec["done"] is True
+    assert rec["labels"] == [{"segment": 0, "start": 0, "end": 4, "type": "person"}]
+    with pytest.raises(ValueError):
+        labels.record("Ada", "f", "t", [3], lab, False)
+    name, body = labels.export_body("Ada Reviewer", [rec])
+    assert name.startswith("labels-ada-reviewer-") and name.endswith(".json")
+    assert set(body) == {"version", "reviewer", "exported", "files"} and body["files"] == [rec]
+    assert "Kemi" not in repr(body)
+    assert labels.safe_name("  ") == "reviewer"
+
+
+def test_labels_loads_without_the_name_model(tmp_path):
+    import os
+
+    code = "import oe_redact.labels as r; print(r.text_hash(['a']))"
+    env = {**os.environ, "OE_NER_MODEL": str(tmp_path / "no-model")}
+    run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
+    assert run.returncode == 0 and run.stdout.strip() == labels.text_hash(["a"])
+
+
+def test_a_file_that_cant_be_opened_is_skipped_with_its_reason(tmp_path):
+    locked = tmp_path / "locked.txt"
+    locked.write_text("Kemi Balogun-Arvelo")
+    locked.chmod(0)
+    (tmp_path / "folder.pdf").mkdir()
+    try:
+        assert files.read(locked).skipped == "couldn't be read (PermissionError)"
+        assert files.read(tmp_path / "folder.pdf").skipped == "couldn't be read (IsADirectoryError)"
+        assert files.read(locked).segments == []
+    finally:
+        locked.chmod(0o600)
+
+
+def test_a_kind_with_no_reader_is_skipped_without_being_opened(tmp_path, monkeypatch):
+    (tmp_path / "clip.mov").write_bytes(b"\x00" * 16)
+    opened = []
+    monkeypatch.setattr(Path, "read_bytes", lambda self: opened.append(self.name) or b"")
+    assert files.read(tmp_path / "clip.mov").skipped == "no text reader for this kind of file"
+    assert files.read(tmp_path / "noext").skipped == "no text reader for this kind of file"
+    assert opened == []
