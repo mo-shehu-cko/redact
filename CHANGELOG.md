@@ -2,6 +2,7 @@
 
 ## 2 Dec 2026
 
+- OCR limits for crafted files: an image over 50 megapixels by its header (PNG, GIF, BMP, JPEG, WebP) isn't read; a scanned page that would pass 50 megapixels at 300 DPI is drawn smaller; one PDF's scans get 10 minutes in all, and pages past that aren't read. Tesseract is looked for in its fixed places before PATH.
 - A PDF line-end hyphen one character after another one no longer leaves its U+FFFE mark in the text ("in-/t-/er" reads "inter").
 - Images (PNG, JPEG, TIFF, BMP, GIF, WebP) and PDF pages with no text layer are read with OCR: Tesseract 5.5 with English, French, Spanish, Portuguese, and German (tessdata_fast), on one thread so a scan reads the same every time. A scanned page's location is "p. N, scanned". Up to 100 scanned pages a PDF, 50 MB an image, 120 s a page. Without Tesseract installed, reading an image or a scan raises `OcrMissing` (an ImportError), so the run fails instead of skipping the file.
 - A word that a PDF breaks with a hyphen at a line end is joined again when both halves are lower case ("Kestrel-" and "moor" read as "Kestrelmoor"); otherwise the hyphen stays ("UK-origin"). A hyphen that's part of a name stays.

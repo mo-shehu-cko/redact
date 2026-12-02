@@ -576,3 +576,61 @@ def test_ocr_limits_and_failures(monkeypatch):
 def test_a_grey_bitmap_becomes_a_pgm_with_its_padding_dropped():
     assert files._pgm(b"abXYcdXY", 2, 2, 4) == b"P5 2 2 255\nabcd"
     assert files._pgm(b"abcd", 2, 2, 2) == b"P5 2 2 255\nabcd"
+
+
+@pytest.mark.parametrize(
+    "fmt, opts", [("PNG", {}), ("GIF", {}), ("BMP", {}), ("JPEG", {}), ("WEBP", {}), ("WEBP", {"lossless": True})]
+)
+def test_an_image_size_is_read_from_its_header(fmt, opts):
+    img = _scan(["x"], mode="RGB").resize((123, 45))
+    out = io.BytesIO()
+    img.save(out, fmt, **opts)
+    assert files._image_size(out.getvalue()) == (123, 45)
+
+
+def test_a_small_file_holding_a_huge_picture_isnt_decoded(monkeypatch):
+    import struct
+    import zlib
+
+    ihdr = struct.pack(">IIBBBBB", 60_000, 60_000, 8, 0, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + ihdr + struct.pack(">I", zlib.crc32(b"IHDR" + ihdr))
+    monkeypatch.setattr(files, "_ocr", lambda *a, **k: pytest.fail("decoded a huge image"))
+    assert files.read_bytes("bomb.png", png).skipped == "too large to read"
+    assert files._image_size(b"\xff\xd8\xff") is None and files._image_size(b"II*\x00") is None
+
+
+def test_a_huge_scanned_page_is_drawn_smaller(tmp_path, monkeypatch):
+    from pypdf import PdfWriter
+
+    w = PdfWriter()
+    w.add_blank_page(width=14_400, height=14_400)
+    out = io.BytesIO()
+    w.write(out)
+    seen = []
+    monkeypatch.setattr(files, "OCR_MAX_PIXELS", 1_000_000)
+    monkeypatch.setattr(files, "_ocr", lambda image, seconds=0: seen.append(image.split(b"\n", 1)[0]) or "")
+    files.read_bytes("big.pdf", out.getvalue())
+    width, height = (int(x) for x in seen[0].split()[1:3])
+    assert width * height <= 1_000_000 and width > 900
+
+
+def test_a_pdf_stops_reading_scans_when_its_time_runs_out(monkeypatch):
+    from pypdf import PdfWriter
+
+    w = PdfWriter()
+    for _ in range(3):
+        w.add_blank_page(width=100, height=100)
+    out = io.BytesIO()
+    w.write(out)
+    calls = []
+    monkeypatch.setattr(files, "_ocr", lambda image, seconds=0: calls.append(seconds) or "Read")
+    monkeypatch.setattr(files, "OCR_DOC_SECONDS", 0)
+    assert files.read_bytes("slow.pdf", out.getvalue()).skipped and calls == []
+    monkeypatch.setattr(files, "OCR_DOC_SECONDS", 600)
+    doc = files.read_bytes("ok.pdf", out.getvalue())
+    assert [s.location for s in doc.segments if s.location != "metadata"] == [
+        "p. 1, scanned",
+        "p. 2, scanned",
+        "p. 3, scanned",
+    ]
+    assert all(0 < s <= files.OCR_SECONDS for s in calls)

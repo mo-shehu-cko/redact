@@ -19,6 +19,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import warnings
 import zipfile
 from dataclasses import dataclass, field
@@ -36,6 +37,8 @@ OCR_MAX_IMAGE_BYTES = 50_000_000
 OCR_MAX_PAGES = 100  # scanned pages read from one PDF
 OCR_DPI = 300
 OCR_SECONDS = 120  # for one image or page
+OCR_DOC_SECONDS = 600  # for every scanned page of one PDF together; pages past it aren't read, so aren't in the output
+OCR_MAX_PIXELS = 50_000_000  # a larger page is drawn smaller; a larger image isn't read
 # limits for a zip, so a crafted one can't fill memory: files read, size of one file, size of all, zips inside zips
 ZIP_MAX_FILES = 500
 ZIP_MAX_FILE_BYTES = 50_000_000
@@ -257,20 +260,21 @@ TESSERACT_PLACES = ("/opt/homebrew/bin/tesseract", "/usr/local/bin/tesseract", "
 
 
 def _tesseract() -> str:
-    for path in (os.environ.get("OE_TESSERACT"), shutil.which("tesseract"), *TESSERACT_PLACES):
+    # the fixed places before PATH, so a folder early on PATH can't stand in for it
+    for path in (os.environ.get("OE_TESSERACT"), *TESSERACT_PLACES, shutil.which("tesseract")):
         if path and Path(path).is_file():
             return path
     raise OcrMissing("tesseract isn't installed: on a Mac, brew install tesseract; in a Debian image, tesseract-ocr")
 
 
-def _ocr(image: bytes) -> str:
+def _ocr(image: bytes, seconds: float = OCR_SECONDS) -> str:
     """Text read from an image's bytes (any kind Tesseract reads: PNG, JPEG, TIFF, BMP, GIF, WebP, PNM), on one
     thread so a scan reads the same every time."""
     result = subprocess.run(
         [_tesseract(), "stdin", "stdout", "-l", OCR_LANGUAGES, "--psm", "3"],
         input=image,
         capture_output=True,
-        timeout=OCR_SECONDS,
+        timeout=seconds,
         check=False,
         env={**os.environ, "OMP_THREAD_LIMIT": "1"},
     )
@@ -281,8 +285,49 @@ def _ocr(image: bytes) -> str:
     return _text(text.encode()).strip()
 
 
+def _image_size(data: bytes) -> tuple[int, int] | None:
+    """An image's width and height from its header, for PNG, GIF, BMP, JPEG and WebP; None for another kind (TIFF),
+    which only the time limit bounds. A small file can hold a huge picture, so the size is checked before Tesseract
+    decodes it."""
+    try:
+        if data[:8] == b"\x89PNG\r\n\x1a\n":
+            return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+        if data[:6] in (b"GIF87a", b"GIF89a"):
+            return int.from_bytes(data[6:8], "little"), int.from_bytes(data[8:10], "little")
+        if data[:2] == b"BM":
+            return abs(int.from_bytes(data[18:22], "little", signed=True)), abs(
+                int.from_bytes(data[22:26], "little", signed=True)
+            )
+        if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+            kind = data[12:16]
+            if kind == b"VP8X":
+                return int.from_bytes(data[24:27], "little") + 1, int.from_bytes(data[27:30], "little") + 1
+            if kind == b"VP8 ":
+                return int.from_bytes(data[26:28], "little") & 0x3FFF, int.from_bytes(data[28:30], "little") & 0x3FFF
+            if kind == b"VP8L":
+                bits = int.from_bytes(data[21:25], "little")
+                return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+        if data[:2] == b"\xff\xd8":
+            i = 2
+            while i + 9 < len(data):
+                if data[i] != 0xFF:
+                    i += 1
+                    continue
+                marker = data[i + 1]
+                if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7 or marker == 0xFF:
+                    i += 1 if marker == 0xFF else 2
+                    continue
+                if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+                    return int.from_bytes(data[i + 7 : i + 9], "big"), int.from_bytes(data[i + 5 : i + 7], "big")
+                i += 2 + int.from_bytes(data[i + 2 : i + 4], "big")
+    except (IndexError, ValueError):
+        return None
+    return None
+
+
 def _image(name: str, data: bytes) -> Document:
-    if len(data) > OCR_MAX_IMAGE_BYTES:
+    size = _image_size(data)
+    if len(data) > OCR_MAX_IMAGE_BYTES or (size and size[0] * size[1] > OCR_MAX_PIXELS):
         return Document(name, "image", skipped="too large to read")
     text = _ocr(data)
     if not text:
@@ -291,18 +336,34 @@ def _image(name: str, data: bytes) -> Document:
 
 
 def _pdf_scans(data: bytes, numbers: list[int]) -> list[str]:
-    """The text of the given pages (numbered from 1), each drawn at OCR_DPI in grey and read with OCR."""
+    """The text of the given pages (numbered from 1), each drawn at OCR_DPI in grey (smaller when that would pass
+    OCR_MAX_PIXELS) and read with OCR. Pages left when OCR_DOC_SECONDS runs out read as "" (not read)."""
     import pypdfium2 as pdfium
 
     pdf = pdfium.PdfDocument(data)
+    deadline = time.monotonic() + OCR_DOC_SECONDS
     try:
         out = []
         for n in numbers:
+            left = deadline - time.monotonic()
+            if left < 1:
+                out.append("")
+                continue
             page = pdf[n - 1]
             try:
-                bitmap = page.render(scale=OCR_DPI / 72, grayscale=True)
+                width, height = page.get_size()
+                scale = OCR_DPI / 72
+                if width * height * scale * scale > OCR_MAX_PIXELS:
+                    scale = (OCR_MAX_PIXELS / max(width * height, 1)) ** 0.5
+                bitmap = page.render(scale=scale, grayscale=True)
                 try:
-                    out.append(_ocr(_pgm(bitmap.buffer, bitmap.width, bitmap.height, bitmap.stride)))
+                    image = _pgm(bitmap.buffer, bitmap.width, bitmap.height, bitmap.stride)
+                    try:
+                        out.append(_ocr(image, min(OCR_SECONDS, left)))
+                    except subprocess.TimeoutExpired:
+                        if left >= OCR_SECONDS:
+                            raise  # the page itself took too long
+                        out.append("")  # the document's time ran out on this page
                 finally:
                     bitmap.close()
             finally:
