@@ -37,7 +37,10 @@ OCR_MAX_IMAGE_BYTES = 50_000_000
 OCR_MAX_PAGES = 100  # scanned pages read from one PDF
 OCR_DPI = 300
 OCR_SECONDS = 120  # for one image or page
-OCR_DOC_SECONDS = 600  # for every scanned page of one PDF together; pages past it aren't read, so aren't in the output
+OCR_DOC_SECONDS = (
+    600  # for all the OCR in one file (a PDF's scans, or every image in a zip); past it, nothing more is read
+)
+OCR_MAX_MEMORY = 3_000_000_000  # Tesseract's address space, where the system enforces it (Linux; macOS ignores it)
 OCR_MAX_PIXELS = 50_000_000  # a larger page is drawn smaller; a larger image isn't read
 # limits for a zip, so a crafted one can't fill memory: files read, size of one file, size of all, zips inside zips
 ZIP_MAX_FILES = 500
@@ -95,17 +98,22 @@ class _ZipBudget:
     def __init__(self):
         self.files = ZIP_MAX_FILES
         self.bytes = ZIP_MAX_TOTAL_BYTES
+        self.ocr_until = time.monotonic() + OCR_DOC_SECONDS  # one OCR deadline for the file and everything in it
+
+    def ocr_left(self) -> float:
+        return self.ocr_until - time.monotonic()
 
 
 def read_bytes(name: str, data: bytes, _depth: int = 0, _budget: _ZipBudget | None = None) -> Document:
     """The same as `read`, for a file held in memory (an upload): nothing is written to disk. `name` picks the reader
     by its suffix and names the document."""
     suffix = Path(name).suffix.lower()
+    _budget = _budget or _ZipBudget()
     try:
         if suffix in SHEET_SUFFIXES:
             return _sheet(name, data)
         if suffix == ".pdf":
-            return _pdf(name, data)
+            return _pdf(name, data, _budget)
         if suffix == ".eml":
             return _eml(name, data)
         if suffix == ".docx":
@@ -113,9 +121,9 @@ def read_bytes(name: str, data: bytes, _depth: int = 0, _budget: _ZipBudget | No
         if suffix in TEXT_SUFFIXES:
             return Document(name, "text", [Segment("text", _text(data))])
         if suffix in ZIP_SUFFIXES:
-            return _zip(name, data, _depth, _budget or _ZipBudget())
+            return _zip(name, data, _depth, _budget)
         if suffix in IMAGE_SUFFIXES:
-            return _image(name, data)
+            return _image(name, data, _budget)
     except ImportError:  # a reader missing from the install fails the run, never reads as a skipped file
         raise
     except Exception as exc:  # a broken file is a skip with its reason, never a crash in the middle of a case
@@ -228,7 +236,7 @@ def _sheet(name: str, data: bytes) -> Document:
     return doc
 
 
-def _pdf(name: str, data: bytes) -> Document:
+def _pdf(name: str, data: bytes, budget: _ZipBudget) -> Document:
     from pypdf import PdfReader
 
     reader = PdfReader(io.BytesIO(data))
@@ -239,13 +247,21 @@ def _pdf(name: str, data: bytes) -> Document:
             doc.segments.append(Segment("metadata", meta))
     pages = _pdf_pages(data)
     # a page with no text layer is a scan: it's read from its image, up to OCR_MAX_PAGES of them
-    scanned = [n for n, text in enumerate(pages, start=1) if not text.strip()][:OCR_MAX_PAGES]
-    read_from_image = dict(zip(scanned, _pdf_scans(data, scanned), strict=True)) if scanned else {}
+    blank = [n for n, text in enumerate(pages, start=1) if not text.strip()]
+    scanned = blank[:OCR_MAX_PAGES]
+    read_from_image = dict(zip(scanned, _pdf_scans(data, scanned, budget), strict=True)) if scanned else {}
     for n, text in enumerate(pages, start=1):
         if text.strip():
             doc.segments.append(Segment(f"p. {n}", text))
-        elif read_from_image.get(n, "").strip():
-            doc.segments.append(Segment(f"p. {n}, scanned", read_from_image[n]))
+        elif read_from_image.get(n, ("", ""))[0].strip():
+            doc.segments.append(Segment(f"p. {n}, scanned", read_from_image[n][0]))
+    # pages left out say so, so a reviewer knows the output is short of them
+    if len(blank) > OCR_MAX_PAGES:
+        doc.skipped_parts.append((f"{len(blank) - OCR_MAX_PAGES} scanned pages", f"more than {OCR_MAX_PAGES} to read"))
+    for why in ("not read: OCR time ran out", "not read: the page took too long"):
+        late = [n for n, (_, w) in read_from_image.items() if w == why]
+        if late:
+            doc.skipped_parts.append((", ".join(f"p. {n}" for n in late), why))
     if not any(s.location.startswith("p.") for s in doc.segments):
         doc.segments, doc.skipped = [], "no text found, on the page or in its images"
     return doc
@@ -267,6 +283,15 @@ def _tesseract() -> str:
     raise OcrMissing("tesseract isn't installed: on a Mac, brew install tesseract; in a Debian image, tesseract-ocr")
 
 
+def _memory_cap():  # runs in the child before Tesseract starts
+    try:
+        import resource
+
+        resource.setrlimit(resource.RLIMIT_AS, (OCR_MAX_MEMORY, OCR_MAX_MEMORY))
+    except (ImportError, ValueError, OSError):
+        pass  # macOS doesn't enforce it; the pixel caps and the time limit still hold
+
+
 def _ocr(image: bytes, seconds: float = OCR_SECONDS) -> str:
     """Text read from an image's bytes (any kind Tesseract reads: PNG, JPEG, TIFF, BMP, GIF, WebP, PNM), on one
     thread so a scan reads the same every time."""
@@ -277,6 +302,7 @@ def _ocr(image: bytes, seconds: float = OCR_SECONDS) -> str:
         timeout=seconds,
         check=False,
         env={**os.environ, "OMP_THREAD_LIMIT": "1"},
+        preexec_fn=_memory_cap if os.name == "posix" else None,
     )
     if result.returncode != 0:
         # Tesseract's message can name a language file; it never holds the image's text
@@ -293,7 +319,9 @@ def _image_size(data: bytes) -> tuple[int, int] | None:
         if data[:8] == b"\x89PNG\r\n\x1a\n":
             return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
         if data[:6] in (b"GIF87a", b"GIF89a"):
-            return int.from_bytes(data[6:8], "little"), int.from_bytes(data[8:10], "little")
+            return _gif_size(data)
+        if data[:4] in (b"II*\x00", b"MM\x00*"):
+            return _tiff_size(data)
         if data[:2] == b"BM":
             return abs(int.from_bytes(data[18:22], "little", signed=True)), abs(
                 int.from_bytes(data[22:26], "little", signed=True)
@@ -325,29 +353,77 @@ def _image_size(data: bytes) -> tuple[int, int] | None:
     return None
 
 
-def _image(name: str, data: bytes) -> Document:
-    size = _image_size(data)
-    if len(data) > OCR_MAX_IMAGE_BYTES or (size and size[0] * size[1] > OCR_MAX_PIXELS):
+def _gif_size(data: bytes) -> tuple[int, int] | None:
+    """The larger of a GIF's screen and its first frame, since a frame can be far larger than the screen it says."""
+    width, height = int.from_bytes(data[6:8], "little"), int.from_bytes(data[8:10], "little")
+    i = 13 + (3 * 2 ** ((data[10] & 7) + 1) if data[10] & 0x80 else 0)
+    while i < len(data):
+        if data[i] == 0x2C:  # image descriptor: left, top, width, height
+            frame_w, frame_h = (
+                int.from_bytes(data[i + 5 : i + 7], "little"),
+                int.from_bytes(data[i + 7 : i + 9], "little"),
+            )
+            if i + 9 > len(data):
+                return None
+            return max(width, frame_w), max(height, frame_h)
+        if data[i] != 0x21:  # neither a frame nor an extension: the file ends or is damaged
+            return None
+        i += 2  # extension: introducer and label, then sub-blocks until a zero length
+        while i < len(data) and data[i]:
+            i += data[i] + 1
+        i += 1
+    return None
+
+
+def _tiff_size(data: bytes) -> tuple[int, int] | None:
+    """ImageWidth and ImageLength from a TIFF's first directory."""
+    order = "little" if data[:2] == b"II" else "big"
+    at = int.from_bytes(data[4:8], order)
+    count = int.from_bytes(data[at : at + 2], order)
+    found = {}
+    for k in range(count):
+        entry = data[at + 2 + 12 * k : at + 14 + 12 * k]
+        if len(entry) < 12:
+            return None
+        tag, kind = int.from_bytes(entry[0:2], order), int.from_bytes(entry[2:4], order)
+        if tag in (256, 257):
+            found[tag] = int.from_bytes(entry[8:10] if kind == 3 else entry[8:12], order)
+    return (found[256], found[257]) if 256 in found and 257 in found else None
+
+
+def _image(name: str, data: bytes, budget: _ZipBudget) -> Document:
+    if len(data) > OCR_MAX_IMAGE_BYTES:
         return Document(name, "image", skipped="too large to read")
-    text = _ocr(data)
+    size = _image_size(data)
+    if size is None:  # a size it can't read could be any size, so it isn't decoded
+        return Document(name, "image", skipped="couldn't read the image's size")
+    if size[0] * size[1] > OCR_MAX_PIXELS:
+        return Document(name, "image", skipped="too large to read")
+    left = budget.ocr_left()
+    if left < 1:
+        return Document(name, "image", skipped="not read: OCR time ran out")
+    try:
+        text = _ocr(data, min(OCR_SECONDS, left))
+    except subprocess.TimeoutExpired:
+        return Document(name, "image", skipped="not read: the image took too long")
     if not text:
         return Document(name, "image", skipped="no text found in the image")
     return Document(name, "image", [Segment("image", text)])
 
 
-def _pdf_scans(data: bytes, numbers: list[int]) -> list[str]:
+def _pdf_scans(data: bytes, numbers: list[int], budget: _ZipBudget) -> list[tuple[str, str]]:
     """The text of the given pages (numbered from 1), each drawn at OCR_DPI in grey (smaller when that would pass
-    OCR_MAX_PIXELS) and read with OCR. Pages left when OCR_DOC_SECONDS runs out read as "" (not read)."""
+    OCR_MAX_PIXELS) and read with OCR, as (text, why not read). A page not read gives the reason: OCR time ran out,
+    or the page took too long. One slow page loses only itself."""
     import pypdfium2 as pdfium
 
     pdf = pdfium.PdfDocument(data)
-    deadline = time.monotonic() + OCR_DOC_SECONDS
     try:
         out = []
         for n in numbers:
-            left = deadline - time.monotonic()
+            left = budget.ocr_left()
             if left < 1:
-                out.append("")
+                out.append(("", "not read: OCR time ran out"))
                 continue
             page = pdf[n - 1]
             try:
@@ -359,11 +435,12 @@ def _pdf_scans(data: bytes, numbers: list[int]) -> list[str]:
                 try:
                     image = _pgm(bitmap.buffer, bitmap.width, bitmap.height, bitmap.stride)
                     try:
-                        out.append(_ocr(image, min(OCR_SECONDS, left)))
+                        out.append((_ocr(image, min(OCR_SECONDS, left)), ""))
                     except subprocess.TimeoutExpired:
-                        if left >= OCR_SECONDS:
-                            raise  # the page itself took too long
-                        out.append("")  # the document's time ran out on this page
+                        why = (
+                            "not read: the page took too long" if left >= OCR_SECONDS else "not read: OCR time ran out"
+                        )
+                        out.append(("", why))
                 finally:
                     bitmap.close()
             finally:

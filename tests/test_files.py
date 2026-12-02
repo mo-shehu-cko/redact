@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import logging
+import os
 import subprocess
 import sys
 import zipfile
@@ -482,6 +483,25 @@ def test_an_unreadable_old_reading_is_no_hint_and_no_error(tmp_path, monkeypatch
         labels.old_pdf_text_hash("words.pdf", data, ft)
 
 
+def _png_header(width: int, height: int) -> bytes:
+    import struct
+    import zlib
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + ihdr + struct.pack(">I", zlib.crc32(b"IHDR" + ihdr))
+
+
+def _blank_pdf(pages: int) -> bytes:
+    from pypdf import PdfWriter
+
+    w = PdfWriter()
+    for _ in range(pages):
+        w.add_blank_page(width=100, height=100)
+    out = io.BytesIO()
+    w.write(out)
+    return out.getvalue()
+
+
 def _have_ocr() -> bool:
     try:
         files._tesseract()
@@ -541,7 +561,9 @@ def test_a_scanned_pdf_page_is_read_from_its_image(tmp_path):
 def test_a_pdf_reads_text_pages_as_text_and_only_blank_ones_with_ocr(tmp_path, monkeypatch):
     _pdf(tmp_path / "letter.pdf", "Director: Ada Okonkwo-Fernsby", blank_page=True)
     seen = []
-    monkeypatch.setattr(files, "_pdf_scans", lambda data, numbers: seen.append(numbers) or ["" for _ in numbers])
+    monkeypatch.setattr(
+        files, "_pdf_scans", lambda data, numbers, budget: seen.append(numbers) or [("", "") for _ in numbers]
+    )
     doc = files.read(tmp_path / "letter.pdf")
     assert seen == [[2]] and [s.location for s in doc.segments] == ["p. 1"]
 
@@ -550,7 +572,9 @@ def test_scanned_pages_are_capped(tmp_path, monkeypatch):
     _pdf(tmp_path / "blank.pdf", "", stream=b" ", blank_page=True)
     seen = []
     monkeypatch.setattr(files, "OCR_MAX_PAGES", 1)
-    monkeypatch.setattr(files, "_pdf_scans", lambda data, numbers: seen.append(numbers) or ["" for _ in numbers])
+    monkeypatch.setattr(
+        files, "_pdf_scans", lambda data, numbers, budget: seen.append(numbers) or [("", "") for _ in numbers]
+    )
     doc = files.read(tmp_path / "blank.pdf")
     assert seen == [[1]] and doc.skipped == "no text found, on the page or in its images"
 
@@ -570,7 +594,8 @@ def test_ocr_limits_and_failures(monkeypatch):
     assert files.read_bytes("big.png", b"x" * 11).skipped == "too large to read"
     monkeypatch.setattr(files, "OCR_MAX_IMAGE_BYTES", 50_000_000)
     monkeypatch.setattr(files, "_tesseract", lambda: "/usr/bin/false")
-    assert files.read_bytes("bad.png", b"x").skipped == "couldn't be read (RuntimeError)"
+    assert files.read_bytes("odd.png", b"x").skipped == "couldn't read the image's size"
+    assert files.read_bytes("bad.png", _png_header(10, 10)).skipped == "couldn't be read (RuntimeError)"
 
 
 def test_a_grey_bitmap_becomes_a_pgm_with_its_padding_dropped():
@@ -589,11 +614,8 @@ def test_an_image_size_is_read_from_its_header(fmt, opts):
 
 
 def test_a_small_file_holding_a_huge_picture_isnt_decoded(monkeypatch):
-    import struct
-    import zlib
 
-    ihdr = struct.pack(">IIBBBBB", 60_000, 60_000, 8, 0, 0, 0, 0)
-    png = b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + ihdr + struct.pack(">I", zlib.crc32(b"IHDR" + ihdr))
+    png = _png_header(60_000, 60_000)
     monkeypatch.setattr(files, "_ocr", lambda *a, **k: pytest.fail("decoded a huge image"))
     assert files.read_bytes("bomb.png", png).skipped == "too large to read"
     assert files._image_size(b"\xff\xd8\xff") is None and files._image_size(b"II*\x00") is None
@@ -639,3 +661,106 @@ def test_a_pdf_stops_reading_scans_when_its_time_runs_out(monkeypatch):
 def test_keep_types_are_label_types_the_redactor_should_leave():
     assert labels.KEEP <= set(labels.TYPES) and labels.KEEP == {"regulator", "institution", "provider"}
     assert labels.check_labels({"labels": [{"segment": 0, "start": 0, "end": 3, "type": "regulator"}]}, [5])
+
+
+class _Done:
+    def __init__(self, stdout=b"Read"):
+        self.returncode, self.stdout = 0, stdout
+
+
+def test_tesseract_runs_on_one_thread_with_a_time_limit_and_no_form_feeds(monkeypatch):
+    calls = []
+    monkeypatch.setattr(files, "_tesseract", lambda: "/usr/bin/true")
+    monkeypatch.setattr(files.subprocess, "run", lambda args, **kw: calls.append(kw) or _Done(b"one\fTwo\f"))
+    assert files._ocr(b"image", 7) == "oneTwo"
+    assert calls[0]["timeout"] == 7 and calls[0]["env"]["OMP_THREAD_LIMIT"] == "1"
+    assert calls[0]["preexec_fn"] is files._memory_cap and "shell" not in calls[0]
+
+
+def test_a_page_gets_only_the_time_the_pdf_has_left(monkeypatch):
+    seconds = []
+    monkeypatch.setattr(files, "_ocr", lambda image, s=0: seconds.append(s) or "Read")
+    monkeypatch.setattr(files, "OCR_DOC_SECONDS", 30)
+    files.read_bytes("short.pdf", _blank_pdf(1))
+    assert 25 < seconds[0] <= 30
+
+
+def test_one_slow_page_loses_only_itself_and_says_so(monkeypatch):
+    def slow(image, s=0):
+        if slow.n == 0:
+            slow.n += 1
+            raise files.subprocess.TimeoutExpired("tesseract", s)
+        return "Read"
+
+    slow.n = 0
+    monkeypatch.setattr(files, "_ocr", slow)
+    doc = files.read_bytes("two.pdf", _blank_pdf(2))
+    assert [s.location for s in doc.segments if s.location != "metadata"] == ["p. 2, scanned"]
+    assert doc.skipped_parts == [("p. 1", "not read: the page took too long")]
+
+
+def test_pages_not_read_are_listed_when_time_or_the_page_cap_runs_out(monkeypatch):
+    monkeypatch.setattr(files, "_ocr", lambda image, s=0: "Read")
+    monkeypatch.setattr(files, "OCR_MAX_PAGES", 1)
+    doc = files.read_bytes("three.pdf", _blank_pdf(3))
+    assert doc.skipped_parts == [("2 scanned pages", "more than 1 to read")]
+    monkeypatch.setattr(files, "OCR_MAX_PAGES", 100)
+    monkeypatch.setattr(files, "OCR_DOC_SECONDS", 0)
+    doc = files.read_bytes("three.pdf", _blank_pdf(3))
+    assert doc.skipped_parts == [("p. 1, p. 2, p. 3", "not read: OCR time ran out")]
+
+
+def test_a_zip_shares_one_ocr_deadline_across_its_images(monkeypatch):
+    seconds, clock = [], [1000.0]
+    monkeypatch.setattr(files, "OCR_DOC_SECONDS", 30)
+    monkeypatch.setattr(files.time, "monotonic", lambda: clock[0])
+
+    def ocr(image, s=0):  # each image takes 20 s of the zip's 30
+        seconds.append(s)
+        clock[0] += 20
+        return "Read"
+
+    monkeypatch.setattr(files, "_ocr", ocr)
+    members = [(f"{n}.png", _png_header(10, 10) + bytes([n]), False) for n in range(3)]
+    doc = files.read_bytes("pics.zip", _zip_bytes(members))
+    assert seconds == [30, 10] and ("2.png", "not read: OCR time ran out") in doc.skipped_parts
+
+
+def test_tesseract_in_a_fixed_place_wins_over_one_on_path(tmp_path, monkeypatch):
+    early, fixed = tmp_path / "early", tmp_path / "fixed"
+    early.mkdir()
+    (early / "tesseract").write_text("#!/bin/sh\n")
+    (early / "tesseract").chmod(0o755)
+    fixed.write_text("")
+    monkeypatch.delenv("OE_TESSERACT", raising=False)
+    monkeypatch.setenv("PATH", f"{early}:{os.environ['PATH']}")
+    monkeypatch.setattr(files, "TESSERACT_PLACES", (str(fixed),))
+    assert files._tesseract() == str(fixed)
+
+
+def test_header_sizes_for_crafted_and_unusual_images():
+    import struct
+
+    # a GIF whose screen says 1x1 but whose first frame is 20000x20000
+    gif = b"GIF89a" + struct.pack("<HHBBB", 1, 1, 0, 0, 0)
+    gif += b"\x21\xf9\x04\x00\x00\x00\x00\x00" + b"\x2c" + struct.pack("<HHHHB", 0, 0, 20_000, 20_000, 0)
+    assert files._image_size(gif) == (20_000, 20_000)
+    assert files.read_bytes("frame.gif", gif).skipped == "too large to read"
+    # a group-4 TIFF's first directory: 20000x20000, as LONG and as SHORT values
+    for kind, fmt in ((4, "<HHII"), (3, "<HHIHH")):
+        vals = (20_000,) if kind == 4 else (20_000, 0)
+        entries = b"".join(struct.pack(fmt, tag, kind, 1, *vals) for tag in (256, 257))
+        tiff = b"II*\x00" + struct.pack("<I", 8) + struct.pack("<H", 2) + entries + b"\x00" * 4
+        assert files._image_size(tiff) == (20_000, 20_000)
+        assert files.read_bytes("fax.tif", tiff).skipped == "too large to read"
+    assert files.read_bytes("odd.tif", b"II*\x00\x08\x00\x00\x00\x00\x00").skipped == "couldn't read the image's size"
+    # a WebP VP8X canvas stores width and height less one
+    vp8x = b"RIFF\x00\x00\x00\x00WEBPVP8X" + b"\x00" * 8 + (99).to_bytes(3, "little") + (49).to_bytes(3, "little")
+    assert files._image_size(vp8x) == (100, 50)
+    # a top-down BMP gives a negative height
+    bmp = b"BM" + b"\x00" * 16 + struct.pack("<ii", 64, -32)
+    assert files._image_size(bmp) == (64, 32)
+    # a JPEG with a Huffman table (DHT, 0xC4) before its frame header
+    dht = b"\xff\xc4" + struct.pack(">H", 5) + b"\x00\x10\x20"
+    sof = b"\xff\xc0" + struct.pack(">HBHHB", 11, 8, 480, 640, 1) + b"\x01\x11\x00"
+    assert files._image_size(b"\xff\xd8" + dht + sof + b"\xff\xd9") == (640, 480)
