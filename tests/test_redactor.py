@@ -427,5 +427,6 @@ def test_a_social_media_handle_is_hidden():
     assert str(r.redact("By @LarkspurPayoutsLimitedOfficialAccountUK2026.")) == "By [HANDLE]."
     assert str(r.redact("Call @3pm or @10AM, pay @100, in @2026.")) == "Call @3pm or @10AM, pay @100, in @2026."
     assert str(r.redact("Ask @3dsecure")) == "Ask [HANDLE]"
+    assert str(r.redact("Fee @1_000 each")) == "Fee @1_000 each"
     for kept in ("ada_@x", "word.@x"):
         assert kept in str(r.redact(f"see {kept} here"))

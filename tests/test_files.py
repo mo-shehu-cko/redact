@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import logging
 import subprocess
 import sys
@@ -346,6 +347,13 @@ def test_zip_size_limits_hold_for_each_file_and_for_all(monkeypatch):
     # a header that gives a small size can't get a large body read
     doc = files.read_bytes("lie.zip", _zip_lying_size("big.txt", b"a" * 900, 5))
     assert doc.segments == [] and doc.skipped_parts == [("big.txt", "couldn't be read (BadZipFile)")]
+    # zipfile itself stops at the header's size; the reader's own check is for a zip library that doesn't
+    lying = _zip_lying_size("big.txt", b"a" * 900, 5)
+    real_open = zipfile.ZipFile.open
+    monkeypatch.setattr(zipfile.ZipFile, "open", lambda self, info, *a, **k: io.BytesIO(b"a" * 900))
+    doc = files.read_bytes("lie.zip", lying)
+    monkeypatch.setattr(zipfile.ZipFile, "open", real_open)
+    assert doc.segments == [] and doc.skipped_parts == [("big.txt", "too large to open")]
 
 
 def test_nested_zips_share_one_budget(monkeypatch):
