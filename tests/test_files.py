@@ -614,7 +614,6 @@ def test_an_image_size_is_read_from_its_header(fmt, opts):
 
 
 def test_a_small_file_holding_a_huge_picture_isnt_decoded(monkeypatch):
-
     png = _png_header(60_000, 60_000)
     monkeypatch.setattr(files, "_ocr", lambda *a, **k: pytest.fail("decoded a huge image"))
     assert files.read_bytes("bomb.png", png).skipped == "too large to read"
@@ -674,7 +673,27 @@ def test_tesseract_runs_on_one_thread_with_a_time_limit_and_no_form_feeds(monkey
     monkeypatch.setattr(files.subprocess, "run", lambda args, **kw: calls.append(kw) or _Done(b"one\fTwo\f"))
     assert files._ocr(b"image", 7) == "oneTwo"
     assert calls[0]["timeout"] == 7 and calls[0]["env"]["OMP_THREAD_LIMIT"] == "1"
-    assert calls[0]["preexec_fn"] is files._memory_cap and "shell" not in calls[0]
+    assert "shell" not in calls[0] and "preexec_fn" not in calls[0]
+    assert calls[0]["env"]["OE_OCR_KB"] == str(files.OCR_MAX_MEMORY // 1024)
+
+
+def test_tesseract_starts_under_a_memory_limit_with_its_arguments_kept_apart(monkeypatch):
+    args = []
+    monkeypatch.setattr(files, "_tesseract", lambda: "/opt/odd place/tesseract")
+    monkeypatch.setattr(files.subprocess, "run", lambda a, **kw: args.append(a) or _Done())
+    files._ocr(b"image")
+    assert args[0][:4] == ["/bin/sh", "-c", files._LIMITED, "/opt/odd place/tesseract"]
+    assert "ulimit -v" in files._LIMITED and '"$OE_OCR_KB"' in files._LIMITED and "odd" not in files._LIMITED
+
+
+def test_the_memory_limit_wrapper_runs_the_program_it_names(tmp_path):
+    out = files.subprocess.run(
+        ["/bin/sh", "-c", files._LIMITED, "/bin/echo", "kept", "apart"],
+        capture_output=True,
+        env={**os.environ, "OE_OCR_KB": "3000000"},
+        check=True,
+    )
+    assert out.stdout == b"kept apart\n"
 
 
 def test_a_page_gets_only_the_time_the_pdf_has_left(monkeypatch):
@@ -764,3 +783,50 @@ def test_header_sizes_for_crafted_and_unusual_images():
     dht = b"\xff\xc4" + struct.pack(">H", 5) + b"\x00\x10\x20"
     sof = b"\xff\xc0" + struct.pack(">HBHHB", 11, 8, 480, 640, 1) + b"\x01\x11\x00"
     assert files._image_size(b"\xff\xd8" + dht + sof + b"\xff\xd9") == (640, 480)
+
+
+def _tiff(order: str, pages, kind: int = 4) -> bytes:
+    """A TIFF holding only each page's directory: ImageWidth and ImageLength, as LONG (4) or SHORT (3) values."""
+    import struct
+
+    e = "<" if order == "II" else ">"
+    out = bytearray(order.encode() + struct.pack(e + "H", 42) + struct.pack(e + "I", 8))
+    for n, (width, height) in enumerate(pages):
+        at = len(out)
+        entries = b""
+        for tag, value in ((256, width), (257, height)):
+            field = struct.pack(e + "HH", value, 0) if kind == 3 else struct.pack(e + "I", value)
+            entries += struct.pack(e + "HHI", tag, kind, 1) + field
+        next_at = at + 2 + len(entries) + 4 if n + 1 < len(pages) else 0
+        out += struct.pack(e + "H", 2) + entries + struct.pack(e + "I", next_at)
+    return bytes(out)
+
+
+@pytest.mark.parametrize("order", ["II", "MM"])
+@pytest.mark.parametrize("kind", [3, 4])
+def test_a_tiff_is_sized_by_its_largest_page_in_either_byte_order(order, kind):
+    assert files._image_size(_tiff(order, [(300, 200)], kind)) == (300, 200)
+    bomb = _tiff(order, [(300, 200), (20_000, 20_000)], kind)
+    assert files._image_size(bomb) == (20_000, 20_000)
+    assert files.read_bytes("pages.tif", bomb).skipped == "too large to read"
+
+
+def test_a_tiff_with_too_many_pages_or_a_loop_isnt_read(monkeypatch):
+    monkeypatch.setattr(files, "TIFF_MAX_PAGES", 2)
+    assert files._image_size(_tiff("II", [(10, 10)] * 3)) is None
+    loop = bytearray(_tiff("II", [(10, 10)]))
+    loop[-4:] = (8).to_bytes(4, "little")  # the last directory points back to the first
+    assert files._image_size(bytes(loop)) is None
+
+
+def test_one_slow_image_in_a_zip_loses_only_itself(monkeypatch):
+    def ocr(image, s=0):
+        if image.endswith(b"\x00"):
+            raise files.subprocess.TimeoutExpired("tesseract", s)
+        return "Read"
+
+    monkeypatch.setattr(files, "_ocr", ocr)
+    members = [(f"{n}.png", _png_header(10, 10) + bytes([n]), False) for n in range(2)]
+    doc = files.read_bytes("pics.zip", _zip_bytes(members))
+    assert [s.text for s in doc.segments] == ["Read"]
+    assert doc.skipped_parts == [("0.png", "not read: the image took too long")]

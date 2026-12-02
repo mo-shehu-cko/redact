@@ -283,26 +283,22 @@ def _tesseract() -> str:
     raise OcrMissing("tesseract isn't installed: on a Mac, brew install tesseract; in a Debian image, tesseract-ocr")
 
 
-def _memory_cap():  # runs in the child before Tesseract starts
-    try:
-        import resource
-
-        resource.setrlimit(resource.RLIMIT_AS, (OCR_MAX_MEMORY, OCR_MAX_MEMORY))
-    except (ImportError, ValueError, OSError):
-        pass  # macOS doesn't enforce it; the pixel caps and the time limit still hold
+# Tesseract starts through sh so `ulimit -v` caps its memory: preexec_fn isn't safe in a server with threads. The
+# script is fixed and Tesseract's path and arguments go in as "$0" and "$@", never into the script. Where ulimit -v
+# fails (macOS), Tesseract starts anyway; the pixel caps and the time limit still hold.
+_LIMITED = 'ulimit -v "$OE_OCR_KB" 2>/dev/null; exec "$0" "$@"'
 
 
 def _ocr(image: bytes, seconds: float = OCR_SECONDS) -> str:
     """Text read from an image's bytes (any kind Tesseract reads: PNG, JPEG, TIFF, BMP, GIF, WebP, PNM), on one
     thread so a scan reads the same every time."""
     result = subprocess.run(
-        [_tesseract(), "stdin", "stdout", "-l", OCR_LANGUAGES, "--psm", "3"],
+        ["/bin/sh", "-c", _LIMITED, _tesseract(), "stdin", "stdout", "-l", OCR_LANGUAGES, "--psm", "3"],
         input=image,
         capture_output=True,
         timeout=seconds,
         check=False,
-        env={**os.environ, "OMP_THREAD_LIMIT": "1"},
-        preexec_fn=_memory_cap if os.name == "posix" else None,
+        env={**os.environ, "OMP_THREAD_LIMIT": "1", "OE_OCR_KB": str(OCR_MAX_MEMORY // 1024)},
     )
     if result.returncode != 0:
         # Tesseract's message can name a language file; it never holds the image's text
@@ -375,20 +371,37 @@ def _gif_size(data: bytes) -> tuple[int, int] | None:
     return None
 
 
+TIFF_MAX_PAGES = 50  # pages whose size is read; a TIFF with more isn't read
+
+
 def _tiff_size(data: bytes) -> tuple[int, int] | None:
-    """ImageWidth and ImageLength from a TIFF's first directory."""
+    """The largest page of a TIFF, from ImageWidth and ImageLength in each directory, since Tesseract reads every page.
+    None when a directory can't be read or there are more than TIFF_MAX_PAGES."""
     order = "little" if data[:2] == b"II" else "big"
-    at = int.from_bytes(data[4:8], order)
-    count = int.from_bytes(data[at : at + 2], order)
-    found = {}
-    for k in range(count):
-        entry = data[at + 2 + 12 * k : at + 14 + 12 * k]
-        if len(entry) < 12:
+    at, seen, largest = int.from_bytes(data[4:8], order), set(), (0, 0)
+    while at:
+        if at in seen or len(seen) >= TIFF_MAX_PAGES or at + 2 > len(data):
             return None
-        tag, kind = int.from_bytes(entry[0:2], order), int.from_bytes(entry[2:4], order)
-        if tag in (256, 257):
-            found[tag] = int.from_bytes(entry[8:10] if kind == 3 else entry[8:12], order)
-    return (found[256], found[257]) if 256 in found and 257 in found else None
+        seen.add(at)
+        count = int.from_bytes(data[at : at + 2], order)
+        found = {}
+        for k in range(count):
+            entry = data[at + 2 + 12 * k : at + 14 + 12 * k]
+            if len(entry) < 12:
+                return None
+            tag, kind = int.from_bytes(entry[0:2], order), int.from_bytes(entry[2:4], order)
+            if tag in (256, 257):
+                # a SHORT sits in the first two bytes of the value field, in either byte order
+                found[tag] = int.from_bytes(entry[8:10] if kind == 3 else entry[8:12], order)
+        if 256 not in found or 257 not in found:
+            return None
+        if found[256] * found[257] > largest[0] * largest[1]:
+            largest = (found[256], found[257])
+        next_at = at + 2 + 12 * count
+        if next_at + 4 > len(data):
+            return None
+        at = int.from_bytes(data[next_at : next_at + 4], order)
+    return largest if seen else None  # no directory at all
 
 
 def _image(name: str, data: bytes, budget: _ZipBudget) -> Document:

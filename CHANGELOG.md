@@ -2,6 +2,7 @@
 
 ## 2 Dec 2026
 
+- A TIFF is sized by its largest page, walking every directory (up to 50; more, or a loop, isn't read). Tesseract's memory cap is set by `ulimit -v` in a fixed /bin/sh wrapper instead of `preexec_fn`, which isn't safe in a server with threads.
 - OCR hardening: one slow scanned page loses only itself; pages not read (time, or over the page cap) are listed in `skipped_parts`; a zip's images share one OCR deadline; a GIF's first frame and a TIFF's first directory are sized too, and an image whose size can't be read isn't decoded; Tesseract runs under a 3 GB address-space limit where the system enforces it.
 - Three label types for names to keep as they are: Regulator, Bank or financial institution, and Service provider (`labels.KEEP`). Scoring counts a redaction on one as over-redaction, never as a find.
 - OCR limits for crafted files: an image over 50 megapixels by its header (PNG, GIF, BMP, JPEG, WebP) isn't read; a scanned page that would pass 50 megapixels at 300 DPI is drawn smaller; one PDF's scans get 10 minutes in all, and pages past that aren't read. Tesseract is looked for in its fixed places before PATH.
