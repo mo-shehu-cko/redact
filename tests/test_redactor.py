@@ -422,3 +422,10 @@ def test_a_social_media_handle_is_hidden():
     assert "larkspur" not in str(r.redact("Follow @larkspur_pay.ltd on X."))
     assert str(r.redact("Meet @ 3pm, price @ 5%")) == "Meet @ 3pm, price @ 5%"
     assert "[HANDLE]" not in str(r.redact("ada@larkspur.example"))
+    assert str(r.redact("See https://www.tiktok.com/@larkspurpay/video/1 now")) == "See [URL] now"
+    assert str(r.redact("Also x.com/@larkspurpay")) == "Also [URL]"
+    assert str(r.redact("By @LarkspurPayoutsLimitedOfficialAccountUK2026.")) == "By [HANDLE]."
+    assert str(r.redact("Call @3pm or @10AM, pay @100, in @2026.")) == "Call @3pm or @10AM, pay @100, in @2026."
+    assert str(r.redact("Ask @3dsecure")) == "Ask [HANDLE]"
+    for kept in ("ada_@x", "word.@x"):
+        assert kept in str(r.redact(f"see {kept} here"))

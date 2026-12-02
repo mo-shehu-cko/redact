@@ -2,6 +2,8 @@
 
 ## 2 Dec 2026
 
+- A zip's limits (500 files, 200 MB) are for the whole archive, zips inside it included, so nesting can't multiply them. A damaged file in a zip is listed in `skipped_parts` and the rest of the zip is still read.
+- A handle in a link goes with the link as [URL]. A handle is hidden whole, however long, and needs a letter: "@3pm", "@100", and "@2026" are kept.
 - PDFs are read with pdfium. pypdf read PDFs that place each word on its own, as Google Docs writes them, one word per line, which split names across lines. Ligatures such as "ﬁ" now read as letters. The text of most PDFs changes, so labels made on a PDF before this need making again.
 
 - A social media handle (@name) is hidden as [HANDLE]. An email address, and an @ before a space, are left to the email rule or kept.

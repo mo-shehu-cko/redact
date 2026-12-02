@@ -345,8 +345,11 @@ HEADER_LINE = re.compile(r"^\s*(from|to|cc|bcc|sent|date|subject|reply-to)\s*:\s
 QUOTE_INTRO = re.compile(r"^\s*on .{5,120} wrote:\s*$", re.I)
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}")
-# a social media handle (@name): it names the merchant or a person as plainly as a domain does
-HANDLE_RE = re.compile(r"(?<![\w@.])@[A-Za-z0-9_][A-Za-z0-9_.]{1,29}(?<!\.)")
+# a social media handle (@name), the whole of it, however long. It needs a letter, and a time or a figure ("@3pm",
+# "@100") is kept.
+HANDLE_RE = re.compile(
+    r"(?<![\w@.])@(?=[A-Za-z0-9_.]*[A-Za-z])(?![0-9]+(?:[aApP][mM])?(?![A-Za-z0-9_]))[A-Za-z0-9_][A-Za-z0-9_.]*(?<!\.)"
+)
 URL_RE = re.compile(r"(?:https?://|www\.)[^\s<>\"')\]]+", re.I)
 TLDS = "com|net|org|io|co|uk|eu|de|fr|nl|ie|info|biz|app|dev|ae|sa|us|ca|au|in|sg|hk|ch|es|it|pl|se|no|dk|fi|pt|be|at"
 DOMAIN_RE = re.compile(rf"\b(?:[a-z0-9\-]+\.)+(?:{TLDS})\b", re.I)
@@ -1736,9 +1739,10 @@ def redact_text(text, run):
         "email",
     )
     text = sub_count(SPELLED_EMAIL_RE, _spelled_email(run), text, run, "email")
-    text = sub_count(HANDLE_RE, "[HANDLE]", text, run, "handle")
     text = sub_count(URL_RE, "[URL]", text, run, "url")
     text = sub_count(PATH_URL_RE, "[URL]", text, run, "url")
+    # after the URL rules, so a handle in a link goes with the link
+    text = sub_count(HANDLE_RE, "[HANDLE]", text, run, "handle")
     text = sub_count(
         DOMAIN_RE, lambda m: m.group(0) if readable_domain(m.group(0), run.keep) else "[DOMAIN]", text, run, "domain"
     )

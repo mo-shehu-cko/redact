@@ -76,7 +76,15 @@ def read(path: Path) -> Document:
     return read_bytes(path.name, data)
 
 
-def read_bytes(name: str, data: bytes, _depth: int = 0) -> Document:
+class _ZipBudget:
+    """What one zip may still open, shared by every zip inside it, so nesting can't multiply the limits."""
+
+    def __init__(self):
+        self.files = ZIP_MAX_FILES
+        self.bytes = ZIP_MAX_TOTAL_BYTES
+
+
+def read_bytes(name: str, data: bytes, _depth: int = 0, _budget: _ZipBudget | None = None) -> Document:
     """The same as `read`, for a file held in memory (an upload): nothing is written to disk. `name` picks the reader
     by its suffix and names the document."""
     suffix = Path(name).suffix.lower()
@@ -92,7 +100,7 @@ def read_bytes(name: str, data: bytes, _depth: int = 0) -> Document:
         if suffix in TEXT_SUFFIXES:
             return Document(name, "text", [Segment("text", _text(data))])
         if suffix in ZIP_SUFFIXES:
-            return _zip(name, data, _depth)
+            return _zip(name, data, _depth, _budget or _ZipBudget())
     except Exception as exc:  # a broken file is a skip with its reason, never a crash in the middle of a case
         return Document(name, suffix.lstrip("."), skipped=f"couldn't be read ({type(exc).__name__})")
     return Document(name, suffix.lstrip(".") or "file", skipped="no text reader for this kind of file")
@@ -104,34 +112,40 @@ def _text(data: bytes) -> str:
     return data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _zip(name: str, data: bytes, depth: int) -> Document:
+def _zip(name: str, data: bytes, depth: int, budget: _ZipBudget) -> Document:
     """Every file in the archive, read with the readers above. Each segment's location starts with the file's path in
-    the archive. A file that gives no text is listed in `skipped_parts`; an encrypted one is skipped, never guessed."""
+    the archive. A file that gives no text is listed in `skipped_parts`; an encrypted one is skipped, never guessed.
+    The file count and byte limits are for the whole archive, zips inside it included."""
     doc = Document(name, "zip")
     if depth >= ZIP_MAX_DEPTH:
         doc.skipped = "a zip inside a zip inside a zip, which isn't opened"
         return doc
-    total = 0
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         members = [m for m in z.infolist() if not m.is_dir() and not _hidden(m.filename)]
-        for n, info in enumerate(members):
+        for info in members:
             path = info.filename
-            if n >= ZIP_MAX_FILES:
+            if budget.files <= 0:
                 doc.skipped_parts.append((path, f"more than {ZIP_MAX_FILES} files in the zip"))
                 continue
+            budget.files -= 1
             if info.flag_bits & 0x1:
                 doc.skipped_parts.append((path, "encrypted"))
                 continue
-            if info.file_size > ZIP_MAX_FILE_BYTES or total + info.file_size > ZIP_MAX_TOTAL_BYTES:
+            cap = min(ZIP_MAX_FILE_BYTES, budget.bytes)
+            if info.file_size > cap:
                 doc.skipped_parts.append((path, "too large to open"))
                 continue
-            with z.open(info) as f:
-                body = f.read(ZIP_MAX_FILE_BYTES + 1)  # the size in the header can lie
-            total += len(body)
-            if len(body) > ZIP_MAX_FILE_BYTES or total > ZIP_MAX_TOTAL_BYTES:
+            try:
+                with z.open(info) as f:
+                    body = f.read(cap + 1)  # the size in the header can lie
+            except Exception as exc:  # a damaged file loses only itself, not the rest of the zip
+                doc.skipped_parts.append((path, f"couldn't be read ({type(exc).__name__})"))
+                continue
+            if len(body) > cap:
                 doc.skipped_parts.append((path, "too large to open"))
                 continue
-            inner = read_bytes(Path(path).name, body, depth + 1)
+            budget.bytes -= len(body)
+            inner = read_bytes(Path(path).name, body, depth + 1, budget)
             start = len(doc.segments)
             doc.segments += [Segment(f"{path} {s.location}".strip(), s.text, s.label) for s in inner.segments]
             doc.numbers_from_dates += [start + i for i in inner.numbers_from_dates]

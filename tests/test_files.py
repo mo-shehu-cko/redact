@@ -271,6 +271,7 @@ def test_zip_limits_stop_a_crafted_zip(monkeypatch):
     monkeypatch.setattr(files, "ZIP_MAX_FILES", 1)
     doc = files.read_bytes("many.zip", _zip_bytes([("a.txt", b"A", False), ("b.txt", b"B", False)]))
     assert [s.text for s in doc.segments] == ["A"] and doc.skipped_parts == [("b.txt", "more than 1 files in the zip")]
+    monkeypatch.setattr(files, "ZIP_MAX_FILES", 500)
     nested = _zip_bytes([("c.txt", b"C", False)])
     for _ in range(3):
         nested = _zip_bytes([("n.zip", nested, False)])
@@ -290,3 +291,64 @@ def test_a_pdf_with_each_word_placed_on_its_own_reads_as_one_line(tmp_path):
     _pdf(tmp_path / "words.pdf", "", " ".join(parts).encode())
     pages = [s.text for s in files.read(tmp_path / "words.pdf").segments if s.location.startswith("p.")]
     assert pages[0].split("\n")[0].split() == words
+
+
+def _zip_lying_size(name: str, body: bytes, size: int) -> bytes:
+    """A zip whose headers give `size` as the file's size, when the body is longer."""
+    import struct
+
+    out = bytearray(_zip_bytes([(name, body, False)]))
+    for sig, at in ((b"PK\x03\x04", 22), (b"PK\x01\x02", 24)):
+        i = out.find(sig)
+        out[i + at : i + at + 4] = struct.pack("<I", size)
+    return bytes(out)
+
+
+def test_zip_size_limits_hold_for_each_file_and_for_all(monkeypatch):
+    monkeypatch.setattr(files, "ZIP_MAX_FILE_BYTES", 300)
+    monkeypatch.setattr(files, "ZIP_MAX_TOTAL_BYTES", 1000)
+    doc = files.read_bytes("sum.zip", _zip_bytes([(f"{n}.txt", b"a" * 400, False) for n in range(3)]))
+    assert dict(doc.skipped_parts) == {f"{n}.txt": "too large to open" for n in range(3)}
+    monkeypatch.setattr(files, "ZIP_MAX_FILE_BYTES", 500)
+    doc = files.read_bytes("sum.zip", _zip_bytes([(f"{n}.txt", b"a" * 400, False) for n in range(3)]))
+    assert len(doc.segments) == 2 and doc.skipped_parts == [("2.txt", "too large to open")]
+    # a header that gives a small size can't get a large body read
+    doc = files.read_bytes("lie.zip", _zip_lying_size("big.txt", b"a" * 900, 5))
+    assert doc.segments == [] and doc.skipped_parts == [("big.txt", "couldn't be read (BadZipFile)")]
+
+
+def test_nested_zips_share_one_budget(monkeypatch):
+    # 10 inner zips of 4 files each: every level draws on the same total, so nesting can't multiply it
+    monkeypatch.setattr(files, "ZIP_MAX_FILE_BYTES", 2000)
+    monkeypatch.setattr(files, "ZIP_MAX_TOTAL_BYTES", 2000)
+    inner = _zip_bytes([(f"{n}.txt", b"a" * 250, False) for n in range(4)])
+    doc = files.read_bytes("bomb.zip", _zip_bytes([(f"{n}.zip", inner, False) for n in range(10)]))
+    assert sum(len(s.text) for s in doc.segments) <= 2000 and doc.skipped_parts
+    monkeypatch.setattr(files, "ZIP_MAX_TOTAL_BYTES", 10**9)
+    monkeypatch.setattr(files, "ZIP_MAX_FILES", 12)
+    doc = files.read_bytes("bomb.zip", _zip_bytes([(f"{n}.zip", inner, False) for n in range(10)]))
+    # 0.zip and its 4, 1.zip and its 4, 2.zip and 1 of its files: 12
+    assert len(doc.segments) == 9 and ("9.zip", "more than 12 files in the zip") in doc.skipped_parts
+
+
+def test_a_damaged_file_in_a_zip_loses_only_itself():
+    good = _zip_bytes([("bad.txt", b"Hello there", False), ("ok.txt", b"Fine", False)])
+    data = bytearray(good)
+    data[data.find(b"Hello")] ^= 0x01  # the stored body no longer matches its CRC
+    doc = files.read_bytes("crc.zip", bytes(data))
+    assert [s.text for s in doc.segments] == ["Fine"] and doc.skipped_parts == [
+        ("bad.txt", "couldn't be read (BadZipFile)")
+    ]
+    doc = files.read_bytes("outer.zip", _zip_bytes([("crc.zip", bytes(data), False)]))
+    assert [s.text for s in doc.segments] == ["Fine"]
+
+
+def test_a_zip_counts_numbers_read_from_dates_from_its_own_start(folder):
+    data = _zip_bytes([("note.txt", b"First", False), ("form.xlsx", (folder / "form.xlsx").read_bytes(), False)])
+    doc = files.read_bytes("two.zip", data)
+    texts = [s.text for s in doc.segments]
+    assert texts[0] == "First" and doc.numbers_from_dates == [texts.index("35799726775")]
+
+
+def test_the_url_label_type_exists():
+    assert labels.TYPES["url"] == "Website or handle"
