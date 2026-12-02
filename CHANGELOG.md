@@ -1,5 +1,9 @@
 # Changelog
 
+## 2 Dec 2026
+
+- Zip archives are read file by file with the same readers, zips inside a zip included (two levels). Each segment's location starts with the file's path in the archive. Encrypted, oversized, and unreadable files are listed in `Document.skipped_parts`. Limits: 500 files, 50 MB a file, and 200 MB in all.
+
 ## 29 Nov 2026
 
 - A spreadsheet cell formatted as a date but holding a number too large for a date (often a phone or account number) is read as that number. It used to read as "#VALUE!", so the number never reached the redactor or the model; it now reaches the redactor like any other cell. In the same row, later cells' question text (`Segment.label`) includes the number. `Document.numbers_from_dates` lists the segments this changes.

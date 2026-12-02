@@ -205,3 +205,77 @@ def test_a_kind_with_no_reader_is_skipped_without_being_opened(tmp_path, monkeyp
     assert files.read(tmp_path / "clip.mov").skipped == "no text reader for this kind of file"
     assert files.read(tmp_path / "noext").skipped == "no text reader for this kind of file"
     assert opened == []
+
+
+def _zip_bytes(entries) -> bytes:
+    import io
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, data, _ in entries:
+            z.writestr(name, data)
+    out = bytearray(buf.getvalue())
+    # zipfile clears the encryption flag when it writes, so it's set in the headers afterwards
+    for name, _, encrypted in entries:
+        if encrypted:
+            raw = name.encode()
+            for sig, flag_at, name_at in ((b"PK\x03\x04", 6, 30), (b"PK\x01\x02", 8, 46)):
+                i = 0
+                while (i := out.find(sig, i)) != -1:
+                    if out[i + name_at : i + name_at + len(raw)] == raw:
+                        out[i + flag_at] |= 0x1
+                    i += 4
+    return bytes(out)
+
+
+def test_a_zip_is_read_file_by_file(folder):
+    inner = _zip_bytes([("deep/note.txt", b"Call Ada Okonkwo-Fernsby.", False)])
+    data = _zip_bytes(
+        [
+            ("forms/form.xlsx", (folder / "form.xlsx").read_bytes(), False),
+            ("note.txt", TEXT.encode(), False),
+            ("photo.png", b"\x89PNG\r\n", False),
+            ("__MACOSX/._note.txt", b"junk", False),
+            (".DS_Store", b"junk", False),
+            ("locked.txt", b"secret", True),
+            ("inner.zip", inner, False),
+        ]
+    )
+    doc = files.read_bytes("bundle.zip", data)
+    assert doc.kind == "zip" and doc.skipped == ""
+    locations = [s.location for s in doc.segments]
+    assert locations[:2] == ["forms/form.xlsx 'Sheet'!A1", "forms/form.xlsx 'Sheet'!B1"]
+    assert "note.txt text" in locations and "inner.zip deep/note.txt text" in locations
+    texts = [s.text for s in doc.segments]
+    assert doc.numbers_from_dates == [texts.index("35799726775")]
+    assert dict(doc.skipped_parts) == {
+        "photo.png": "no text reader for this kind of file",
+        "locked.txt": "encrypted",
+    }
+    assert files.read_bytes("bundle.zip", data).segments == doc.segments
+    (folder / "bundle.zip").write_bytes(data)
+    assert files.read(folder / "bundle.zip").segments == doc.segments
+
+
+def test_a_zip_with_no_text_is_skipped_with_its_reason():
+    doc = files.read_bytes("photos.zip", _zip_bytes([("a.png", b"\x89PNG", False)]))
+    assert doc.segments == [] and doc.skipped == "no file in the zip has text the redactor can read"
+    assert files.read_bytes("broken.zip", b"not a zip").skipped == "couldn't be read (BadZipFile)"
+
+
+def test_zip_limits_stop_a_crafted_zip(monkeypatch):
+    monkeypatch.setattr(files, "ZIP_MAX_FILE_BYTES", 10)
+    doc = files.read_bytes("big.zip", _zip_bytes([("big.txt", b"x" * 11, False), ("ok.txt", b"Hello", False)]))
+    assert dict(doc.skipped_parts) == {"big.txt": "too large to open"} and [s.text for s in doc.segments] == ["Hello"]
+    monkeypatch.setattr(files, "ZIP_MAX_FILE_BYTES", 50_000_000)
+    monkeypatch.setattr(files, "ZIP_MAX_FILES", 1)
+    doc = files.read_bytes("many.zip", _zip_bytes([("a.txt", b"A", False), ("b.txt", b"B", False)]))
+    assert [s.text for s in doc.segments] == ["A"] and doc.skipped_parts == [("b.txt", "more than 1 files in the zip")]
+    nested = _zip_bytes([("c.txt", b"C", False)])
+    for _ in range(3):
+        nested = _zip_bytes([("n.zip", nested, False)])
+    doc = files.read_bytes("nested.zip", nested)
+    assert (
+        doc.segments == []
+        and ("n.zip n.zip", "a zip inside a zip inside a zip, which isn't opened") in doc.skipped_parts
+    )

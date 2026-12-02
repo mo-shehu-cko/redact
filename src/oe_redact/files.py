@@ -6,8 +6,8 @@ before it on the same row (usually the question it answers), so a name asked for
 can't turn into text are listed in `skipped` with the reason, never passed on as they are.
 
 Readers: openpyxl for XLSX and XLSM, pypdf (BSD) for PDFs with a text layer, the standard library for email (.eml),
-Word (.docx) and plain text (.txt, .md, .csv, .json, .log). Images, and PDFs with no text layer, are skipped:
-redacting them needs OCR, which isn't built yet.
+Word (.docx), plain text (.txt, .md, .csv, .json, .log), and zip archives, whose files are read with these same
+readers. Images, and PDFs with no text layer, are skipped: redacting them needs OCR, which isn't built yet.
 """
 
 from __future__ import annotations
@@ -25,6 +25,12 @@ from pathlib import Path
 
 TEXT_SUFFIXES = {".txt", ".md", ".csv", ".json", ".log", ".tsv"}
 SHEET_SUFFIXES = {".xlsx", ".xlsm"}
+ZIP_SUFFIXES = {".zip"}
+# limits for a zip, so a crafted one can't fill memory: files read, size of one file, size of all, zips inside zips
+ZIP_MAX_FILES = 500
+ZIP_MAX_FILE_BYTES = 50_000_000
+ZIP_MAX_TOTAL_BYTES = 200_000_000
+ZIP_MAX_DEPTH = 2
 
 # openpyxl warns when a date-formatted cell holds a number too large for a date; _sheet reads that number instead
 warnings.filterwarnings("ignore", message=r"Cell \S+ is marked as a date but the serial value", module="openpyxl")
@@ -55,11 +61,12 @@ class Document:
     segments: list[Segment] = field(default_factory=list)
     skipped: str = ""  # why this file produced no text, when it didn't
     numbers_from_dates: list[int] = field(default_factory=list)  # segments read as a number, not "#VALUE!"
+    skipped_parts: list[tuple[str, str]] = field(default_factory=list)  # (file in a zip, why it gave no text)
 
 
 def read(path: Path) -> Document:
     suffix = path.suffix.lower()
-    if suffix not in SHEET_SUFFIXES | TEXT_SUFFIXES | {".pdf", ".eml", ".docx"}:
+    if suffix not in SHEET_SUFFIXES | TEXT_SUFFIXES | ZIP_SUFFIXES | {".pdf", ".eml", ".docx"}:
         # skipped before it's opened, so a large image or video is never read into memory
         return Document(path.name, suffix.lstrip(".") or "file", skipped="no text reader for this kind of file")
     try:
@@ -69,7 +76,7 @@ def read(path: Path) -> Document:
     return read_bytes(path.name, data)
 
 
-def read_bytes(name: str, data: bytes) -> Document:
+def read_bytes(name: str, data: bytes, _depth: int = 0) -> Document:
     """The same as `read`, for a file held in memory (an upload): nothing is written to disk. `name` picks the reader
     by its suffix and names the document."""
     suffix = Path(name).suffix.lower()
@@ -84,6 +91,8 @@ def read_bytes(name: str, data: bytes) -> Document:
             return _docx(name, data)
         if suffix in TEXT_SUFFIXES:
             return Document(name, "text", [Segment("text", _text(data))])
+        if suffix in ZIP_SUFFIXES:
+            return _zip(name, data, _depth)
     except Exception as exc:  # a broken file is a skip with its reason, never a crash in the middle of a case
         return Document(name, suffix.lstrip("."), skipped=f"couldn't be read ({type(exc).__name__})")
     return Document(name, suffix.lstrip(".") or "file", skipped="no text reader for this kind of file")
@@ -93,6 +102,50 @@ def _text(data: bytes) -> str:
     """Bytes as UTF-8 text, with a bad byte replaced and every line ending made "\n", as `Path.read_text` gives on a
     Mac."""
     return data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _zip(name: str, data: bytes, depth: int) -> Document:
+    """Every file in the archive, read with the readers above. Each segment's location starts with the file's path in
+    the archive. A file that gives no text is listed in `skipped_parts`; an encrypted one is skipped, never guessed."""
+    doc = Document(name, "zip")
+    if depth >= ZIP_MAX_DEPTH:
+        doc.skipped = "a zip inside a zip inside a zip, which isn't opened"
+        return doc
+    total = 0
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        members = [m for m in z.infolist() if not m.is_dir() and not _hidden(m.filename)]
+        for n, info in enumerate(members):
+            path = info.filename
+            if n >= ZIP_MAX_FILES:
+                doc.skipped_parts.append((path, f"more than {ZIP_MAX_FILES} files in the zip"))
+                continue
+            if info.flag_bits & 0x1:
+                doc.skipped_parts.append((path, "encrypted"))
+                continue
+            if info.file_size > ZIP_MAX_FILE_BYTES or total + info.file_size > ZIP_MAX_TOTAL_BYTES:
+                doc.skipped_parts.append((path, "too large to open"))
+                continue
+            with z.open(info) as f:
+                body = f.read(ZIP_MAX_FILE_BYTES + 1)  # the size in the header can lie
+            total += len(body)
+            if len(body) > ZIP_MAX_FILE_BYTES or total > ZIP_MAX_TOTAL_BYTES:
+                doc.skipped_parts.append((path, "too large to open"))
+                continue
+            inner = read_bytes(Path(path).name, body, depth + 1)
+            start = len(doc.segments)
+            doc.segments += [Segment(f"{path} {s.location}".strip(), s.text, s.label) for s in inner.segments]
+            doc.numbers_from_dates += [start + i for i in inner.numbers_from_dates]
+            doc.skipped_parts += [(f"{path} {p}", why) for p, why in inner.skipped_parts]
+            if inner.skipped:
+                doc.skipped_parts.append((path, inner.skipped))
+    if not doc.segments:
+        doc.skipped = "no file in the zip has text the redactor can read"
+    return doc
+
+
+def _hidden(path: str) -> bool:
+    """macOS's __MACOSX folder and dot files: copies of resource forks, never the case's files."""
+    return any(part.startswith(".") or part == "__MACOSX" for part in path.split("/"))
 
 
 def _sheet_cells(data: bytes, dates: bool) -> list[tuple[str, list[tuple[str, object, str]]]]:
