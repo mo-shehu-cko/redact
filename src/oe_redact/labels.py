@@ -23,7 +23,12 @@ TYPES = {
     "postcode": "Postcode",
     "number": "Account or card number",
     "url": "Website or handle",
+    # names the redactor should leave as they are; a redaction on one counts against precision, never for recall
+    "regulator": "Regulator",
+    "institution": "Bank or financial institution",
+    "provider": "Service provider",
 }
+KEEP = frozenset({"regulator", "institution", "provider"})
 
 
 class FileText(NamedTuple):

@@ -634,3 +634,8 @@ def test_a_pdf_stops_reading_scans_when_its_time_runs_out(monkeypatch):
         "p. 3, scanned",
     ]
     assert all(0 < s <= files.OCR_SECONDS for s in calls)
+
+
+def test_keep_types_are_label_types_the_redactor_should_leave():
+    assert labels.KEEP <= set(labels.TYPES) and labels.KEEP == {"regulator", "institution", "provider"}
+    assert labels.check_labels({"labels": [{"segment": 0, "start": 0, "end": 3, "type": "regulator"}]}, [5])
