@@ -18,16 +18,22 @@ from oe_redact import files, labels
 TEXT = "Hi team,\r\nPlease call Kemi Balogun-Arvelo on +44 20 7946 0123.\rThanks,\n"
 
 
-def _pdf(path: Path, text: str, stream: bytes | None = None, font: str = "Helvetica") -> None:
-    """A one-page PDF with a text layer, written by hand so the test needs no PDF writer."""
+def _pdf(
+    path: Path, text: str, stream: bytes | None = None, font: str = "Helvetica", title: str = "", blank_page=False
+) -> None:
+    """A PDF with a text layer, written by hand so the test needs no PDF writer: one page, then a blank one if asked,
+    and a Title in its metadata if given."""
     stream = stream or f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode()
+    kids = b"[3 0 R 7 0 R] /Count 2" if blank_page else b"[3 0 R] /Count 1"
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Pages /Kids " + kids + b" >>",
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
         b"/Resources << /Font << /F1 5 0 R >> >> >>",
         b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /" + font.encode() + b" >>",
+        b"<< /Title (" + title.encode() + b") >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
     ]
     out, offsets = b"%PDF-1.4\n", []
     for n, body in enumerate(objects, start=1):
@@ -36,7 +42,8 @@ def _pdf(path: Path, text: str, stream: bytes | None = None, font: str = "Helvet
     xref = len(out)
     out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
     out += b"".join(f"{o:010d} 00000 n \n".encode() for o in offsets)
-    out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    info = " /Info 6 0 R" if title else ""
+    out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R{info} >>\nstartxref\n{xref}\n%%EOF\n".encode()
     path.write_bytes(out)
 
 
@@ -393,14 +400,66 @@ def test_the_url_label_type_exists():
     assert labels.TYPES["url"] == "Website or handle"
 
 
-def test_labels_made_on_the_old_pdf_reading_are_spotted(tmp_path):
-    stream = _letter_by_letter([["Director:", "Ada", "Okonkwo-Fernsby"]])
-    _pdf(tmp_path / "words.pdf", "", stream, font="Courier")
-    data = (tmp_path / "words.pdf").read_bytes()
+def _google_docs_pdf(path: Path, **kw) -> bytes:
+    _pdf(path, "", _letter_by_letter([["Director:", "Ada", "Okonkwo-Fernsby"]]), font="Courier", **kw)
+    return path.read_bytes()
+
+
+def _old_hash(data: bytes, title: str = "") -> str:
+    # the old reader: metadata first, then each page pypdf reads with text
+    return labels.text_hash(([title] if title else []) + [t for t in files.earlier_pdf_pages(data) if t.strip()])
+
+
+def test_labels_made_on_the_old_pdf_reading_are_spotted(tmp_path, monkeypatch):
+    data = _google_docs_pdf(tmp_path / "words.pdf")
     ft = labels.read_for_labels("words.pdf", data)
-    old = labels.text_hash([t for t in files.earlier_pdf_pages(data) if t.strip()])
-    assert ft.old_pdf_sha == old != ft.text_sha
-    assert labels.on_old_pdf_reading({"text_sha256": old}, ft)
-    assert not labels.on_old_pdf_reading({"text_sha256": ft.text_sha}, ft)
+    old = _old_hash(data)
+    assert old != ft.text_sha and "\n" in files.earlier_pdf_pages(data)[0].strip()
+    assert labels.on_old_pdf_reading({"text_sha256": old}, ft, "words.pdf", data)
+    assert labels.on_old_pdf_reading({"text_sha256": old}, ft, "A.PDF", data)
+    assert not labels.on_old_pdf_reading({"text_sha256": "0" * 64}, ft, "words.pdf", data)
+    assert not labels.on_old_pdf_reading({"text_sha256": old}, ft, "words.txt", data)
     assert labels.usable_labels({"text_sha256": old, "labels": []}, ft) is None
-    assert labels.read_for_labels("note.txt", b"Hello").old_pdf_sha == ""
+    # pypdf reads the file only when a record fits neither hash
+    calls = []
+    monkeypatch.setattr(files, "earlier_pdf_pages", lambda d: calls.append(1) or [])
+    assert not labels.on_old_pdf_reading({}, ft, "words.pdf", data)
+    assert not labels.on_old_pdf_reading({"text_sha256": ft.text_sha}, ft, "words.pdf", data)
+    assert calls == []
+
+
+def test_a_pdf_both_readers_read_alike_has_no_old_reading(tmp_path):
+    _pdf(tmp_path / "plain.pdf", "Director: Ada Okonkwo-Fernsby")
+    data = (tmp_path / "plain.pdf").read_bytes()
+    ft = labels.read_for_labels("plain.pdf", data)
+    assert _old_hash(data) == ft.text_sha
+    assert labels.usable_labels({"text_sha256": ft.text_sha, "labels": []}, ft) == []
+    assert not labels.on_old_pdf_reading({"text_sha256": ft.text_sha}, ft, "plain.pdf", data)
+
+
+def test_the_old_reading_counts_metadata_and_skips_blank_pages(tmp_path):
+    data = _google_docs_pdf(tmp_path / "titled.pdf", title="Payout policy", blank_page=True)
+    ft = labels.read_for_labels("titled.pdf", data)
+    assert [loc for loc, _ in ft.segments] == ["metadata", "p. 1"]
+    old = _old_hash(data, title="Payout policy")
+    assert labels.on_old_pdf_reading({"text_sha256": old}, ft, "titled.pdf", data)
+    assert not labels.on_old_pdf_reading({"text_sha256": _old_hash(data)}, ft, "titled.pdf", data)
+    with_blank = labels.text_hash(["Payout policy", *files.earlier_pdf_pages(data)])
+    assert not labels.on_old_pdf_reading({"text_sha256": with_blank}, ft, "titled.pdf", data)
+
+
+def test_an_unreadable_old_reading_is_no_hint_and_no_error(tmp_path, monkeypatch):
+    from pypdf.errors import PdfReadError
+
+    data = _google_docs_pdf(tmp_path / "words.pdf")
+    ft = labels.read_for_labels("words.pdf", data)
+
+    def broken(d):
+        raise PdfReadError("bad")
+
+    monkeypatch.setattr(files, "earlier_pdf_pages", broken)
+    assert labels.old_pdf_text_hash("words.pdf", data, ft) == ""
+    assert not labels.on_old_pdf_reading({"text_sha256": "1" * 64}, ft, "words.pdf", data)
+    monkeypatch.setattr(files, "earlier_pdf_pages", lambda d: (_ for _ in ()).throw(MemoryError()))
+    with pytest.raises(MemoryError):
+        labels.old_pdf_text_hash("words.pdf", data, ft)
