@@ -7,6 +7,7 @@ import logging
 import os
 import subprocess
 import sys
+import threading
 import zipfile
 from datetime import date
 from email.message import EmailMessage
@@ -814,9 +815,19 @@ def test_a_tiff_is_sized_by_its_largest_page_in_either_byte_order(order, kind):
 def test_a_tiff_with_too_many_pages_or_a_loop_isnt_read(monkeypatch):
     monkeypatch.setattr(files, "TIFF_MAX_PAGES", 2)
     assert files._image_size(_tiff("II", [(10, 10)] * 3)) is None
-    loop = bytearray(_tiff("II", [(10, 10)]))
+    loop = bytearray(_tiff("II", [(10, 10), (10, 10)]))
     loop[-4:] = (8).to_bytes(4, "little")  # the last directory points back to the first
-    assert files._image_size(bytes(loop)) is None
+    monkeypatch.setattr(files, "TIFF_MAX_PAGES", 10**9)  # only the loop guard can stop it now
+    result = []
+    worker = threading.Thread(target=lambda: result.append(files._image_size(bytes(loop))), daemon=True)
+    worker.start()
+    worker.join(timeout=5)  # a missing guard fails here, never hangs the suite
+    assert not worker.is_alive() and result == [None]
+
+
+def test_a_tiff_that_ends_inside_its_next_page_pointer_isnt_read():
+    assert files._image_size(_tiff("II", [(10, 10)])[:-2]) is None
+    assert files._image_size(_tiff("MM", [(10, 10)])[:-2]) is None
 
 
 def test_one_slow_image_in_a_zip_loses_only_itself(monkeypatch):
