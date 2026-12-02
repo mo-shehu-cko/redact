@@ -254,6 +254,14 @@ def _pdf_pages(data: bytes) -> list[str]:
         pdf.close()
 
 
+def earlier_pdf_pages(data: bytes) -> list[str]:
+    """Each page's text as the reader read it before pdfium (2 Dec 2026), with pypdf. Only for spotting labels made
+    on that reading, which no longer fit."""
+    from pypdf import PdfReader
+
+    return [page.extract_text() or "" for page in PdfReader(io.BytesIO(data)).pages]
+
+
 def _pdf_text(raw: str) -> str:
     """pdfium's text for a page with its line breaks made "\n" and its mark for a hyphen at a line end (U+FFFE) made
     "-"."""

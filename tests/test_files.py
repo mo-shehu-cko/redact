@@ -391,3 +391,16 @@ def test_a_zip_counts_numbers_read_from_dates_from_its_own_start(folder):
 
 def test_the_url_label_type_exists():
     assert labels.TYPES["url"] == "Website or handle"
+
+
+def test_labels_made_on_the_old_pdf_reading_are_spotted(tmp_path):
+    stream = _letter_by_letter([["Director:", "Ada", "Okonkwo-Fernsby"]])
+    _pdf(tmp_path / "words.pdf", "", stream, font="Courier")
+    data = (tmp_path / "words.pdf").read_bytes()
+    ft = labels.read_for_labels("words.pdf", data)
+    old = labels.text_hash([t for t in files.earlier_pdf_pages(data) if t.strip()])
+    assert ft.old_pdf_sha == old != ft.text_sha
+    assert labels.on_old_pdf_reading({"text_sha256": old}, ft)
+    assert not labels.on_old_pdf_reading({"text_sha256": ft.text_sha}, ft)
+    assert labels.usable_labels({"text_sha256": old, "labels": []}, ft) is None
+    assert labels.read_for_labels("note.txt", b"Hello").old_pdf_sha == ""

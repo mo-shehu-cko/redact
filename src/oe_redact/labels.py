@@ -33,6 +33,10 @@ class FileText(NamedTuple):
     skipped: str  # why the file gave no text, when it didn't
     earlier_sha: str  # the text hash before the reader read out-of-range dates as numbers (29 Nov 2026)
     changed: frozenset[int]  # the segments that reading changed
+    old_pdf_sha: str = ""  # a PDF's text hash as pypdf read it, before the reader moved to pdfium (2 Dec 2026)
+
+
+OLD_PDF_READING = "These labels were made on the old reading of this PDF, so they no longer fit. Label it again."
 
 
 def text_hash(texts: list[str]) -> str:
@@ -62,7 +66,19 @@ def read_for_labels(name: str, data: bytes, reader=None) -> FileText:
     changed = frozenset(getattr(doc, "numbers_from_dates", ()))
     current = text_hash(texts)
     earlier = earlier_text_hash(texts, changed) if changed else current
-    return FileText(hashlib.sha256(data).hexdigest(), current, segments, doc.skipped, earlier, changed)
+    old_pdf = ""
+    if name.lower().endswith(".pdf") and hasattr(reader, "earlier_pdf_pages"):
+        try:
+            pages = [t for t in reader.earlier_pdf_pages(data) if t.strip()]
+            old_pdf = text_hash([t for loc, t in segments if loc == "metadata"] + pages)
+        except Exception:  # noqa: BLE001 (only a hint for old labels; the file was read above)
+            old_pdf = ""
+    return FileText(hashlib.sha256(data).hexdigest(), current, segments, doc.skipped, earlier, changed, old_pdf)
+
+
+def on_old_pdf_reading(record: dict, ft: FileText) -> bool:
+    """Whether the record's labels were made on the old pypdf reading of a PDF, which they no longer fit."""
+    return bool(ft.old_pdf_sha) and ft.old_pdf_sha != ft.text_sha and record.get("text_sha256") == ft.old_pdf_sha
 
 
 def usable_labels(record: dict, ft: FileText) -> list[dict] | None:
