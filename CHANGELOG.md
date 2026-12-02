@@ -2,6 +2,8 @@
 
 ## 2 Dec 2026
 
+- PDFs are read with pdfium. pypdf read PDFs that place each word on its own, as Google Docs writes them, one word per line, which split names across lines. Ligatures such as "ﬁ" now read as letters. The text of most PDFs changes, so labels made on a PDF before this need making again.
+
 - A social media handle (@name) is hidden as [HANDLE]. An email address, and an @ before a space, are left to the email rule or kept.
 - New label type `url` (Website or handle) in `oe_redact.labels.TYPES`, for websites, domains, and handles.
 - Zip archives are read file by file with the same readers, zips inside a zip included (two levels). Each segment's location starts with the file's path in the archive. Encrypted, oversized, and unreadable files are listed in `Document.skipped_parts`. Limits: 500 files, 50 MB a file, and 200 MB in all.

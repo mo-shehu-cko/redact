@@ -17,9 +17,9 @@ from oe_redact import files, labels
 TEXT = "Hi team,\r\nPlease call Kemi Balogun-Arvelo on +44 20 7946 0123.\rThanks,\n"
 
 
-def _pdf(path: Path, text: str) -> None:
+def _pdf(path: Path, text: str, stream: bytes | None = None) -> None:
     """A one-page PDF with a text layer, written by hand so the test needs no PDF writer."""
-    stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode()
+    stream = stream or f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode()
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -279,3 +279,14 @@ def test_zip_limits_stop_a_crafted_zip(monkeypatch):
         doc.segments == []
         and ("n.zip n.zip", "a zip inside a zip inside a zip, which isn't opened") in doc.skipped_parts
     )
+
+
+def test_a_pdf_with_each_word_placed_on_its_own_reads_as_one_line(tmp_path):
+    # Google Docs writes each word as its own text object; the words of a name must stay on one line
+    words, x, parts = ["Director:", "Ada", "Okonkwo-Fernsby"], 72, []
+    for w in words:
+        parts.append(f"BT /F1 12 Tf {x} 720 Td ({w}) Tj ET")
+        x += 7 * len(w) + 4
+    _pdf(tmp_path / "words.pdf", "", " ".join(parts).encode())
+    pages = [s.text for s in files.read(tmp_path / "words.pdf").segments if s.location.startswith("p.")]
+    assert pages[0].split("\n")[0].split() == words

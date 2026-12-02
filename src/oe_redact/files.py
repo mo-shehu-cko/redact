@@ -206,13 +206,36 @@ def _pdf(name: str, data: bytes) -> Document:
         meta = " ".join(str(v) for v in reader.metadata.values() if isinstance(v, str))
         if meta.strip():
             doc.segments.append(Segment("metadata", meta))
-    for n, page in enumerate(reader.pages, start=1):
-        text = page.extract_text() or ""
+    for n, text in enumerate(_pdf_pages(data), start=1):
         if text.strip():
             doc.segments.append(Segment(f"p. {n}", text))
     if not any(s.location.startswith("p.") for s in doc.segments):
         doc.segments, doc.skipped = [], "no text layer (a scan or images); needs OCR"
     return doc
+
+
+def _pdf_pages(data: bytes) -> list[str]:
+    """Each page's text, read by pdfium. pypdf reads a PDF that places each word on its own (Google Docs writes them
+    this way) one word per line, which splits a name across lines; pdfium joins the words on a line and reads
+    ligatures such as "ﬁ" as letters. Line breaks become "\n", and pdfium's mark for a hyphen at a line break becomes
+    "-"."""
+    import pypdfium2 as pdfium
+
+    pdf = pdfium.PdfDocument(data)
+    try:
+        pages = []
+        for i in range(len(pdf)):
+            page = pdf[i]
+            textpage = page.get_textpage()
+            try:
+                text = textpage.get_text_range()
+            finally:
+                textpage.close()
+                page.close()
+            pages.append(text.replace("\r\n", "\n").replace("\r", "\n").replace("\ufffe", "-"))
+        return pages
+    finally:
+        pdf.close()
 
 
 def _eml(name: str, data: bytes) -> Document:
