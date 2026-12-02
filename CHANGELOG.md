@@ -2,7 +2,7 @@
 
 ## 2 Dec 2026
 
-- A word that a PDF breaks with a hyphen at a line end is joined again ("Kestrel-" and "moor" read as "Kestrelmoor"). A hyphen that's part of a name stays.
+- A word that a PDF breaks with a hyphen at a line end is joined again when both halves are lower case ("Kestrel-" and "moor" read as "Kestrelmoor"); otherwise the hyphen stays ("UK-origin"). A hyphen that's part of a name stays.
 - A zip's limits (500 files, 200 MB) are for the whole archive, zips inside it included, so nesting can't multiply them. A damaged file in a zip is listed in `skipped_parts` and the rest of the zip is still read.
 - A handle in a link goes with the link as [URL]. A handle is hidden whole, however long, and needs a letter: "@3pm", "@100", and "@2026" are kept.
 - PDFs are read with pdfium. pypdf read PDFs that place each word on its own, as Google Docs writes them, one word per line, which split names across lines. Ligatures such as "ﬁ" now read as letters. The text of most PDFs changes, so labels made on a PDF before this need making again.

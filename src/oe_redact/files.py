@@ -263,10 +263,16 @@ def earlier_pdf_pages(data: bytes) -> list[str]:
 
 
 def _pdf_text(raw: str) -> str:
-    """pdfium's text for a page with its line breaks made "\n". pdfium marks a hyphen that breaks a word at a line end
-    with U+FFFE; the mark and the line break after it are dropped, so "Kestrel-" and "moor" read as "Kestrelmoor", the
-    way a name list holds it. A hyphen that's part of a name is an ordinary "-" and stays."""
-    raw = re.sub("\ufffe(?:\r\n|\r|\n)?", "", raw)
+    """pdfium's text for a page with its line breaks made "\n". pdfium marks a hyphen at a line end with U+FFFE; the
+    mark and the line break after it are dropped. Between two lower-case letters it was a word break, so "Kestrel-"
+    and "moor" read as "Kestrelmoor", the way a name list holds it. Anywhere else it's kept as "-", so "UK-" and
+    "origin" read as "UK-origin". A hyphen pdfium doesn't mark is an ordinary "-" and stays."""
+
+    def join(m: re.Match) -> str:
+        before, after = m.group(1), m.group(2)
+        return before + ("" if before.islower() and after.islower() else "-") + after
+
+    raw = re.sub("(^|.)\ufffe+(?:\r\n|\r|\n)?(.?)", join, raw, flags=re.S)
     return raw.replace("\r\n", "\n").replace("\r", "\n")
 
 
