@@ -22,6 +22,7 @@ TYPES = {
     "address": "Address",
     "postcode": "Postcode",
     "number": "Account or card number",
+    "url": "Website or handle",
 }
 
 

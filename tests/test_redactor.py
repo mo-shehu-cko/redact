@@ -414,3 +414,11 @@ def test_a_merchants_initials_are_hidden_next_to_a_number_a_code_or_a_plural(mer
     case = CaseRedactor(names=f"merchant: {merchant}", vocabulary=common_words(), name_model="off")
     out = str(case.redact(text))
     assert "ZQK" not in out and "ZAQK" not in out
+
+
+def test_a_social_media_handle_is_hidden():
+    r = Redactor(name_model="off").case(merchant="Quokkawren Holdings")
+    assert str(r.redact("Instagram: @larkspurpay")) == "Instagram: [HANDLE]"
+    assert "larkspur" not in str(r.redact("Follow @larkspur_pay.ltd on X."))
+    assert str(r.redact("Meet @ 3pm, price @ 5%")) == "Meet @ 3pm, price @ 5%"
+    assert "[HANDLE]" not in str(r.redact("ada@larkspur.example"))
