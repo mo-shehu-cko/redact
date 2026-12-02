@@ -358,10 +358,12 @@ def _pdf_text(raw: str) -> str:
     "origin" read as "UK-origin". A hyphen pdfium doesn't mark is an ordinary "-" and stays."""
 
     def join(m: re.Match) -> str:
-        before, after = m.group(1), m.group(2)
-        return before + ("" if before.islower() and after.islower() else "-") + after
+        # the neighbours are read, never consumed, so a mark one character after another still sees its own
+        before = m.string[m.start() - 1] if m.start() else ""
+        after = m.string[m.end()] if m.end() < len(m.string) else ""
+        return "" if before.islower() and after.islower() else "-"
 
-    raw = re.sub("(^|.)\ufffe+(?:\r\n|\r|\n)?(.?)", join, raw, flags=re.S)
+    raw = re.sub("\ufffe+(?:\r\n|\r|\n)?", join, raw)
     return raw.replace("\r\n", "\n").replace("\r", "\n")
 
 

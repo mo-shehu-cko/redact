@@ -321,6 +321,16 @@ def test_pdf_line_ends_and_line_end_hyphens():
     assert files._pdf_text("COVID\ufffe\n19 and Ab\ufffe\nCd") == "COVID-19 and Ab-Cd"
     assert files._pdf_text("\ufffe\nstart") == "-start"
     assert files._pdf_text("x\ufffe\ufffe\ny") == "xy"
+    assert files._pdf_text("a\ufffe\nb\ufffe\nc") == "abc"  # one character between two marks
+    assert files._pdf_text("in\ufffe\nt\ufffe\ner") == "inter"
+    for raw in (
+        "a\ufffe\nb\ufffe\nc",
+        "in\ufffe\nt\ufffe\ner",
+        "\ufffe\ufffe",
+        "x\ufffe\ny\ufffe",
+        "\ufffe\na\ufffe\n",
+    ):
+        assert "\ufffe" not in files._pdf_text(raw)
 
 
 def test_a_missing_reader_fails_the_run(tmp_path, monkeypatch):
