@@ -101,6 +101,8 @@ def read_bytes(name: str, data: bytes, _depth: int = 0, _budget: _ZipBudget | No
             return Document(name, "text", [Segment("text", _text(data))])
         if suffix in ZIP_SUFFIXES:
             return _zip(name, data, _depth, _budget or _ZipBudget())
+    except ImportError:  # a reader missing from the install fails the run, never reads as a skipped file
+        raise
     except Exception as exc:  # a broken file is a skip with its reason, never a crash in the middle of a case
         return Document(name, suffix.lstrip("."), skipped=f"couldn't be read ({type(exc).__name__})")
     return Document(name, suffix.lstrip(".") or "file", skipped="no text reader for this kind of file")
@@ -246,10 +248,16 @@ def _pdf_pages(data: bytes) -> list[str]:
             finally:
                 textpage.close()
                 page.close()
-            pages.append(text.replace("\r\n", "\n").replace("\r", "\n").replace("\ufffe", "-"))
+            pages.append(_pdf_text(text))
         return pages
     finally:
         pdf.close()
+
+
+def _pdf_text(raw: str) -> str:
+    """pdfium's text for a page with its line breaks made "\n" and its mark for a hyphen at a line end (U+FFFE) made
+    "-"."""
+    return raw.replace("\r\n", "\n").replace("\r", "\n").replace("\ufffe", "-")
 
 
 def _eml(name: str, data: bytes) -> Document:

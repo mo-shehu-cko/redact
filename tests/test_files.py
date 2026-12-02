@@ -17,7 +17,7 @@ from oe_redact import files, labels
 TEXT = "Hi team,\r\nPlease call Kemi Balogun-Arvelo on +44 20 7946 0123.\rThanks,\n"
 
 
-def _pdf(path: Path, text: str, stream: bytes | None = None) -> None:
+def _pdf(path: Path, text: str, stream: bytes | None = None, font: str = "Helvetica") -> None:
     """A one-page PDF with a text layer, written by hand so the test needs no PDF writer."""
     stream = stream or f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode()
     objects = [
@@ -26,7 +26,7 @@ def _pdf(path: Path, text: str, stream: bytes | None = None) -> None:
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
         b"/Resources << /Font << /F1 5 0 R >> >> >>",
         b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /" + font.encode() + b" >>",
     ]
     out, offsets = b"%PDF-1.4\n", []
     for n, body in enumerate(objects, start=1):
@@ -282,15 +282,46 @@ def test_zip_limits_stop_a_crafted_zip(monkeypatch):
     )
 
 
-def test_a_pdf_with_each_word_placed_on_its_own_reads_as_one_line(tmp_path):
-    # Google Docs writes each word as its own text object; the words of a name must stay on one line
-    words, x, parts = ["Director:", "Ada", "Okonkwo-Fernsby"], 72, []
-    for w in words:
-        parts.append(f"BT /F1 12 Tf {x} 720 Td ({w}) Tj ET")
-        x += 7 * len(w) + 4
-    _pdf(tmp_path / "words.pdf", "", " ".join(parts).encode())
-    pages = [s.text for s in files.read(tmp_path / "words.pdf").segments if s.location.startswith("p.")]
-    assert pages[0].split("\n")[0].split() == words
+def _letter_by_letter(lines: list[list[str]]) -> bytes:
+    """A page drawn the way Google Docs exports one: the page flipped and scaled, each word in its own text block,
+    each letter placed with its own Td. pypdf reads each word of such a page on its own line."""
+    out = ["1 0 0 -1 0 792 cm q 0.75 0 0 0.75 72 72 cm"]
+    for row, words in enumerate(lines):
+        x = 0.0
+        for w in words:
+            out.append(f"BT /F1 17.333334 Tf 1 0 0 -1 {x:.4f} {30 * row + 0.567} Tm")
+            out += [("0 -15.69 Td " if k == 0 else "10.4 0 Td ") + f"({ch}) Tj" for k, ch in enumerate(w)]
+            out.append("ET")
+            x += 10.4 * len(w) + 5
+    return " ".join([*out, "Q"]).encode()
+
+
+def test_a_pdf_drawn_letter_by_letter_keeps_each_line_whole(tmp_path):
+    _pdf(tmp_path / "words.pdf", "", _letter_by_letter([["Director:", "Ada", "Okonkwo-Fernsby"]]), font="Courier")
+    doc = files.read(tmp_path / "words.pdf")
+    pages = [s for s in doc.segments if s.location.startswith("p.")]
+    assert [s.location for s in pages] == ["p. 1"]
+    assert pages[0].text.split("\n")[0] == "Director: Ada Okonkwo-Fernsby"
+
+
+def test_pdf_line_ends_and_line_end_hyphens():
+    assert files._pdf_text("Kestrel\ufffe\r\nmoor\rPayouts\nLtd") == "Kestrel-\nmoor\nPayouts\nLtd"
+
+
+def test_a_missing_reader_fails_the_run(tmp_path, monkeypatch):
+    import builtins
+
+    real = builtins.__import__
+
+    def no_pdfium(name, *args, **kwargs):
+        if name == "pypdfium2":
+            raise ModuleNotFoundError("No module named 'pypdfium2'")
+        return real(name, *args, **kwargs)
+
+    _pdf(tmp_path / "letter.pdf", "Director: Ada Okonkwo-Fernsby")
+    monkeypatch.setattr(builtins, "__import__", no_pdfium)
+    with pytest.raises(ModuleNotFoundError):
+        files.read(tmp_path / "letter.pdf")
 
 
 def _zip_lying_size(name: str, body: bytes, size: int) -> bytes:
