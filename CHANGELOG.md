@@ -2,6 +2,7 @@
 
 ## 2 Dec 2026
 
+- Images (PNG, JPEG, TIFF, BMP, GIF, WebP) and PDF pages with no text layer are read with OCR: Tesseract 5.5 with English, French, Spanish, Portuguese, and German (tessdata_fast), on one thread so a scan reads the same every time. A scanned page's location is "p. N, scanned". Up to 100 scanned pages a PDF, 50 MB an image, 120 s a page. Without Tesseract installed, reading an image or a scan raises `OcrMissing` (an ImportError), so the run fails instead of skipping the file.
 - A word that a PDF breaks with a hyphen at a line end is joined again when both halves are lower case ("Kestrel-" and "moor" read as "Kestrelmoor"); otherwise the hyphen stays ("UK-origin"). A hyphen that's part of a name stays.
 - A zip's limits (500 files, 200 MB) are for the whole archive, zips inside it included, so nesting can't multiply them. A damaged file in a zip is listed in `skipped_parts` and the rest of the zip is still read.
 - A handle in a link goes with the link as [URL]. A handle is hidden whole, however long, and needs a letter: "@3pm", "@100", and "@2026" are kept.

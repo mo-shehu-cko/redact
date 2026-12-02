@@ -242,7 +242,7 @@ def test_a_zip_is_read_file_by_file(folder):
         [
             ("forms/form.xlsx", (folder / "form.xlsx").read_bytes(), False),
             ("note.txt", TEXT.encode(), False),
-            ("photo.png", b"\x89PNG\r\n", False),
+            ("clip.mov", b"\x00\x00", False),
             ("__MACOSX/._note.txt", b"junk", False),
             (".DS_Store", b"junk", False),
             ("locked.txt", b"secret", True),
@@ -257,7 +257,7 @@ def test_a_zip_is_read_file_by_file(folder):
     texts = [s.text for s in doc.segments]
     assert doc.numbers_from_dates == [texts.index("35799726775")]
     assert dict(doc.skipped_parts) == {
-        "photo.png": "no text reader for this kind of file",
+        "clip.mov": "no text reader for this kind of file",
         "locked.txt": "encrypted",
     }
     assert files.read_bytes("bundle.zip", data).segments == doc.segments
@@ -470,3 +470,99 @@ def test_an_unreadable_old_reading_is_no_hint_and_no_error(tmp_path, monkeypatch
     monkeypatch.setattr(files, "earlier_pdf_pages", lambda d: (_ for _ in ()).throw(MemoryError()))
     with pytest.raises(MemoryError):
         labels.old_pdf_text_hash("words.pdf", data, ft)
+
+
+def _have_ocr() -> bool:
+    try:
+        files._tesseract()
+    except files.OcrMissing:
+        return False
+    return True
+
+
+needs_ocr = pytest.mark.skipif(not _have_ocr(), reason="tesseract isn't installed")
+
+
+def _scan(lines, mode="L"):
+    from PIL import Image, ImageDraw, ImageFont
+
+    img = Image.new(mode, (1400, 90 * len(lines) + 60), 255 if mode == "L" else (255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    for n, line in enumerate(lines):
+        draw.text((40, 40 + 90 * n), line, font=ImageFont.load_default(size=40), fill=0)
+    return img
+
+
+@needs_ocr
+@pytest.mark.parametrize("kind", ["PNG", "JPEG", "TIFF", "BMP"])
+def test_an_image_is_read_with_ocr(tmp_path, kind):
+    pytest.importorskip("PIL")
+    buf = io.BytesIO()
+    _scan(["Director: Ada Okonkwo-Fernsby", "Telephone +44 20 7946 0123"]).save(buf, kind)
+    name = f"scan.{kind.lower()}"
+    (tmp_path / name).write_bytes(buf.getvalue())
+    doc = files.read(tmp_path / name)
+    assert doc.kind == "image" and [s.location for s in doc.segments] == ["image"]
+    assert "Ada Okonkwo-Fernsby" in doc.segments[0].text and "7946 0123" in doc.segments[0].text
+    assert files.read(tmp_path / name).segments == doc.segments  # the same every time
+
+
+@needs_ocr
+def test_a_blank_image_is_skipped_with_its_reason():
+    pytest.importorskip("PIL")
+    buf = io.BytesIO()
+    _scan([""]).save(buf, "PNG")
+    assert files.read_bytes("blank.png", buf.getvalue()).skipped == "no text found in the image"
+
+
+@needs_ocr
+def test_a_scanned_pdf_page_is_read_from_its_image(tmp_path):
+    pytest.importorskip("PIL")
+    pages = [_scan(["Director: Ada Okonkwo-Fernsby"]).convert("RGB"), _scan(["Kemi Balogun-Arvelo"]).convert("RGB")]
+    buf = io.BytesIO()
+    pages[0].save(buf, "PDF", resolution=150, save_all=True, append_images=pages[1:])
+    doc = files.read_bytes("scan.pdf", buf.getvalue())
+    scanned = [s for s in doc.segments if s.location.startswith("p.")]
+    assert [s.location for s in scanned] == ["p. 1, scanned", "p. 2, scanned"]
+    assert "Ada Okonkwo-Fernsby" in scanned[0].text and "Balogun-Arvelo" in scanned[1].text
+
+
+@needs_ocr
+def test_a_pdf_reads_text_pages_as_text_and_only_blank_ones_with_ocr(tmp_path, monkeypatch):
+    _pdf(tmp_path / "letter.pdf", "Director: Ada Okonkwo-Fernsby", blank_page=True)
+    seen = []
+    monkeypatch.setattr(files, "_pdf_scans", lambda data, numbers: seen.append(numbers) or ["" for _ in numbers])
+    doc = files.read(tmp_path / "letter.pdf")
+    assert seen == [[2]] and [s.location for s in doc.segments] == ["p. 1"]
+
+
+def test_scanned_pages_are_capped(tmp_path, monkeypatch):
+    _pdf(tmp_path / "blank.pdf", "", stream=b" ", blank_page=True)
+    seen = []
+    monkeypatch.setattr(files, "OCR_MAX_PAGES", 1)
+    monkeypatch.setattr(files, "_pdf_scans", lambda data, numbers: seen.append(numbers) or ["" for _ in numbers])
+    doc = files.read(tmp_path / "blank.pdf")
+    assert seen == [[1]] and doc.skipped == "no text found, on the page or in its images"
+
+
+def test_ocr_without_tesseract_fails_the_run(monkeypatch):
+    monkeypatch.delenv("OE_TESSERACT", raising=False)
+    monkeypatch.setattr(files.shutil, "which", lambda name: None)
+    monkeypatch.setattr(files, "TESSERACT_PLACES", ())
+    with pytest.raises(files.OcrMissing):
+        files.read_bytes("scan.png", b"\x89PNG\r\n\x1a\n")
+    with pytest.raises(ImportError):
+        files.read_bytes("bundle.zip", _zip_bytes([("scan.png", b"\x89PNG\r\n\x1a\n", False)]))
+
+
+def test_ocr_limits_and_failures(monkeypatch):
+    monkeypatch.setattr(files, "OCR_MAX_IMAGE_BYTES", 10)
+    assert files.read_bytes("big.png", b"x" * 11).skipped == "too large to read"
+    monkeypatch.setattr(files, "OCR_MAX_IMAGE_BYTES", 50_000_000)
+    monkeypatch.setattr(files, "_tesseract", lambda: "/usr/bin/false")
+    assert files.read_bytes("bad.png", b"x").skipped == "couldn't be read (RuntimeError)"
+
+
+def test_a_grey_bitmap_becomes_a_pgm_with_its_padding_dropped():
+    assert files._pgm(b"abXYcdXY", 2, 2, 4) == b"P5 2 2 255\nabcd"
+    assert files._pgm(b"abcd", 2, 2, 2) == b"P5 2 2 255\nabcd"

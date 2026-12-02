@@ -15,7 +15,10 @@ from __future__ import annotations
 import email
 import io
 import logging
+import os
 import re
+import shutil
+import subprocess
 import warnings
 import zipfile
 from dataclasses import dataclass, field
@@ -26,6 +29,13 @@ from pathlib import Path
 TEXT_SUFFIXES = {".txt", ".md", ".csv", ".json", ".log", ".tsv"}
 SHEET_SUFFIXES = {".xlsx", ".xlsm"}
 ZIP_SUFFIXES = {".zip"}
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".gif", ".webp"}
+# OCR: Tesseract 5.5 with the tessdata_fast data for these languages, so the Mac tools and PACT read a scan alike
+OCR_LANGUAGES = "eng+fra+spa+por+deu"
+OCR_MAX_IMAGE_BYTES = 50_000_000
+OCR_MAX_PAGES = 100  # scanned pages read from one PDF
+OCR_DPI = 300
+OCR_SECONDS = 120  # for one image or page
 # limits for a zip, so a crafted one can't fill memory: files read, size of one file, size of all, zips inside zips
 ZIP_MAX_FILES = 500
 ZIP_MAX_FILE_BYTES = 50_000_000
@@ -66,7 +76,7 @@ class Document:
 
 def read(path: Path) -> Document:
     suffix = path.suffix.lower()
-    if suffix not in SHEET_SUFFIXES | TEXT_SUFFIXES | ZIP_SUFFIXES | {".pdf", ".eml", ".docx"}:
+    if suffix not in SHEET_SUFFIXES | TEXT_SUFFIXES | ZIP_SUFFIXES | IMAGE_SUFFIXES | {".pdf", ".eml", ".docx"}:
         # skipped before it's opened, so a large image or video is never read into memory
         return Document(path.name, suffix.lstrip(".") or "file", skipped="no text reader for this kind of file")
     try:
@@ -101,6 +111,8 @@ def read_bytes(name: str, data: bytes, _depth: int = 0, _budget: _ZipBudget | No
             return Document(name, "text", [Segment("text", _text(data))])
         if suffix in ZIP_SUFFIXES:
             return _zip(name, data, _depth, _budget or _ZipBudget())
+        if suffix in IMAGE_SUFFIXES:
+            return _image(name, data)
     except ImportError:  # a reader missing from the install fails the run, never reads as a skipped file
         raise
     except Exception as exc:  # a broken file is a skip with its reason, never a crash in the middle of a case
@@ -222,12 +234,89 @@ def _pdf(name: str, data: bytes) -> Document:
         meta = " ".join(str(v) for v in reader.metadata.values() if isinstance(v, str))
         if meta.strip():
             doc.segments.append(Segment("metadata", meta))
-    for n, text in enumerate(_pdf_pages(data), start=1):
+    pages = _pdf_pages(data)
+    # a page with no text layer is a scan: it's read from its image, up to OCR_MAX_PAGES of them
+    scanned = [n for n, text in enumerate(pages, start=1) if not text.strip()][:OCR_MAX_PAGES]
+    read_from_image = dict(zip(scanned, _pdf_scans(data, scanned), strict=True)) if scanned else {}
+    for n, text in enumerate(pages, start=1):
         if text.strip():
             doc.segments.append(Segment(f"p. {n}", text))
+        elif read_from_image.get(n, "").strip():
+            doc.segments.append(Segment(f"p. {n}, scanned", read_from_image[n]))
     if not any(s.location.startswith("p.") for s in doc.segments):
-        doc.segments, doc.skipped = [], "no text layer (a scan or images); needs OCR"
+        doc.segments, doc.skipped = [], "no text found, on the page or in its images"
     return doc
+
+
+class OcrMissing(ImportError):
+    """Tesseract isn't installed. It's an ImportError so it fails the run, as a missing reader does, never reading as
+    a file with no text."""
+
+
+TESSERACT_PLACES = ("/opt/homebrew/bin/tesseract", "/usr/local/bin/tesseract", "/usr/bin/tesseract")
+
+
+def _tesseract() -> str:
+    for path in (os.environ.get("OE_TESSERACT"), shutil.which("tesseract"), *TESSERACT_PLACES):
+        if path and Path(path).is_file():
+            return path
+    raise OcrMissing("tesseract isn't installed: on a Mac, brew install tesseract; in a Debian image, tesseract-ocr")
+
+
+def _ocr(image: bytes) -> str:
+    """Text read from an image's bytes (any kind Tesseract reads: PNG, JPEG, TIFF, BMP, GIF, WebP, PNM), on one
+    thread so a scan reads the same every time."""
+    result = subprocess.run(
+        [_tesseract(), "stdin", "stdout", "-l", OCR_LANGUAGES, "--psm", "3"],
+        input=image,
+        capture_output=True,
+        timeout=OCR_SECONDS,
+        check=False,
+        env={**os.environ, "OMP_THREAD_LIMIT": "1"},
+    )
+    if result.returncode != 0:
+        # Tesseract's message can name a language file; it never holds the image's text
+        raise RuntimeError(f"tesseract failed ({result.returncode})")
+    text = result.stdout.decode("utf-8", errors="replace").replace("\f", "")
+    return _text(text.encode()).strip()
+
+
+def _image(name: str, data: bytes) -> Document:
+    if len(data) > OCR_MAX_IMAGE_BYTES:
+        return Document(name, "image", skipped="too large to read")
+    text = _ocr(data)
+    if not text:
+        return Document(name, "image", skipped="no text found in the image")
+    return Document(name, "image", [Segment("image", text)])
+
+
+def _pdf_scans(data: bytes, numbers: list[int]) -> list[str]:
+    """The text of the given pages (numbered from 1), each drawn at OCR_DPI in grey and read with OCR."""
+    import pypdfium2 as pdfium
+
+    pdf = pdfium.PdfDocument(data)
+    try:
+        out = []
+        for n in numbers:
+            page = pdf[n - 1]
+            try:
+                bitmap = page.render(scale=OCR_DPI / 72, grayscale=True)
+                try:
+                    out.append(_ocr(_pgm(bitmap.buffer, bitmap.width, bitmap.height, bitmap.stride)))
+                finally:
+                    bitmap.close()
+            finally:
+                page.close()
+        return out
+    finally:
+        pdf.close()
+
+
+def _pgm(buffer, width: int, height: int, stride: int) -> bytes:
+    """A grey bitmap as a PGM image, the simplest kind Tesseract reads, so no image library is needed."""
+    raw = bytes(buffer)
+    rows = raw if stride == width else b"".join(raw[y * stride : y * stride + width] for y in range(height))
+    return f"P5 {width} {height} 255\n".encode() + rows
 
 
 def _pdf_pages(data: bytes) -> list[str]:
