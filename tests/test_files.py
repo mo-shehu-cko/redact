@@ -313,7 +313,9 @@ def test_a_pdf_drawn_letter_by_letter_keeps_each_line_whole(tmp_path):
 
 
 def test_pdf_line_ends_and_line_end_hyphens():
-    assert files._pdf_text("Kestrel\ufffe\r\nmoor\rPayouts\nLtd") == "Kestrel-\nmoor\nPayouts\nLtd"
+    assert files._pdf_text("Kestrel\ufffe\r\nmoor\rPayouts\nLtd") == "Kestrelmoor\nPayouts\nLtd"
+    assert files._pdf_text("Quill\ufffe\nfeather Okonkwo-\r\nFernsby") == "Quillfeather Okonkwo-\nFernsby"
+    assert files._pdf_text("end\ufffe") == "end"
 
 
 def test_a_missing_reader_fails_the_run(tmp_path, monkeypatch):

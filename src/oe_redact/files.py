@@ -233,8 +233,8 @@ def _pdf(name: str, data: bytes) -> Document:
 def _pdf_pages(data: bytes) -> list[str]:
     """Each page's text, read by pdfium. pypdf reads a PDF that places each word on its own (Google Docs writes them
     this way) one word per line, which splits a name across lines; pdfium joins the words on a line and reads
-    ligatures such as "ﬁ" as letters. Line breaks become "\n", and pdfium's mark for a hyphen at a line break becomes
-    "-"."""
+    ligatures such as "ﬁ" as letters. Line breaks become "\n", and a word broken with a hyphen at a line end is joined
+    again."""
     import pypdfium2 as pdfium
 
     pdf = pdfium.PdfDocument(data)
@@ -263,9 +263,11 @@ def earlier_pdf_pages(data: bytes) -> list[str]:
 
 
 def _pdf_text(raw: str) -> str:
-    """pdfium's text for a page with its line breaks made "\n" and its mark for a hyphen at a line end (U+FFFE) made
-    "-"."""
-    return raw.replace("\r\n", "\n").replace("\r", "\n").replace("\ufffe", "-")
+    """pdfium's text for a page with its line breaks made "\n". pdfium marks a hyphen that breaks a word at a line end
+    with U+FFFE; the mark and the line break after it are dropped, so "Kestrel-" and "moor" read as "Kestrelmoor", the
+    way a name list holds it. A hyphen that's part of a name is an ordinary "-" and stays."""
+    raw = re.sub("\ufffe(?:\r\n|\r|\n)?", "", raw)
+    return raw.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _eml(name: str, data: bytes) -> Document:
