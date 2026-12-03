@@ -243,7 +243,8 @@ class CaseRedactor:
 
         cased = re.sub(r"(?<![^\W\d_])[a-z][a-z'’\-]*[a-z](?![^\W\d_])", cap, split)
         spans = list(self._model.spans(cased))
-        bodies = [(m.start(), m.end()) for m in _PUBLIC_BODY_RE.finditer(text)]
+        # on the copy the model read, so "Financial_Conduct_Authority" in a sheet name counts too
+        bodies = [(m.start(), m.end()) for m in _PUBLIC_BODY_RE.finditer(split)]
         for span in spans:
             if span.kind == "person" and any(a <= span.start and span.end <= b for a, b in bodies):
                 continue
