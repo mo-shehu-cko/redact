@@ -95,6 +95,53 @@ DEFAULT_KEEP = {
     "european union",
     "hm treasury",
     "united nations",
+    # regulators, financial intelligence units, sanctions bodies, and standard setters: public bodies an analyst needs
+    # to read, which the name model sometimes tags as people ("FINTRAC", "HMT", "FinCEN"). Keeping one can only leave a
+    # public body's name readable, never a person's. Acronyms that are also surnames or ordinary words ("MAS", "SEC")
+    # are listed only by their long names.
+    "hmt",
+    "his majesty's treasury",
+    "her majesty's treasury",
+    "us treasury",
+    "u.s. treasury",
+    "ofsi",
+    "nca",
+    "national crime agency",
+    "fintrac",
+    "fincen",
+    "financial crimes enforcement network",
+    "fatf",
+    "financial action task force",
+    "financial conduct authority",
+    "prudential regulation authority",
+    "tracfin",
+    "amf",
+    "acpr",
+    "bafin",
+    "central bank of ireland",
+    "mfsa",
+    "cssf",
+    "uae fiu",
+    "monetary authority of singapore",
+    "securities and exchange commission",
+    "european banking authority",
+    "goaml",
+    "austrac",
+    "finra",
+    "cftc",
+    "fdic",
+    "ffiec",
+    "irs",
+    "oecd",
+    "jmlsg",
+    "joint money laundering steering group",
+    "egmont group",
+    "europol",
+    "interpol",
+    "esma",
+    "unsc",
+    "un security council",
+    "united nations security council",
 }
 OWN_DOMAINS = {"checkout.com"}
 # Tools, vendors and payments companies a merchant names in passing ("we screen with sumsub.com"). A bare mention stays
@@ -1477,6 +1524,7 @@ ORG_ENDINGS = {
     "foundation",
     "institute",
     "bureau",
+    "force",
     "court",
     "exchange",
     "network",
@@ -1506,7 +1554,10 @@ def not_person(value, keep=()):
     low = " ".join(words)
     if low in COUNTRIES or low in CITIES or all(w in TEAM_WORDS for w in words):
         return True
-    if len(words) >= 2 and (words[-1] in ORG_ENDINGS or words[0] in keep or low in keep):
+    if len(words) >= 2 and (words[-1] in ORG_ENDINGS or words[0] in keep):
+        return True
+    # a kept name, or one made only of kept names ("FinCEN", "HMT/OFSI"), whichever rule found it
+    if low in keep or all(w in keep for w in re.split(r"[\s/]+", low) if w):
         return True
     return False
 

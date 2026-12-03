@@ -430,3 +430,30 @@ def test_a_social_media_handle_is_hidden():
     assert str(r.redact("Fee @1_000 each")) == "Fee @1_000 each"
     for kept in ("ada_@x", "word.@x"):
         assert kept in str(r.redact(f"see {kept} here"))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "HMT",
+        "Contact: FINTRAC",
+        "Contact person: FinCEN",
+        "Name: HMT",
+        "Signed by: NCA",
+        "MLRO: FINTRAC",
+        "Please ask FinCEN to resend.",
+        "cc FinCEN",
+        "Contact: HMT/OFSI",
+    ],
+)
+def test_a_public_body_stays_readable_whichever_rule_takes_it_for_a_name(text):
+    assert str(Redactor(name_model="off").case().redact(text)) == text
+
+
+def test_a_person_next_to_a_public_body_is_still_redacted():
+    out = Redactor(name_model="off").case(people="Pieter Quintavelle").redact(
+        "Contact: Pieter Quintavelle, who reports to FINTRAC and the Financial Action Task Force."
+    )
+    text = str(out)
+    assert "Quintavelle" not in text and "Pieter" not in text
+    assert "FINTRAC" in text and "Financial Action Task Force" in text
