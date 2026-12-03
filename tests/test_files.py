@@ -841,3 +841,23 @@ def test_one_slow_image_in_a_zip_loses_only_itself(monkeypatch):
     doc = files.read_bytes("pics.zip", _zip_bytes(members))
     assert [s.text for s in doc.segments] == ["Read"]
     assert doc.skipped_parts == [("0.png", "not read: the image took too long")]
+
+
+@pytest.mark.parametrize("state", ["hidden", "veryHidden"])
+def test_cells_on_a_hidden_sheet_are_read_and_marked(state):
+    openpyxl = pytest.importorskip("openpyxl")
+    wb = openpyxl.Workbook()
+    wb.active.title = "Answers"
+    wb.active["A1"] = "Kemi Balogun-Arvelo"
+    spare = wb.create_sheet("Spare")
+    spare["A1"] = "Zed Quillfeather"
+    spare.sheet_state = state
+    out = io.BytesIO()
+    wb.save(out)
+    doc = files.read_bytes("form.xlsx", out.getvalue())
+    assert [s.text for s in doc.segments] == ["Kemi Balogun-Arvelo", "Zed Quillfeather"]
+    assert doc.hidden_sheet == [1]
+    zipped = files.read_bytes(
+        "forms.zip", _zip_bytes([("note.txt", b"Hi", False), ("form.xlsx", out.getvalue(), False)])
+    )
+    assert zipped.hidden_sheet == [2]

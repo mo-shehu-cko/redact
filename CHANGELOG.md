@@ -1,5 +1,9 @@
 # Changelog
 
+## 3 Dec 2026
+
+- A spreadsheet notes which segments come from a hidden sheet (`Document.hidden_sheet`, `FileText.hidden`). They're still read and redacted; only the labelling page uses the note.
+
 ## 2 Dec 2026
 
 - A TIFF is sized by its largest page, walking every directory (up to 50; more, or a loop, isn't read). Tesseract's memory cap is set by `ulimit -v` in a fixed /bin/sh wrapper instead of `preexec_fn`, which isn't safe in a server with threads.

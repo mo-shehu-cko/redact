@@ -38,6 +38,7 @@ class FileText(NamedTuple):
     skipped: str  # why the file gave no text, when it didn't
     earlier_sha: str  # the text hash before the reader read out-of-range dates as numbers (29 Nov 2026)
     changed: frozenset[int]  # the segments that reading changed
+    hidden: frozenset[int] = frozenset()  # the segments from a sheet the workbook hides
 
 
 OLD_PDF_READING = "These labels were made on the old reading of this PDF, so they no longer fit. Label it again."
@@ -70,7 +71,8 @@ def read_for_labels(name: str, data: bytes, reader=None) -> FileText:
     changed = frozenset(getattr(doc, "numbers_from_dates", ()))
     current = text_hash(texts)
     earlier = earlier_text_hash(texts, changed) if changed else current
-    return FileText(hashlib.sha256(data).hexdigest(), current, segments, doc.skipped, earlier, changed)
+    hidden = frozenset(getattr(doc, "hidden_sheet", ()))
+    return FileText(hashlib.sha256(data).hexdigest(), current, segments, doc.skipped, earlier, changed, hidden)
 
 
 def old_pdf_text_hash(name: str, data: bytes, ft: FileText, reader=None) -> str:

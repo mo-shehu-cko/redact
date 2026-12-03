@@ -77,6 +77,8 @@ class Document:
     segments: list[Segment] = field(default_factory=list)
     skipped: str = ""  # why this file produced no text, when it didn't
     numbers_from_dates: list[int] = field(default_factory=list)  # segments read as a number, not "#VALUE!"
+    # segments from a sheet the workbook hides; they're read and redacted like any other, this only says where they are
+    hidden_sheet: list[int] = field(default_factory=list)
     skipped_parts: list[tuple[str, str]] = field(default_factory=list)  # (file in a zip, why it gave no text)
 
 
@@ -174,6 +176,7 @@ def _zip(name: str, data: bytes, depth: int, budget: _ZipBudget) -> Document:
             start = len(doc.segments)
             doc.segments += [Segment(f"{path} {s.location}".strip(), s.text, s.label) for s in inner.segments]
             doc.numbers_from_dates += [start + i for i in inner.numbers_from_dates]
+            doc.hidden_sheet += [start + i for i in inner.hidden_sheet]
             doc.skipped_parts += [(f"{path} {p}", why) for p, why in inner.skipped_parts]
             if inner.skipped:
                 doc.skipped_parts.append((path, inner.skipped))
@@ -187,9 +190,9 @@ def _hidden(path: str) -> bool:
     return any(part.startswith(".") or part == "__MACOSX" for part in path.split("/"))
 
 
-def _sheet_cells(data: bytes, dates: bool) -> list[tuple[str, list[tuple[str, object, str]]]]:
-    """(sheet title, [(coordinate, value, data type)]) per row, in order. With `dates` off, openpyxl leaves every
-    date-formatted number as the number."""
+def _sheet_cells(data: bytes, dates: bool) -> list[tuple[str, list[tuple[str, object, str]], bool]]:
+    """(sheet title, [(coordinate, value, data type)], whether the sheet is hidden) per row, in order. With `dates`
+    off, openpyxl leaves every date-formatted number as the number."""
     import openpyxl
 
     wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
@@ -205,7 +208,7 @@ def _sheet_cells(data: bytes, dates: bool) -> list[tuple[str, list[tuple[str, ob
                         continue
                     coord = getattr(cell, "coordinate", None) or f"R{cell.row}C{cell.column}"
                     cells.append((coord, cell.value, getattr(cell, "data_type", "")))
-                rows.append((ws.title, cells))
+                rows.append((ws.title, cells, getattr(ws, "sheet_state", "visible") != "visible"))
     finally:
         wb.close()
     return rows
@@ -217,10 +220,10 @@ def _sheet(name: str, data: bytes) -> Document:
     # phone or account number, so it's read again without dates and kept as the number. A cell that holds the error
     # itself stays "#VALUE!".
     raw = {}
-    if any(v == "#VALUE!" and t == "e" for _, cells in rows for _, v, t in cells):
-        raw = {(title, c): v for title, cells in _sheet_cells(data, dates=False) for c, v, _ in cells}
+    if any(v == "#VALUE!" and t == "e" for _, cells, _ in rows for _, v, t in cells):
+        raw = {(title, c): v for title, cells, _ in _sheet_cells(data, dates=False) for c, v, _ in cells}
     doc = Document(name, "spreadsheet")
-    for title, cells in rows:
+    for title, cells, hidden in rows:
         before: list[str] = []
         for coord, v, t in cells:
             if v == "#VALUE!" and t == "e" and isinstance(raw.get((title, coord)), (int, float)):
@@ -231,6 +234,8 @@ def _sheet(name: str, data: bytes) -> Document:
             text = str(int(v)) if isinstance(v, float) and v.is_integer() else str(v)
             if not text.strip():
                 continue
+            if hidden:
+                doc.hidden_sheet.append(len(doc.segments))
             doc.segments.append(Segment(f"'{title}'!{coord}", text, " ".join(before)[-300:]))
             before.append(text)
     return doc
