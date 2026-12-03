@@ -95,10 +95,12 @@ DEFAULT_KEEP = {
     "european union",
     "hm treasury",
     "united nations",
+}
+PUBLIC_BODIES = {
     # regulators, financial intelligence units, sanctions bodies, and standard setters: public bodies an analyst needs
     # to read, which the name model sometimes tags as people ("FINTRAC", "HMT", "FinCEN"). Keeping one can only leave a
-    # public body's name readable, never a person's. Acronyms that are also surnames or ordinary words ("MAS", "SEC")
-    # are listed only by their long names.
+    # public body's name readable, never a person's. Acronyms that are also names or ordinary words ("MAS", "SEC",
+    # "ESMA", "IRS") are listed only by their long names. All are kept too, so they're never redacted as anything.
     "hmt",
     "his majesty's treasury",
     "her majesty's treasury",
@@ -131,18 +133,20 @@ DEFAULT_KEEP = {
     "cftc",
     "fdic",
     "ffiec",
-    "irs",
+    "internal revenue service",
     "oecd",
     "jmlsg",
     "joint money laundering steering group",
     "egmont group",
     "europol",
     "interpol",
-    "esma",
+    "european securities and markets authority",
     "unsc",
     "un security council",
     "united nations security council",
 }
+DEFAULT_KEEP |= PUBLIC_BODIES
+
 OWN_DOMAINS = {"checkout.com"}
 # Tools, vendors and payments companies a merchant names in passing ("we screen with sumsub.com"). A bare mention stays
 # readable, subdomains included; an email address at one is still a person and is redacted, and so is any full URL.
@@ -1524,7 +1528,6 @@ ORG_ENDINGS = {
     "foundation",
     "institute",
     "bureau",
-    "force",
     "court",
     "exchange",
     "network",
@@ -1556,8 +1559,12 @@ def not_person(value, keep=()):
         return True
     if len(words) >= 2 and (words[-1] in ORG_ENDINGS or words[0] in keep):
         return True
-    # a kept name, or one made only of kept names ("FinCEN", "HMT/OFSI"), whichever rule found it
-    if low in keep or all(w in keep for w in re.split(r"[\s/]+", low) if w):
+    # a public body, or a name made only of public bodies ("FinCEN", "HMT/OFSI"), whichever rule found it; a
+    # "task force" or "police force" is one too, though "Force" alone is a surname ("Ashley Force")
+    parts = [w for w in re.split(r"[\s/]+", low) if w]
+    if low in PUBLIC_BODIES or (parts and all(w in PUBLIC_BODIES for w in parts)):
+        return True
+    if len(words) >= 2 and low.endswith(("task force", "police force")):
         return True
     return False
 

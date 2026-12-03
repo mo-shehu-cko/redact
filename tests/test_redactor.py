@@ -451,9 +451,30 @@ def test_a_public_body_stays_readable_whichever_rule_takes_it_for_a_name(text):
 
 
 def test_a_person_next_to_a_public_body_is_still_redacted():
-    out = Redactor(name_model="off").case(people="Pieter Quintavelle").redact(
-        "Contact: Pieter Quintavelle, who reports to FINTRAC and the Financial Action Task Force."
+    out = (
+        Redactor(name_model="off")
+        .case(people="Pieter Quintavelle")
+        .redact("Contact: Pieter Quintavelle, who reports to FINTRAC and the Financial Action Task Force.")
     )
     text = str(out)
     assert "Quintavelle" not in text and "Pieter" not in text
     assert "FINTRAC" in text and "Financial Action Task Force" in text
+
+
+@pytest.mark.parametrize(
+    "text, name",
+    [
+        ("Contact: Esma Yilmaz", "Yilmaz"),
+        ("Please ask Esma to resend.", "Esma"),
+        ("Contact: Irs Kovac", "Kovac"),
+        ("Contact: Ashley Force", "Force"),
+        ("Signed by: Brittany Force", "Brittany"),
+    ],
+)
+def test_a_person_whose_name_is_also_a_public_body_or_org_word_is_still_redacted(text, name):
+    assert name not in str(Redactor(name_model="off").case().redact(text))
+
+
+def test_a_task_force_is_an_organisation():
+    text = "Contact: Northern Fraud Task Force"
+    assert str(Redactor(name_model="off").case().redact(text)) == text

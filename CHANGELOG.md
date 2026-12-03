@@ -2,7 +2,7 @@
 
 ## 3 Dec 2026
 
-- Regulators, financial intelligence units, sanctions bodies, and standard setters stay readable: FINTRAC, HMT, OFSI, the NCA, FinCEN, FATF, TRACFIN, AMF, OECD, JMLSG, and others, by acronym and long name. A name made only of kept names ("HMT/OFSI") is never taken for a person, whichever rule found it, and "Task Force" counts as an organisation's last word. Acronyms that are also surnames or ordinary words (MAS, SEC) are kept only by their long names.
+- Regulators, financial intelligence units, sanctions bodies, and standard setters stay readable: FINTRAC, HMT, OFSI, the NCA, FinCEN, FATF, TRACFIN, AMF, OECD, JMLSG, and others, by acronym and long name. A name made only of kept names ("HMT/OFSI") is never taken for a person, whichever rule found it, and a "task force" or "police force" is an organisation ("Force" alone is a surname). Acronyms that are also names or ordinary words (MAS, SEC, ESMA, IRS) are kept only by their long names.
 
 - A spreadsheet notes which segments come from a hidden sheet (`Document.hidden_sheet`, `FileText.hidden`). They're still read and redacted; only the labelling page uses the note.
 
