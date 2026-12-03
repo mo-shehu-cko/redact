@@ -107,6 +107,7 @@ PUBLIC_BODIES = {
     "us treasury",
     "u.s. treasury",
     "ofsi",
+    "office of financial sanctions implementation",
     "nca",
     "national crime agency",
     "fintrac",

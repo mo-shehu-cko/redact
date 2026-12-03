@@ -478,3 +478,15 @@ def test_a_person_whose_name_is_also_a_public_body_or_org_word_is_still_redacted
 def test_a_task_force_is_an_organisation():
     text = "Contact: Northern Fraud Task Force"
     assert str(Redactor(name_model="off").case().redact(text)) == text
+
+
+@needs_model
+def test_a_public_body_written_out_is_never_partly_a_person():
+    text = (
+        "Our policies follow the Financial Action Task Force recommendations and Financial Crimes\n"
+        "Enforcement Network guidance. Contact Pieter Quintavelle at the Financial Conduct Authority."
+    )
+    out = str(Redactor().case().redact(text))
+    for body in ("Financial Action Task Force", "Financial Crimes\nEnforcement Network", "Financial Conduct Authority"):
+        assert body in out
+    assert "Quintavelle" not in out

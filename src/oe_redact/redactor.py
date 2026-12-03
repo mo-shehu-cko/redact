@@ -27,6 +27,7 @@ from oe_redact.engine import (
     COUNTRIES,
     LEGAL_ONLY,
     POSTCODE_RE,
+    PUBLIC_BODIES,
     TEAM_WORDS,
     TOKEN_RE,
     Result,
@@ -40,6 +41,15 @@ from oe_redact.engine import (
     residual_candidates,
 )
 from oe_redact.engine import known_word as engine_known
+
+# a public body written out, with any spaces or line break between its words: a model hit on part of one ("Task
+# Force" of "Financial Action Task Force") is never a person
+_PUBLIC_BODY_RE = re.compile(
+    r"(?<!\w)(?:"
+    + "|".join(r"\s+".join(map(re.escape, b.split())) for b in sorted(PUBLIC_BODIES, key=len, reverse=True) if " " in b)
+    + r")(?!\w)",
+    re.I,
+)
 
 # a model hit this sure is a person even when it's one ordinary word ("Smith" alone)
 STRONG_MODEL_SCORE = 0.9
@@ -233,7 +243,10 @@ class CaseRedactor:
 
         cased = re.sub(r"(?<![^\W\d_])[a-z][a-z'’\-]*[a-z](?![^\W\d_])", cap, split)
         spans = list(self._model.spans(cased))
+        bodies = [(m.start(), m.end()) for m in _PUBLIC_BODY_RE.finditer(text)]
         for span in spans:
+            if span.kind == "person" and any(a <= span.start and span.end <= b for a, b in bodies):
+                continue
             value = text[span.start : span.end].strip(" ,.;:()_/")
             if len(value) < 2 or value.lower() in run.keep or re.fullmatch(r"(?:[A-Za-z]\.){2,}[A-Za-z]?\.?", value):
                 continue
