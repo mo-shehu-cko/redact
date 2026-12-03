@@ -107,6 +107,9 @@ PUBLIC_BODIES = {
     "us treasury",
     "u.s. treasury",
     "ofsi",
+    # laws an analyst needs to read, named like bodies ("BSA Officer")
+    "bsa",
+    "bank secrecy act",
     "office of financial sanctions implementation",
     "nca",
     "national crime agency",

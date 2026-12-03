@@ -444,6 +444,7 @@ def test_a_social_media_handle_is_hidden():
         "Please ask FinCEN to resend.",
         "cc FinCEN",
         "Contact: HMT/OFSI",
+        "Contact: BSA",
     ],
 )
 def test_a_public_body_stays_readable_whichever_rule_takes_it_for_a_name(text):
