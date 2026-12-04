@@ -568,7 +568,10 @@ def test_a_lone_word_the_model_tags_as_a_person_more_often_is_still_a_person():
         ("Kemi Arvelo", " (MLRO)", False),
         ("Tunde Adeyemi", " (TA)", False),
         ("Grace Mensah", " (GMENSAH)", False),
-        ("Kemi Arvelo", " (KAR) signed", True),
+        ("Kemi Arvelo", " (KAR) signed", False),
+        ("Kemi Ade Arvelo", " (KAA)", False),
+        ("Bitcoin Cash", " (BCH)", True),
+        ("Basic Attention Token", " (BAT)", True),
         ("Kemi Arvelo", " signed", False),
     ],
 )

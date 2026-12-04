@@ -883,3 +883,10 @@ def test_a_fifo_with_no_extension_is_never_opened(tmp_path):
 
     os.mkfifo(tmp_path / "pipe")
     assert files.read(tmp_path / "pipe").skipped == "no text reader for this kind of file"
+
+
+def test_a_sniffed_text_file_loses_its_bom_and_control_bytes_fail_it():
+    from oe_redact import files
+
+    assert files.read_bytes("note", "\ufeffKemi Arvelo".encode()).segments[0].text == "Kemi Arvelo"
+    assert files.read_bytes("del", b"abc\x7f").skipped and files.read_bytes("c1", "abc\x85".encode()).skipped

@@ -132,7 +132,7 @@ def read_bytes(name: str, data: bytes, _depth: int = 0, _budget: _ZipBudget | No
         if suffix in IMAGE_SUFFIXES:
             return _image(name, data, _budget)
         if not suffix and _plain_text(data):
-            return Document(name, "text", [Segment("text", _text(data))])
+            return Document(name, "text", [Segment("text", _text(data).removeprefix("\ufeff"))])
     except ImportError:  # a reader missing from the install fails the run, never reads as a skipped file
         raise
     except Exception as exc:  # a broken file is a skip with its reason, never a crash in the middle of a case
@@ -158,7 +158,7 @@ def _plain_text(data: bytes) -> bool:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         return False
-    return not any(ord(c) < 32 and c not in "\t\n\r" for c in text)
+    return not any((ord(c) < 32 and c not in "\t\n\r") or 0x7F <= ord(c) <= 0x9F for c in text)
 
 
 def _text(data: bytes) -> str:

@@ -90,6 +90,7 @@ _NAME_PARTICLES = {
 }
 
 
+_COIN_WORD_RE = re.compile(r"(?i)\b(?:coin|token|protocol|chain|network|finance|swap|dao|cash|classic)\b")
 _TICKER_RE = re.compile(r"\s*\(([A-Z0-9]{3,10})\)")
 
 
@@ -106,6 +107,10 @@ def _ticker_follows(name: str, text: str, end: int) -> bool:
     words = re.findall(r"[A-Z0-9]{3,}", name.upper())
     if len(words) > 1 and any(w in ticker for w in words):
         return False  # a user name made from a person's name ("Grace Mensah (GMENSAH)")
+    if len(name.split()) > 1 and not _COIN_WORD_RE.search(name):
+        # a name of two or more words needs the ticker to be its first letters ("Shiba Inu (SHIB)"), so a person's
+        # initials in a sign-off ("Kemi Arvelo (KAR)") never count
+        return letters.startswith(ticker)
     rest = iter(letters)
     return all(ch in rest for ch in ticker)
 
