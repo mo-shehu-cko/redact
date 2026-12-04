@@ -4,6 +4,7 @@ is invented."""
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 
@@ -522,3 +523,71 @@ def test_a_name_the_model_takes_for_an_organisation_is_still_redacted(text, gone
 )
 def test_an_organisation_with_a_company_or_ordinary_word_stays_readable(text):
     assert str(Redactor().case().redact(text)) == text
+
+
+class _TagsWord:
+    """A stand-in model that tags every "Fabrikam" as an organisation, except one it tags as a person."""
+
+    def __init__(self, person_at):
+        self.person_at = person_at
+
+    def spans(self, text, orgs=False):
+        out = []
+        for k, m in enumerate(re.finditer(r"Fabrikam|Kemi Arvelo", text)):
+            if m.group(0) == "Kemi Arvelo":
+                out.append(ner.Span(m.start(), m.end(), "person", 0.99))
+            elif orgs:
+                out.append(ner.Span(m.start(), m.end(), "person" if k == self.person_at else "org", 0.98))
+        return out
+
+
+def test_a_lone_word_the_model_mostly_tags_as_an_organisation_is_never_a_person():
+    text = (
+        "Fabrikam is a payment institution. Fabrikam's employees follow this policy. Fabrikam's Regulatory Team "
+        "reviews it. For this purpose, Fabrikam provides the bank with data. Kemi Arvelo is the MLRO."
+    )
+    case = Redactor(name_model="off").case()
+    case._model = _TagsWord(person_at=3)
+    out = str(case.redact(text))
+    assert out.count("Fabrikam") == 4 and "Kemi Arvelo" not in out
+
+
+def test_a_lone_word_the_model_tags_as_a_person_more_often_is_still_a_person():
+    case = Redactor(name_model="off").case()
+    case._model = _TagsWord(person_at=0)
+    out = str(case.redact("Fabrikam signed it. Ask Fabrikam to resend."))
+    assert "Fabrikam" not in out
+
+
+@pytest.mark.parametrize(
+    ("name", "after", "ticker"),
+    [
+        ("Shiba Inu", " (SHIB)", True),
+        ("Bitcoin", " (BTC)", True),
+        ("Lido DAO", " (LDO)", True),
+        ("Kemi Arvelo", " (MLRO)", False),
+        ("Tunde Adeyemi", " (TA)", False),
+        ("Grace Mensah", " (GMENSAH)", False),
+        ("Kemi Arvelo", " (KAR) signed", True),
+        ("Kemi Arvelo", " signed", False),
+    ],
+)
+def test_a_ticker_follows_only_when_spelled_from_the_names_letters(name, after, ticker):
+    from oe_redact.redactor import _ticker_follows
+
+    text = name + after
+    assert _ticker_follows(name, text, len(name)) is ticker
+
+
+class _TagsCoins:
+    """A stand-in model that tags "Shiba Inu" and "Kemi Arvelo" as people."""
+
+    def spans(self, text, orgs=False):
+        return [ner.Span(m.start(), m.end(), "person", 0.99) for m in re.finditer(r"Shiba Inu|Kemi Arvelo", text)]
+
+
+def test_a_coin_with_its_ticker_is_never_a_person():
+    case = Redactor(name_model="off").case()
+    case._model = _TagsCoins()
+    out = str(case.redact("Eligible: Dogecoin (DOGE), Shiba Inu (SHIB). Kemi Arvelo (MLRO) approves the list."))
+    assert "Shiba Inu (SHIB)" in out and "Kemi Arvelo" not in out

@@ -965,6 +965,8 @@ class Run:
     def __init__(self, extra_names, keep, global_index=None, places=False):
         # a plain line is a person; "merchant: Name" is a company
         self.people = {}  # normalised key -> token
+        # (lone word, "person" or "org") -> how often the model tagged it so, across the case so far
+        self.model_tags = Counter()
         self.person_names = {}  # token -> set of name strings
         self.counts = Counter()
         self.trace = []  # (category, original text) in the order replaced, for the page's "what was replaced" list

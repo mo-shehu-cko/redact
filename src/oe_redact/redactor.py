@@ -46,9 +46,10 @@ from oe_redact.engine import (
 from oe_redact.engine import known_word as engine_known
 
 
-def _name_like(word: str, keep, vocabulary) -> bool:
+def _name_like(word: str, keep, vocabulary, ordinary_ok: bool = False) -> bool:
     """A word that could be part of a person's name: capitalised ("Arvelo") or in capitals of four letters or more
-    ("ARVELO"), and no ordinary, company, team, place, legal, or kept word."""
+    ("ARVELO"), and no company, team, place, legal, or kept word, nor an ordinary one unless `ordinary_ok` (a name
+    with a particle, where "Ana" of "Ana dos Santos" is a first name)."""
     w = word.strip(",.;:()'’\"")
     low = w.lower()
     if len(w) < 2 or not w[:1].isalpha():
@@ -56,8 +57,7 @@ def _name_like(word: str, keep, vocabulary) -> bool:
     if not ((w[0].isupper() and any(c.islower() for c in w[1:])) or (w.isupper() and len(w) >= 4 and w.isalpha())):
         return False
     return not (
-        engine_known(low)
-        or low in vocabulary
+        (not ordinary_ok and (engine_known(low) or low in vocabulary))
         or low in keep
         or low in ORG_ENDINGS
         or low in TEAM_WORDS
@@ -90,18 +90,55 @@ _NAME_PARTICLES = {
 }
 
 
+_TICKER_RE = re.compile(r"\s*\(([A-Z0-9]{3,10})\)")
+
+
+def _ticker_follows(name: str, text: str, end: int) -> bool:
+    """Whether a ticker made from the name's own letters follows it: three or more capitals, starting with the
+    name's first letter and spelled from its letters in order ("Shiba Inu (SHIB)", "Bitcoin (BTC)"). A role
+    ("Kemi Arvelo (MLRO)"), a person's initials ("(KA)"), or a user name holding a word of the name isn't one."""
+    m = _TICKER_RE.match(text, end)
+    if not m:
+        return False
+    letters, ticker = re.sub(r"[^A-Z0-9]", "", name.upper()), m.group(1)
+    if not letters or ticker[0] != letters[0]:
+        return False
+    words = re.findall(r"[A-Z0-9]{3,}", name.upper())
+    if len(words) > 1 and any(w in ticker for w in words):
+        return False  # a user name made from a person's name ("Grace Mensah (GMENSAH)")
+    rest = iter(letters)
+    return all(ch in rest for ch in ticker)
+
+
+def _lone_word_tagged(phrase: str) -> str:
+    """A model span's text as one lower-case word, without a possessive ("Fabrikam's" -> "fabrikam"), or "" when
+    it's more than one word."""
+    words = phrase.split()
+    if len(words) != 1:
+        return ""
+    return re.sub(r"['’]s$", "", words[0]).lower()
+
+
 def _names_tagged_as_orgs(spans, text, keep, vocabulary):
     """The model often tags a name it doesn't know as an organisation. An organisation right after a person, with only
     a space between ("Kemi" then "Arvelo"), joins that person. One of two to four words that could each be part of a
     name, with no legal ending after it ("Kemi Arvelo is the MLRO"), is taken for a person. Every other organisation is
     dropped: they aren't redacted here."""
-    people = sorted((s for s in spans if s.kind == "person"), key=lambda s: s.start)
+    # people tagged in pieces with only spaces between ("Pieter", then "van der Berg") are one name
+    people = []
+    for p in sorted((s for s in spans if s.kind == "person"), key=lambda s: s.start):
+        if people and 0 <= p.start - people[-1].end <= 2 and not text[people[-1].end : p.start].strip(" \t"):
+            people[-1] = replace(people[-1], end=max(p.end, people[-1].end), score=min(p.score, people[-1].score))
+        else:
+            people.append(p)
     out = [s for s in spans if s.kind not in ("person", "org")]
     for o in sorted((s for s in spans if s.kind == "org"), key=lambda s: s.start):
         words = text[o.start : o.end].split()
-        # every word could be part of a name, a particle allowed between two that are ("de" in "Maria de Souza")
+        # every word could be part of a name, a particle allowed between two that are ("de" in "Maria de Souza"); a
+        # particle also lets an ordinary word in ("Ana dos Santos")
+        inner = any(0 < i < len(words) - 1 and w in _NAME_PARTICLES for i, w in enumerate(words))
         if not words or not all(
-            _name_like(w, keep, vocabulary) or (0 < i < len(words) - 1 and w in _NAME_PARTICLES)
+            _name_like(w, keep, vocabulary, ordinary_ok=inner) or (0 < i < len(words) - 1 and w in _NAME_PARTICLES)
             for i, w in enumerate(words)
         ):
             continue
@@ -316,6 +353,10 @@ class CaseRedactor:
         # a model that takes `orgs` gives organisations too, so names it tags as one are still found
         with_orgs = "orgs" in inspect.signature(self._model.spans).parameters
         spans = list(self._model.spans(cased, orgs=True) if with_orgs else self._model.spans(cased))
+        for span in spans:
+            word = _lone_word_tagged(text[span.start : span.end])
+            if word:
+                run.model_tags[(word, span.kind)] += 1
         spans = _names_tagged_as_orgs(spans, text, run.keep, vocabulary)
         # on the copy the model read, so "Financial_Conduct_Authority" in a sheet name counts too
         bodies = [(m.start(), m.end()) for m in _PUBLIC_BODY_RE.finditer(split)]
@@ -348,6 +389,14 @@ class CaseRedactor:
             if not words:
                 continue
             whole = " ".join(words)
+            # a lone word the model calls an organisation more often than a person, in this case so far, is one: a
+            # payment firm's own policy names it a hundred times as a firm, and once ("X provides ...") as a person
+            lone = _lone_word_tagged(whole)
+            if lone and run.model_tags[(lone, "org")] > run.model_tags[(lone, "person")]:
+                continue
+            # a coin or token with its ticker after it ("Shiba Inu (SHIB)") is a product, never a person
+            if _ticker_follows(whole, text, span.end):
+                continue
             # a "person" followed by a legal ending is a company: "Zorbalek Technology Quintavelle Co. Ltd."
             if _COMPANY_AFTER_RE.match(text, span.end):
                 run.add_merchant(whole)
