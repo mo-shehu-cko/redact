@@ -3,6 +3,7 @@
 ## 4 Dec 2026
 
 - A name the model tags as an organisation is still redacted. An organisation right after a person ("Kemi" then "Arvelo") joins that name. One of two to four capitalised words, none of them ordinary, company, team, place, legal, or kept words, and with no legal ending after it, is taken for a person ("Kemi Arvelo is the MLRO", which was left readable before). Organisations named with an ordinary or company word ("Northwind Traders", "Fabrikam Bank") still read as they are.
+- A name with a lower-case particle ("Maria de Souza", "Pieter van der Berg", "Ana dos Santos") is replaced whole; before, the first name and the particle could stay readable ("Maria de [PERSON-1]").
 
 ## 3 Dec 2026
 

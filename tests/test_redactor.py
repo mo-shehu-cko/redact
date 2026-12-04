@@ -499,6 +499,9 @@ def test_a_public_body_written_out_is_never_partly_a_person():
     [
         ("Kemi Arvelo is the MLRO.", ("Kemi", "Arvelo")),  # the model tags the whole name as an organisation
         ("Kemi Arvelo", ("Kemi", "Arvelo")),  # a person, then an organisation: one name
+        ("Maria de Souza is the MLRO.", ("Maria", "Souza")),
+        ("Pieter van der Berg is the MLRO.", ("Pieter", "van der", "Berg")),
+        ("Ana dos Santos signed.", ("Ana", "Santos")),
     ],
 )
 def test_a_name_the_model_takes_for_an_organisation_is_still_redacted(text, gone):

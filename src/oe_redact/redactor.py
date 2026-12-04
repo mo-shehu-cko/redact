@@ -68,6 +68,28 @@ def _name_like(word: str, keep, vocabulary) -> bool:
     )
 
 
+# lower-case words inside a name ("Maria de Souza", "Pieter van der Berg")
+_NAME_PARTICLES = {
+    "de",
+    "da",
+    "do",
+    "dos",
+    "das",
+    "van",
+    "der",
+    "den",
+    "von",
+    "bin",
+    "binti",
+    "al",
+    "el",
+    "di",
+    "du",
+    "la",
+    "le",
+}
+
+
 def _names_tagged_as_orgs(spans, text, keep, vocabulary):
     """The model often tags a name it doesn't know as an organisation. An organisation right after a person, with only
     a space between ("Kemi" then "Arvelo"), joins that person. One of two to four words that could each be part of a
@@ -77,7 +99,11 @@ def _names_tagged_as_orgs(spans, text, keep, vocabulary):
     out = [s for s in spans if s.kind not in ("person", "org")]
     for o in sorted((s for s in spans if s.kind == "org"), key=lambda s: s.start):
         words = text[o.start : o.end].split()
-        if not words or not all(_name_like(w, keep, vocabulary) for w in words):
+        # every word could be part of a name, a particle allowed between two that are ("de" in "Maria de Souza")
+        if not words or not all(
+            _name_like(w, keep, vocabulary) or (0 < i < len(words) - 1 and w in _NAME_PARTICLES)
+            for i, w in enumerate(words)
+        ):
             continue
         before = next((p for p in people if 0 <= o.start - p.end <= 2 and not text[p.end : o.start].strip(" \t")), None)
         if before is not None and len(words) <= 2:
@@ -308,10 +334,15 @@ class CaseRedactor:
             # keep the words that read as a name: capitalised in the text, written in another script, or coined
             # words this pass capitalised; drop the rest ("mlro" in "the mlro is tunde adeyemi")
             base = text.index(value, span.start)
+            found = list(re.finditer(r"[^\s/_,;:()]+", value))
             words = [
                 m.group(0)
-                for m in re.finditer(r"[^\s/_,;:()]+", value)
-                if m.group(0)[:1].isupper() or not m.group(0)[:1].isascii() or base + m.start() in coined
+                for k, m in enumerate(found)
+                if m.group(0)[:1].isupper()
+                or not m.group(0)[:1].isascii()
+                or base + m.start() in coined
+                # a particle inside the name stays in it, so the whole name is replaced ("Maria de Souza")
+                or (0 < k < len(found) - 1 and m.group(0) in _NAME_PARTICLES)
             ]
             words = [w for w in words if w.lower() not in run.keep]
             if not words:
