@@ -4,6 +4,10 @@
 
 - A name the model tags as an organisation is still redacted. An organisation right after a person ("Kemi" then "Arvelo") joins that name. One of two to four capitalised words, none of them ordinary, company, team, place, legal, or kept words, and with no legal ending after it, is taken for a person ("Kemi Arvelo is the MLRO", which was left readable before). Organisations named with an ordinary or company word ("Northwind Traders", "Fabrikam Bank") still read as they are.
 - A name with a lower-case particle ("Maria de Souza", "Pieter van der Berg", "Ana dos Santos") is replaced whole; before, the first name and the particle could stay readable ("Maria de [PERSON-1]").
+- A single word the model tags as an organisation more often than as a person, across the case, stays readable. A payment firm's own policy names it a hundred times as a firm and once as a person, and every copy was replaced as [PERSON].
+- A coin or token followed by its ticker ("Shiba Inu (SHIB)") stays readable. The ticker must be three or more capitals spelled from the name's letters, so "Kemi Arvelo (MLRO)", initials, and a user name like "(GMENSAH)" are still redacted.
+- A file with no extension is read as text when it's plain UTF-8 text of 1 MB or less, so it's redacted and can be labelled; before, it was skipped.
+- New label type: Currency or token, a name to keep.
 
 ## 3 Dec 2026
 
