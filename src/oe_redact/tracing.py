@@ -48,6 +48,20 @@ def start(action: str, kind: str = "app"):
     return traceact.ActionTrace.start(action=action, kind=kind, actor="oe_redact")
 
 
+KINDS = frozenset({"text", "spreadsheet", "pdf", "email", "word", "zip", "image"})
+
+
+def kind(name: str) -> str:
+    """A document's kind for a trace: one of the reader's own kinds, or "other". A skipped file's kind is its
+    suffix, which can be part of a person's name ("Kemi.Okafor"), so it's never traced as it is."""
+    return name if name in KINDS else "other"
+
+
+class Failed(Exception):
+    """Raised inside a trace so TraceAct marks it failed, carrying only the failure's type ("refused",
+    "OSError"); the error itself is raised again once the trace has closed, so its message is never recorded."""
+
+
 def short_hash(data: bytes | str) -> str:
     """The first 16 characters of a SHA-256, to match a trace to its input without holding the input."""
     if isinstance(data, str):

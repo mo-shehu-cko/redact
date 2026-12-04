@@ -59,7 +59,7 @@ def test_a_refusal_is_traced_by_its_counts_never_its_message(sink, monkeypatch):
     with pytest.raises(RedactionRefused):
         Redactor(name_model="off").case().redact(TEXT, source="Quokka Wren policy.pdf")
     (rec,) = _records(sink)
-    assert rec["outputs"]["refused"] == {"person": 1}
+    assert rec["status"] == "failed" and rec["outputs"]["refused"] == {"person": 1}
     assert "Quokka" not in json.dumps(rec)
 
 
@@ -67,3 +67,29 @@ def test_nothing_is_traced_until_the_app_sets_traceact_up(tmp_path, capsys):
     traceact.reset_config()
     Redactor(name_model="off").case().redact(TEXT)
     assert capsys.readouterr().out == ""  # no console fallback
+
+
+def test_a_skipped_files_suffix_is_never_traced_as_its_kind(sink, tmp_path):
+    f = tmp_path / "Kemi.Okafor"
+    f.write_bytes(b"\x00\x01binary")
+    doc = Redactor(name_model="off").case().document(f)
+    assert doc.skipped
+    (rec,) = _records(sink)
+    assert rec["inputs"]["kind"] == "other" and "okafor" not in json.dumps(rec).lower()
+
+
+def test_a_reader_error_fails_the_trace_by_its_type_and_is_raised_as_it_was(sink, tmp_path, monkeypatch):
+    import oe_redact.files as files
+
+    def boom(path):
+        raise OSError(f"can't read {path.name} for Kemi Okafor")
+
+    monkeypatch.setattr(files, "read", boom)
+    f = tmp_path / "Quokka Wren.pdf"
+    f.write_bytes(b"%PDF")
+    with pytest.raises(OSError, match="Kemi Okafor"):
+        Redactor(name_model="off").case().document(f)
+    (rec,) = _records(sink)
+    raw = json.dumps(rec)
+    assert rec["status"] == "failed" and rec["outputs"]["error"] == "OSError"
+    assert "Kemi" not in raw and "Quokka" not in raw

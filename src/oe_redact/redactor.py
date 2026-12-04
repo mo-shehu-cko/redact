@@ -101,6 +101,10 @@ def _failure(exc: Exception) -> dict:
     return {"error": type(exc).__name__}
 
 
+def _failure_type(exc: Exception) -> str:
+    return "refused" if isinstance(exc, RedactionRefused) else type(exc).__name__
+
+
 def _trace_body(run, why: Counter, made: set, **fields) -> dict:
     """A trace's output: what the run decided since `why` was taken and the placeholders it made since `made`, with
     the rule behind each. No text from the input."""
@@ -468,16 +472,19 @@ class CaseRedactor:
         run = self._run
         why, made, failed = Counter(run.why), set(run.made_by), None
         # an error is raised again after the trace closes, so its message (which can name the file) isn't recorded
-        with tracing.start("redact.text") as trace:
-            trace.input({"chars": len(text), "sha256": tracing.short_hash(text)})
-            try:
-                out = self._redact(text, source)
-            except Exception as exc:  # noqa: BLE001 - recorded by type only, then raised below
-                failed = exc
-                trace.output(_trace_body(run, why, made, **_failure(exc)))
-            else:
+        try:
+            with tracing.start("redact.text") as trace:
+                trace.input({"chars": len(text), "sha256": tracing.short_hash(text)})
+                try:
+                    out = self._redact(text, source)
+                except Exception as exc:  # noqa: BLE001 - recorded by type only, then raised below
+                    failed = exc
+                    trace.output(_trace_body(run, why, made, **_failure(exc)))
+                    raise tracing.Failed(_failure_type(exc)) from None
                 trace.output(_trace_body(run, why, made, counts=out.report.counts, suspected=len(out.report.suspected)))
-        if failed is not None:
+        except tracing.Failed:
+            raise failed from None
+        if failed is not None:  # tracing was off, so nothing stood in for the error
             raise failed
         return out
 
@@ -541,20 +548,23 @@ class CaseRedactor:
 
         run = self._run
         why, made, counts, failed = Counter(run.why), set(run.made_by), Counter(run.counts), None
-        with tracing.start("redact.document") as trace:
-            try:
-                size = path.stat().st_size
-            except OSError:
-                size = None
-            self._in_document = True
-            try:
-                doc = read(path)
-                trace.input({"kind": doc.kind, "bytes": size, "segments": len(doc.segments)})
-                result = self._document(doc)
-            except Exception as exc:  # noqa: BLE001 - recorded by type only, then raised below
-                failed = exc
-                trace.output(_trace_body(run, why, made, **_failure(exc)))
-            else:
+        try:
+            with tracing.start("redact.document") as trace:
+                try:
+                    size = path.stat().st_size
+                except OSError:
+                    size = None
+                self._in_document = True
+                try:
+                    doc = read(path)
+                    trace.input({"kind": tracing.kind(doc.kind), "bytes": size, "segments": len(doc.segments)})
+                    result = self._document(doc)
+                except Exception as exc:  # noqa: BLE001 - recorded by type only, then raised below
+                    failed = exc
+                    trace.output(_trace_body(run, why, made, **_failure(exc)))
+                    raise tracing.Failed(_failure_type(exc)) from None
+                finally:
+                    self._in_document = False
                 trace.output(
                     _trace_body(
                         run,
@@ -565,9 +575,9 @@ class CaseRedactor:
                         skipped_parts=len(doc.skipped_parts),
                     )
                 )
-            finally:
-                self._in_document = False
-        if failed is not None:
+        except tracing.Failed:
+            raise failed from None
+        if failed is not None:  # tracing was off, so nothing stood in for the error
             raise failed
         return result
 
