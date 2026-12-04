@@ -27,8 +27,9 @@ TYPES = {
     "regulator": "Regulator",
     "institution": "Bank or financial institution",
     "provider": "Service provider",
+    "currency": "Currency or token",
 }
-KEEP = frozenset({"regulator", "institution", "provider"})
+KEEP = frozenset({"regulator", "institution", "provider", "currency"})
 
 
 class FileText(NamedTuple):
