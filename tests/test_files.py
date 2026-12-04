@@ -876,3 +876,10 @@ def test_a_file_with_no_extension_is_read_when_its_plain_text(tmp_path):
     (tmp_path / "big").write_text("a" * (files.TEXT_SNIFF_MAX_BYTES + 1))
     assert files.read(tmp_path / "big").skipped
     assert files.read_bytes("Attachment_2", b"Kemi Arvelo\n").segments[0].text == "Kemi Arvelo\n"
+
+
+def test_a_fifo_with_no_extension_is_never_opened(tmp_path):
+    from oe_redact import files
+
+    os.mkfifo(tmp_path / "pipe")
+    assert files.read(tmp_path / "pipe").skipped == "no text reader for this kind of file"

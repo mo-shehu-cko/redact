@@ -18,6 +18,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import time
 import warnings
@@ -140,10 +141,12 @@ def read_bytes(name: str, data: bytes, _depth: int = 0, _budget: _ZipBudget | No
 
 
 def _size(path: Path) -> int:
+    """A regular file's size; anything else (a FIFO, a device, a folder) counts as too big to open."""
     try:
-        return path.stat().st_size
+        st = path.stat()
     except OSError:
         return TEXT_SNIFF_MAX_BYTES + 1
+    return st.st_size if stat.S_ISREG(st.st_mode) else TEXT_SNIFF_MAX_BYTES + 1
 
 
 def _plain_text(data: bytes) -> bool:
