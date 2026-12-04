@@ -8,6 +8,7 @@
 - A coin or token followed by its ticker ("Shiba Inu (SHIB)") stays readable. The ticker must be three or more capitals spelled from the name's letters, so "Kemi Arvelo (MLRO)", initials, and a user name like "(GMENSAH)" are still redacted.
 - A file with no extension is read as text when it's plain UTF-8 text of 1 MB or less, so it's redacted and can be labelled; before, it was skipped.
 - New label type: Currency or token, a name to keep.
+- Runs are traced through TraceAct when the app sets it up: `redact.text` and `redact.document`, with counts, the rule behind each person placeholder, and how often each rule kept or skipped a name. A trace holds no input text, file name, or source.
 
 ## 3 Dec 2026
 

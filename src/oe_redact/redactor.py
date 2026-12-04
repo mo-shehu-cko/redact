@@ -22,6 +22,7 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from oe_redact import tracing
 from oe_redact.engine import (
     CITIES,
     CITY_EXONYMS,
@@ -91,6 +92,26 @@ _NAME_PARTICLES = {
 
 
 _COIN_WORD_RE = re.compile(r"(?i)\b(?:coin|token|protocol|chain|network|finance|swap|dao|cash|classic)\b")
+
+
+def _failure(exc: Exception) -> dict:
+    """How a failed run shows in its trace: a refusal's problem counts, or another error's type, never its message."""
+    if isinstance(exc, RedactionRefused):
+        return {"refused": dict(exc.problems)}
+    return {"error": type(exc).__name__}
+
+
+def _trace_body(run, why: Counter, made: set, **fields) -> dict:
+    """A trace's output: what the run decided since `why` was taken and the placeholders it made since `made`, with
+    the rule behind each. No text from the input."""
+    body = {k: v for k, v in fields.items() if v not in (None, {}, 0)}
+    body["decisions"] = tracing.since(run.why, why)
+    new = {tok: rule for tok, rule in run.made_by.items() if tok not in made}
+    if new:
+        body["new_placeholders"] = new
+    return body
+
+
 _TICKER_RE = re.compile(r"\s*\(([A-Z0-9]{3,10})\)")
 
 
@@ -300,6 +321,7 @@ class CaseRedactor:
         self.vocabulary = vocabulary
         self._model = None
         self._read: set[int] = set()  # hashes of texts `_detect` has read, so `prepare` then `redact` reads once
+        self._in_document = False  # inside `document`, whose one trace covers every text it redacts
         if name_model == "required":
             from oe_redact.ner import NameModel
 
@@ -320,7 +342,11 @@ class CaseRedactor:
                 low = word.lower()
                 if len(word) >= 5 and word.isalpha() and not engine_known(low) and low not in (self.vocabulary or ()):
                     if not run.merchant_spans(word) and low not in run.keep:
-                        run.person("name:" + low, [piece])
+                        run.rule = "spaced_letters"
+                        try:
+                            run.person("name:" + low, [piece])
+                        finally:
+                            run.rule = "pattern"
         if self._model is not None:
             self._model_names(text)
         if self.vocabulary is not None:
@@ -362,11 +388,16 @@ class CaseRedactor:
             word = _lone_word_tagged(text[span.start : span.end])
             if word:
                 run.model_tags[(word, span.kind)] += 1
+        for span in spans:
+            run.why[f"model.span.{span.kind}"] += 1
+        people_before = sum(sp.kind == "person" for sp in spans)
         spans = _names_tagged_as_orgs(spans, text, run.keep, vocabulary)
+        run.why["model.org_to_person"] += max(0, sum(sp.kind == "person" for sp in spans) - people_before)
         # on the copy the model read, so "Financial_Conduct_Authority" in a sheet name counts too
         bodies = [(m.start(), m.end()) for m in _PUBLIC_BODY_RE.finditer(split)]
         for span in spans:
             if span.kind == "person" and any(a <= span.start and span.end <= b for a, b in bodies):
+                run.why["model.skip.public_body"] += 1
                 continue
             value = text[span.start : span.end].strip(" ,.;:()_/")
             if len(value) < 2 or value.lower() in run.keep or re.fullmatch(r"(?:[A-Za-z]\.){2,}[A-Za-z]?\.?", value):
@@ -398,19 +429,26 @@ class CaseRedactor:
             # payment firm's own policy names it a hundred times as a firm, and once ("X provides ...") as a person
             lone = _lone_word_tagged(whole)
             if lone and run.model_tags[(lone, "org")] > run.model_tags[(lone, "person")]:
+                run.why["model.skip.mostly_org"] += 1
                 continue
             # a coin or token with its ticker after it ("Shiba Inu (SHIB)") is a product, never a person
             if _ticker_follows(whole, text, span.end):
+                run.why["model.skip.ticker"] += 1
                 continue
             # a "person" followed by a legal ending is a company: "Zorbalek Technology Quintavelle Co. Ltd."
             if _COMPANY_AFTER_RE.match(text, span.end):
+                run.why["model.to_merchant.legal_ending"] += 1
                 run.add_merchant(whole)
                 continue
-            run.person(
-                "name:" + whole.lower(),
-                [value if len(words) == len(value.split()) else whole],
-                strong=span.score >= STRONG_MODEL_SCORE,
-            )
+            run.rule = "model.strong" if span.score >= STRONG_MODEL_SCORE else "model"
+            try:
+                run.person(
+                    "name:" + whole.lower(),
+                    [value if len(words) == len(value.split()) else whole],
+                    strong=span.score >= STRONG_MODEL_SCORE,
+                )
+            finally:
+                run.rule = "pattern"
 
     def prepare(self, texts) -> None:
         """Read every text of a case before any is redacted, so a name spotted in one document (an MLRO field) is
@@ -422,6 +460,28 @@ class CaseRedactor:
                 self._run.harvest(t)
 
     def redact(self, text: str, *, source: str = "") -> Redacted:
+        """`text` with every personal and merchant detail replaced by a placeholder. Raises `RedactionRefused` when
+        the read-back finds something left. Traced as "redact.text", unless it's part of a `document`, whose trace
+        covers it."""
+        if self._in_document:
+            return self._redact(text, source)
+        run = self._run
+        why, made, failed = Counter(run.why), set(run.made_by), None
+        # an error is raised again after the trace closes, so its message (which can name the file) isn't recorded
+        with tracing.start("redact.text") as trace:
+            trace.input({"chars": len(text), "sha256": tracing.short_hash(text)})
+            try:
+                out = self._redact(text, source)
+            except Exception as exc:  # noqa: BLE001 - recorded by type only, then raised below
+                failed = exc
+                trace.output(_trace_body(run, why, made, **_failure(exc)))
+            else:
+                trace.output(_trace_body(run, why, made, counts=out.report.counts, suspected=len(out.report.suspected)))
+        if failed is not None:
+            raise failed
+        return out
+
+    def _redact(self, text: str, source: str) -> Redacted:
         run = self._run
         before = Counter(run.counts)
         text = normalise(text)
@@ -468,14 +528,50 @@ class CaseRedactor:
         if label and NAME_FIELD_RE.search(label[-160:]) and 2 <= len(value) <= 80 and not re.search(r"\d|@", value):
             words = value.split()
             if 1 <= len(words) <= 5 and value.lower() not in self._run.keep:
-                self._run.person("name:" + value.lower(), [value])
+                self._run.rule = "name_field"
+                try:
+                    self._run.person("name:" + value.lower(), [value])
+                finally:
+                    self._run.rule = "pattern"
 
     def document(self, path: Path) -> RedactedDocument:
         """Any file, read by `oe_redact.files` and redacted segment by segment, with this case's token map.
         Raises `RedactionRefused` if any segment fails; a file with no text comes back with `skipped` set."""
         from oe_redact.files import read
 
-        doc = read(path)
+        run = self._run
+        why, made, counts, failed = Counter(run.why), set(run.made_by), Counter(run.counts), None
+        with tracing.start("redact.document") as trace:
+            try:
+                size = path.stat().st_size
+            except OSError:
+                size = None
+            self._in_document = True
+            try:
+                doc = read(path)
+                trace.input({"kind": doc.kind, "bytes": size, "segments": len(doc.segments)})
+                result = self._document(doc)
+            except Exception as exc:  # noqa: BLE001 - recorded by type only, then raised below
+                failed = exc
+                trace.output(_trace_body(run, why, made, **_failure(exc)))
+            else:
+                trace.output(
+                    _trace_body(
+                        run,
+                        why,
+                        made,
+                        counts=tracing.since(run.counts, counts),
+                        skipped=doc.skipped or None,
+                        skipped_parts=len(doc.skipped_parts),
+                    )
+                )
+            finally:
+                self._in_document = False
+        if failed is not None:
+            raise failed
+        return result
+
+    def _document(self, doc) -> RedactedDocument:
         for seg in doc.segments:
             self.name_field(seg.label, seg.text)
         self.prepare([doc.name, *(t for seg in doc.segments for t in (seg.location, seg.text))])

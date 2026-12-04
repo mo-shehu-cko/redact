@@ -967,6 +967,10 @@ class Run:
         self.people = {}  # normalised key -> token
         # (lone word, "person" or "org") -> how often the model tagged it so, across the case so far
         self.model_tags = Counter()
+        # for traces: how often each rule decided something, and the rule that made each person's placeholder
+        self.why = Counter()
+        self.made_by = {}  # token -> rule
+        self.rule = "pattern"  # the rule registering people right now; callers set it around their calls
         self.person_names = {}  # token -> set of name strings
         self.counts = Counter()
         self.trace = []  # (category, original text) in the order replaced, for the page's "what was replaced" list
@@ -1083,8 +1087,10 @@ class Run:
         ("Mr Price") or a confident model hit."""
         key = key.lower()
         if key.startswith("name:") and _never_a_lone_name(key[5:]):
+            self.why["person.skip.never_a_lone_name"] += 1
             return None  # "Re", "Be", "Pay": not a person's whole name, even when listed
         if key.startswith("name:") and not explicit and not_person(key[5:], self.keep):
+            self.why["person.skip.not_person"] += 1
             return None
         if (
             key.startswith("name:")
@@ -1092,8 +1098,10 @@ class Run:
             and not strong
             and any(_lone_word(n, self.vocabulary) for n in names if n)
         ):
+            self.why["person.skip.ordinary_word"] += 1
             return None
         if key.startswith("name:") and not explicit and self._merchant_named(names):
+            self.why["person.to_merchant"] += 1
             return None
         if key not in self.people and key.startswith("name:"):
             existing = self.find_existing(key[5:])
@@ -1111,6 +1119,8 @@ class Run:
                 tok = f"[PERSON-{self.n_person}]"
             self.people[key] = tok
             self.person_names[tok] = set()
+            self.made_by[tok] = "listed" if explicit else self.rule
+            self.why[f"person.new.{self.made_by[tok]}"] += 1
         tok = self.people[key]
         for n in names:
             if n and n.lower() not in NOT_NAMES:
