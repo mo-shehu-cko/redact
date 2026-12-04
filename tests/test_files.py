@@ -861,3 +861,18 @@ def test_cells_on_a_hidden_sheet_are_read_and_marked(state):
         "forms.zip", _zip_bytes([("note.txt", b"Hi", False), ("form.xlsx", out.getvalue(), False)])
     )
     assert zipped.hidden_sheet == [2]
+
+
+def test_a_file_with_no_extension_is_read_when_its_plain_text(tmp_path):
+    from oe_redact import files
+
+    (tmp_path / "Attachment_1").write_text('{"emoji": "thumbs up", "version": 1}')
+    doc = files.read(tmp_path / "Attachment_1")
+    assert doc.kind == "text" and not doc.skipped and "thumbs up" in doc.segments[0].text
+    (tmp_path / "blob").write_bytes(b"\x00\x01PK\x03\x04binary")
+    assert files.read(tmp_path / "blob").skipped == "no text reader for this kind of file"
+    (tmp_path / "latin").write_bytes("caf\xe9".encode("latin-1"))
+    assert files.read(tmp_path / "latin").skipped
+    (tmp_path / "big").write_text("a" * (files.TEXT_SNIFF_MAX_BYTES + 1))
+    assert files.read(tmp_path / "big").skipped
+    assert files.read_bytes("Attachment_2", b"Kemi Arvelo\n").segments[0].text == "Kemi Arvelo\n"

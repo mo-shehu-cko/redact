@@ -28,6 +28,7 @@ from html import unescape
 from pathlib import Path
 
 TEXT_SUFFIXES = {".txt", ".md", ".csv", ".json", ".log", ".tsv"}
+TEXT_SNIFF_MAX_BYTES = 1_000_000  # a file with no extension is read as text up to this size, if it's plain text
 SHEET_SUFFIXES = {".xlsx", ".xlsm"}
 ZIP_SUFFIXES = {".zip"}
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".gif", ".webp"}
@@ -84,7 +85,10 @@ class Document:
 
 def read(path: Path) -> Document:
     suffix = path.suffix.lower()
-    if suffix not in SHEET_SUFFIXES | TEXT_SUFFIXES | ZIP_SUFFIXES | IMAGE_SUFFIXES | {".pdf", ".eml", ".docx"}:
+    known = SHEET_SUFFIXES | TEXT_SUFFIXES | ZIP_SUFFIXES | IMAGE_SUFFIXES | {".pdf", ".eml", ".docx"}
+    # a file with no extension is opened only when it's small, to see whether it's plain text
+    sniff = not suffix and _size(path) <= TEXT_SNIFF_MAX_BYTES
+    if suffix not in known and not sniff:
         # skipped before it's opened, so a large image or video is never read into memory
         return Document(path.name, suffix.lstrip(".") or "file", skipped="no text reader for this kind of file")
     try:
@@ -126,11 +130,32 @@ def read_bytes(name: str, data: bytes, _depth: int = 0, _budget: _ZipBudget | No
             return _zip(name, data, _depth, _budget)
         if suffix in IMAGE_SUFFIXES:
             return _image(name, data, _budget)
+        if not suffix and _plain_text(data):
+            return Document(name, "text", [Segment("text", _text(data))])
     except ImportError:  # a reader missing from the install fails the run, never reads as a skipped file
         raise
     except Exception as exc:  # a broken file is a skip with its reason, never a crash in the middle of a case
         return Document(name, suffix.lstrip("."), skipped=f"couldn't be read ({type(exc).__name__})")
     return Document(name, suffix.lstrip(".") or "file", skipped="no text reader for this kind of file")
+
+
+def _size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return TEXT_SNIFF_MAX_BYTES + 1
+
+
+def _plain_text(data: bytes) -> bool:
+    """Whether a file with no extension is plain text: small, valid UTF-8, and no control bytes but tab and line
+    breaks (a JSON stub, a note). A binary file fails on the first odd byte."""
+    if not data or len(data) > TEXT_SNIFF_MAX_BYTES:
+        return False
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return not any(ord(c) < 32 and c not in "\t\n\r" for c in text)
 
 
 def _text(data: bytes) -> str:
