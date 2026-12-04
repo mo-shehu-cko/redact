@@ -491,3 +491,31 @@ def test_a_public_body_written_out_is_never_partly_a_person():
     for body in ("Financial Action Task Force", "Financial Crimes\nEnforcement Network", "Financial Conduct Authority"):
         assert body in out
     assert "Quintavelle" not in out
+
+
+@needs_model
+@pytest.mark.parametrize(
+    "text, gone",
+    [
+        ("Kemi Arvelo is the MLRO.", ("Kemi", "Arvelo")),  # the model tags the whole name as an organisation
+        ("Kemi Arvelo", ("Kemi", "Arvelo")),  # a person, then an organisation: one name
+    ],
+)
+def test_a_name_the_model_takes_for_an_organisation_is_still_redacted(text, gone):
+    out = str(Redactor().case().redact(text))
+    assert not any(w in out for w in gone)
+
+
+@needs_model
+@pytest.mark.parametrize(
+    "text",
+    [
+        "We use Sumsub and ComplyAdvantage for screening.",
+        "Payments are processed by Fabrikam Bank and Northwind Traders.",
+        "Acme Payments Ltd is our acquirer.",
+        "QZ GLOBAL MARKETS is authorised by the FCA.",
+        "Visa Direct and Mastercard Send are used.",
+    ],
+)
+def test_an_organisation_with_a_company_or_ordinary_word_stays_readable(text):
+    assert str(Redactor().case().redact(text)) == text

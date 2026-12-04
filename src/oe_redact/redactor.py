@@ -18,14 +18,16 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from oe_redact.engine import (
     CITIES,
     CITY_EXONYMS,
     COUNTRIES,
+    GENERIC_COMPANY_WORDS,
     LEGAL_ONLY,
+    ORG_ENDINGS,
     POSTCODE_RE,
     PUBLIC_BODIES,
     TEAM_WORDS,
@@ -41,6 +43,48 @@ from oe_redact.engine import (
     residual_candidates,
 )
 from oe_redact.engine import known_word as engine_known
+
+
+def _name_like(word: str, keep, vocabulary) -> bool:
+    """A word that could be part of a person's name: capitalised ("Arvelo") or in capitals of four letters or more
+    ("ARVELO"), and no ordinary, company, team, place, legal, or kept word."""
+    w = word.strip(",.;:()'’\"")
+    low = w.lower()
+    if len(w) < 2 or not w[:1].isalpha():
+        return False
+    if not ((w[0].isupper() and any(c.islower() for c in w[1:])) or (w.isupper() and len(w) >= 4 and w.isalpha())):
+        return False
+    return not (
+        engine_known(low)
+        or low in vocabulary
+        or low in keep
+        or low in ORG_ENDINGS
+        or low in TEAM_WORDS
+        or low in GENERIC_COMPANY_WORDS
+        or low in LEGAL_ONLY
+        or low in CITIES
+        or low in COUNTRIES
+    )
+
+
+def _names_tagged_as_orgs(spans, text, keep, vocabulary):
+    """The model often tags a name it doesn't know as an organisation. An organisation right after a person, with only
+    a space between ("Kemi" then "Arvelo"), joins that person. One of two to four words that could each be part of a
+    name, with no legal ending after it ("Kemi Arvelo is the MLRO"), is taken for a person. Every other organisation is
+    dropped: they aren't redacted here."""
+    people = sorted((s for s in spans if s.kind == "person"), key=lambda s: s.start)
+    out = [s for s in spans if s.kind not in ("person", "org")]
+    for o in sorted((s for s in spans if s.kind == "org"), key=lambda s: s.start):
+        words = text[o.start : o.end].split()
+        if not words or not all(_name_like(w, keep, vocabulary) for w in words):
+            continue
+        before = next((p for p in people if 0 <= o.start - p.end <= 2 and not text[p.end : o.start].strip(" \t")), None)
+        if before is not None and len(words) <= 2:
+            people[people.index(before)] = replace(before, end=o.end, score=min(before.score, o.score))
+        elif 2 <= len(words) <= 4 and not _COMPANY_AFTER_RE.match(text, o.end):
+            people.append(replace(o, kind="person"))
+    return out + people
+
 
 # a public body written out, with any spaces or line break between its words: a model hit on part of one ("Task
 # Force" of "Financial Action Task Force") is never a person
@@ -242,7 +286,11 @@ class CaseRedactor:
             return w
 
         cased = re.sub(r"(?<![^\W\d_])[a-z][a-z'’\-]*[a-z](?![^\W\d_])", cap, split)
-        spans = list(self._model.spans(cased))
+        try:
+            spans = list(self._model.spans(cased, orgs=True))
+        except TypeError:  # a model that tags people and addresses only
+            spans = list(self._model.spans(cased))
+        spans = _names_tagged_as_orgs(spans, text, run.keep, vocabulary)
         # on the copy the model read, so "Financial_Conduct_Authority" in a sheet name counts too
         bodies = [(m.start(), m.end()) for m in _PUBLIC_BODY_RE.finditer(split)]
         for span in spans:

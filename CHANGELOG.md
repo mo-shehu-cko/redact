@@ -1,5 +1,9 @@
 # Changelog
 
+## 4 Dec 2026
+
+- A name the model tags as an organisation is still redacted. An organisation right after a person ("Kemi" then "Arvelo") joins that name. One of two to four capitalised words, none of them ordinary, company, team, place, legal, or kept words, and with no legal ending after it, is taken for a person ("Kemi Arvelo is the MLRO", which was left readable before). Organisations named with an ordinary or company word ("Northwind Traders", "Fabrikam Bank") still read as they are.
+
 ## 3 Dec 2026
 
 - Regulators, financial intelligence units, sanctions bodies, and standard setters stay readable: FINTRAC, HMT, OFSI, the NCA, FinCEN, FATF, TRACFIN, AMF, OECD, JMLSG, and others, plus the BSA (Bank Secrecy Act), by acronym and long name. A name made only of kept names ("HMT/OFSI") is never taken for a person, whichever rule found it, and a "task force" or "police force" is an organisation ("Force" alone is a surname). Acronyms that are also names or ordinary words (MAS, SEC, ESMA, IRS) are kept only by their long names. A name-model hit inside a public body written out ("Task Force" of "Financial Action Task Force", across a line break too) is never a person.
