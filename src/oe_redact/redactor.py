@@ -16,6 +16,7 @@ that also redacts its judge evidence, and builds its default redactor with its o
 
 from __future__ import annotations
 
+import inspect
 import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
@@ -286,10 +287,9 @@ class CaseRedactor:
             return w
 
         cased = re.sub(r"(?<![^\W\d_])[a-z][a-z'’\-]*[a-z](?![^\W\d_])", cap, split)
-        try:
-            spans = list(self._model.spans(cased, orgs=True))
-        except TypeError:  # a model that tags people and addresses only
-            spans = list(self._model.spans(cased))
+        # a model that takes `orgs` gives organisations too, so names it tags as one are still found
+        with_orgs = "orgs" in inspect.signature(self._model.spans).parameters
+        spans = list(self._model.spans(cased, orgs=True) if with_orgs else self._model.spans(cased))
         spans = _names_tagged_as_orgs(spans, text, run.keep, vocabulary)
         # on the copy the model read, so "Financial_Conduct_Authority" in a sheet name counts too
         bodies = [(m.start(), m.end()) for m in _PUBLIC_BODY_RE.finditer(split)]
