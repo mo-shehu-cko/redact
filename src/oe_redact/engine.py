@@ -1091,6 +1091,8 @@ class Run:
         first name ("Customer", "Policy", "COMPLIANCE") is skipped too, unless the cue is `strong`: a title
         ("Mr Price") or a confident model hit."""
         key = key.lower()
+        if explicit and key.startswith("name:"):
+            self._unkeep(names)
         if key.startswith("name:") and _never_a_lone_name(key[5:]):
             self.why["person.skip.never_a_lone_name"] += 1
             return None  # "Re", "Be", "Pay": not a person's whole name, even when listed
@@ -1138,6 +1140,19 @@ class Run:
                 self.person_names[tok].add(n)
                 (self.cased_terms if plain_name(n) else self.private_terms).add(n)
         return tok
+
+    def _unkeep(self, names):
+        """A person the caller lists beats a keep, the caller's own or one shared from other cases: the name, each of
+        its parts, and any kept phrase that holds the whole name are no longer kept in this case."""
+        for n in names:
+            low = " ".join((n or "").lower().split())
+            if not low:
+                continue
+            drop = {low} | {p.strip(".,") for p in low.split() if len(p.strip(".,")) >= 2}
+            whole = re.compile(r"(?<![^\W_])" + re.escape(low) + r"(?![^\W_])")
+            drop |= {k for k in self.keep if whole.search(k)}
+            self.keep -= drop
+            self.user_keep -= drop
 
     def ask_judge(self, phrase):
         """The judge's (type, confidence) for a phrase, asked once a case, in the text being read now. A judge that
@@ -1946,8 +1961,9 @@ def redact_text(text, run):
             continue
         if cased == "part":
             # a lone first name or surname that is also a word ("Rich", "Price") stays when it opens a sentence,
-            # as in "Price list attached"
-            text = sub_count(_cased_regex(term, mid_sentence=True), tok, text, run, "person")
+            # as in "Price list attached"; a listed person's goes there too ("Grace approved it")
+            listed = run.made_by.get(tok) == "listed"
+            text = sub_count(_cased_regex(term, mid_sentence=not listed), tok, text, run, "person")
             run.part_terms.add(term)
         else:
             text = sub_count(_cased_regex(term) if cased else name_regex(term), tok, text, run, "person")

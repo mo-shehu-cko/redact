@@ -628,3 +628,14 @@ def test_an_initial_or_a_title_with_a_full_stop_stays_in_the_name(name):
     case._model = _TagsPattern(re.escape(name))
     out = str(case.redact(f"Signed by {name} today."))
     assert "Zorbalek" not in out and "J." not in out.replace("[PERSON-1]", "")
+
+
+@pytest.mark.parametrize("keep", ["Brixa", "Grace Okafor", "Tunde Brixa", "Tunde Brixa Foundation", ""])
+def test_a_listed_person_beats_a_keep(keep):
+    text = "Grace Okafor signed the policy. A grace period applies. Grace approved it. Contact Tunde Brixa or Brixa."
+    case = Redactor(name_model="off", keep=keep).case(merchant="Zorvexa Ltd", people="Grace Okafor\nTunde Brixa")
+    out = str(case.redact(text))
+    assert out == (
+        "[PERSON-1] signed the policy. A grace period applies. [PERSON-1] approved it. "
+        "Contact [PERSON-2] or [PERSON-2]."
+    )
