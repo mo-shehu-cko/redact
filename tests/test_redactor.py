@@ -639,3 +639,17 @@ def test_a_listed_person_beats_a_keep(keep):
         "[PERSON-1] signed the policy. A grace period applies. [PERSON-1] approved it. "
         "Contact [PERSON-2] or [PERSON-2]."
     )
+
+
+def test_a_listed_persons_word_names_go_alone_but_not_as_a_verb():
+    case = Redactor(name_model="off").case(people="Will Hunter")
+    out = str(case.redact("Will Hunter signs. Hunter will sign. Ask Hunter. Will you sign? Will approved it."))
+    assert out == "[PERSON-1] signs. [PERSON-1] will sign. Ask [PERSON-1]. Will you sign? [PERSON-1] approved it."
+
+
+@pytest.mark.parametrize("title", ["Rev.", "Hon.", "Sra.", "Capt.", "Mme.", "Jnr."])
+def test_a_title_with_a_full_stop_doesnt_split_a_name(title):
+    case = Redactor(name_model="off").case()
+    case._model = _TagsPattern(re.escape(f"{title} Okonkwo Adebayo"))
+    out = str(case.redact(f"Signed by {title} Okonkwo Adebayo today."))
+    assert "[PERSON-2]" not in out and "Okonkwo" not in out

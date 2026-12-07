@@ -1669,12 +1669,21 @@ def _ordinary(word) -> bool:
     return word[:1].isalpha() and _latin(word[0]) and (low in name_words() or known_word(low))
 
 
-def _cased_regex(term, mid_sentence=False):
+# words that follow a word opening a question or a sentence when that word is a verb ("Will you sign?", "Mark it")
+_AFTER_A_VERB = r"you|we|i|it|they|he|she|this|that|there|be|not|me|us|them"
+
+
+def _cased_regex(term, mid_sentence=False, verb_start=False):
+    """`term` as written or in capitals. `mid_sentence`: not where a sentence starts. `verb_start`: anywhere, except
+    at a sentence start before a pronoun or "be"/"not", where it reads as a verb ("Will you sign?")."""
     variants = {term, term.upper(), term[:1].upper() + term[1:]}
     rx = "|".join(name_regex(v).pattern.replace("(?i)", "") for v in sorted(variants, key=len, reverse=True))
+    start = r"(?:^|(?<=[.!?;:] )|(?<=[.!?;:]  )|(?<=\n))"
     if mid_sentence:
         rx = r"(?<!^)(?<![.!?;:] )(?<![.!?;:]  )(?<!\n)(?:" + rx + ")"
-    return re.compile(rx, re.M if mid_sentence else 0)
+    elif verb_start:
+        rx = r"(?!" + start + r"(?:" + rx + r")[ \t]+(?:" + _AFTER_A_VERB + r")\b)(?:" + rx + ")"
+    return re.compile(rx, re.M if (mid_sentence or verb_start) else 0)
 
 
 def name_regex(term):
@@ -1938,6 +1947,7 @@ def redact_text(text, run):
                 continue
             all_ordinary = plain_name(n)
             weak = n in run.weak_names
+            listed = run.made_by.get(tok) == "listed"
             for part in parts + [ascii_fold(p) for p in parts if ascii_fold(p) != p]:
                 low = part.lower().strip(".")
                 if len(low) < 3 or low in COMMON_TITLE_WORDS or low in run.keep or low in CITIES or low in COUNTRIES:
@@ -1948,7 +1958,8 @@ def redact_text(text, run):
                 # ("Berg" of "Pieter van der Berg") still goes alone.
                 if low in GENERIC_COMPANY_WORDS or low in ORG_ENDINGS or low in TEAM_WORDS:
                     continue
-                if all_ordinary and low not in name_words():
+                # a listed person's surname that is also a word ("Hunter" of "Will Hunter") still goes alone
+                if all_ordinary and low not in name_words() and not listed:
                     continue
                 # a phrase only the capitalised-phrase rule took for a person: its ordinary and app words stay
                 if weak and low not in name_words() and (_ordinary(part) or low in run.vocabulary):
@@ -1963,7 +1974,7 @@ def redact_text(text, run):
             # a lone first name or surname that is also a word ("Rich", "Price") stays when it opens a sentence,
             # as in "Price list attached"; a listed person's goes there too ("Grace approved it")
             listed = run.made_by.get(tok) == "listed"
-            text = sub_count(_cased_regex(term, mid_sentence=not listed), tok, text, run, "person")
+            text = sub_count(_cased_regex(term, mid_sentence=not listed, verb_start=listed), tok, text, run, "person")
             run.part_terms.add(term)
         else:
             text = sub_count(_cased_regex(term) if cased else name_regex(term), tok, text, run, "person")

@@ -151,9 +151,8 @@ def _lone_word_tagged(phrase: str) -> str:
 
 
 # a full stop after a word of two or more letters that isn't a title, then a space: a sentence ends there
-_SENTENCE_END_RE = re.compile(
-    r"(?<![^\W\d_])(?!(?:mr|mrs|ms|dr|prof|st|jr|sr)\.)([^\W\d_]{2,})[.!?]\s+(?=[^\W\d_])", re.I
-)
+_TITLES = "mr|mrs|ms|dr|prof|st|jr|sr|jnr|snr|rev|hon|sra|srta|capt|col|gen|sgt|lt|fr|mme|mlle|sig|esq"
+_SENTENCE_END_RE = re.compile(r"(?<![^\W\d_])(?!(?:" + _TITLES + r")\.)([^\W\d_]{2,})[.!?]\s+(?=[^\W\d_])", re.I)
 
 
 def _split_at_sentence_ends(spans, text):
