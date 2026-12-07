@@ -2,6 +2,7 @@
 
 ## 7 Dec 2026
 
+- A role the model tags as a person stays when an article leads it ("The BSA Officer", "Your Account Manager"). A name is never matched across a tab, so a row keeps its cells ("[PERSON-1]\t[PERSON-1]").
 - A name the model tags as a person that ends in an organisation word ("Kemi Okafor FIU", "Ada Agency") is a person beside a body: the name is hidden and the word stays. It's a body only when the words before it are no one's name ("Italian FIU", "Payments Team").
 - A phrase led by "The", "Our", or "Your" is a role or body only when its other words are a role, a team, or a body ("The BSA Officer", "Our Compliance Team"); an article the model takes into a name is dropped from it, so "The Kemi Okafor case" hides the name. A tab is a cell edge for a name word alone, as a line edge is ("Price\tGrace").
 - A public body known by a short acronym ("PRA", "UN", "ICO") is kept only when written in capitals, and never when it's part of a longer name the model tags as a person: "Pra Okafor", "Kemi Un", and "PRA OKAFOR" are hidden whole, while "the PRA" stays.

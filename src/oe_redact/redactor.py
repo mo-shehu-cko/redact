@@ -42,6 +42,7 @@ from oe_redact.engine import (
     name_words,
     names_from_lines,
     normalise,
+    not_person,
     read_back,
     redact_text,
     residual_candidates,
@@ -470,6 +471,10 @@ class CaseRedactor:
             # a kept word leaves the name, but a body's acronym inside a longer name is part of it ("PRA OKAFOR")
             many = len(words) > 1
             words = [w for w in words if not kept_word(w, run.keep) or (many and w.lower() in _ACRONYM_BODIES)]
+            # a role or body led by an article ("The BSA Officer", "Your Account Manager") is no one's name
+            if len(words) >= 2 and words[0].lower() in ("the", "our", "your") and not_person(" ".join(words)):
+                run.why["model.skip.role"] += 1
+                continue
             # an article the model took into the name ("The Kemi Okafor case") isn't part of it
             while len(words) > 1 and words[0].lower() in ("the", "our", "your"):
                 words = words[1:]

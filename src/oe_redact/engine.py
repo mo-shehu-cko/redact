@@ -1876,7 +1876,8 @@ def name_regex(term):
     Chinese, matches anywhere."""
     term = term.strip()
     parts = [re.escape(p) for p in re.split(r"[\s\-_]+", term) if p]
-    body = r"[\s\-_]?".join(parts)
+    # never across a tab: a tab is a cell edge, so "Kemi<tab>Okafor" keeps its two cells ("[PERSON-1]<tab>[PERSON-1]")
+    body = r"(?:(?!\t)[\s\-_])?".join(parts)
     # a word starting in lower case straight after a letter and an apostrophe is the end of a contraction ("you're",
     # "don't"), never a name
     head = r"(?<![^\W\d_])(?!(?<=[^\W\d_]['’])(?-i:[a-z]))" if term and _latin(term[0]) else ""

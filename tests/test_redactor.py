@@ -813,3 +813,19 @@ def test_a_person_span_ending_in_a_body_word(text, span, expected):
     case = Redactor(name_model="off", vocabulary=common_words()).case()
     case._model = _TagsPattern(re.escape(span))
     assert str(case.redact(text)) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "span"),
+    [("Sincerely,\nThe BSA Officer", "The BSA Officer"), ("Your Account Manager signed.", "Your Account Manager")],
+)
+def test_a_role_the_model_tags_stays(text, span):
+    case = Redactor(name_model="off").case()
+    case._model = _TagsPattern(re.escape(span))
+    assert str(case.redact(text)) == text
+
+
+def test_a_name_across_a_tab_keeps_its_cells():
+    case = Redactor(name_model="off").case()
+    case._model = _TagsPattern("Kemi Okafor")
+    assert str(case.redact("Kemi Okafor signed.\nKemi\tOkafor")) == "[PERSON-1] signed.\n[PERSON-1]\t[PERSON-1]"
