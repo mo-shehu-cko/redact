@@ -150,6 +150,30 @@ def _lone_word_tagged(phrase: str) -> str:
     return re.sub(r"['’]s$", "", words[0]).lower()
 
 
+# a full stop after a word of two or more letters that isn't a title, then a space: a sentence ends there
+_SENTENCE_END_RE = re.compile(
+    r"(?<![^\W\d_])(?!(?:mr|mrs|ms|dr|prof|st|jr|sr)\.)([^\W\d_]{2,})[.!?]\s+(?=[^\W\d_])", re.I
+)
+
+
+def _split_at_sentence_ends(spans, text):
+    """A person span that runs across the end of a sentence ("Kemi Zorbalek. Science ...") is two spans, so the
+    word starting the next sentence isn't taken for part of the name. The later part is never a strong hit, so an
+    ordinary word alone there ("Science") stays readable. Initials ("J. Smith") and titles ("Dr. Banerjee") don't end
+    a sentence."""
+    out = []
+    for sp in spans:
+        if sp.kind != "person":
+            out.append(sp)
+            continue
+        start, weak = sp.start, min(sp.score, STRONG_MODEL_SCORE - 0.01)
+        for m in _SENTENCE_END_RE.finditer(text, sp.start, sp.end):
+            out.append(replace(sp, start=start, end=m.end(1), score=sp.score if start == sp.start else weak))
+            start = m.end()
+        out.append(replace(sp, start=start, score=weak) if start != sp.start else sp)
+    return out
+
+
 def _names_tagged_as_orgs(spans, text, keep, vocabulary):
     """The model often tags a name it doesn't know as an organisation. An organisation right after a person, with only
     a space between ("Kemi" then "Arvelo"), joins that person. One of two to four words that could each be part of a
@@ -403,6 +427,7 @@ class CaseRedactor:
             run.why[f"model.span.{span.kind}"] += 1
         people_before = sum(sp.kind == "person" for sp in spans)
         spans = _names_tagged_as_orgs(spans, text, run.keep, vocabulary)
+        spans = _split_at_sentence_ends(spans, text)
         run.why["model.org_to_person"] += max(0, sum(sp.kind == "person" for sp in spans) - people_before)
         # on the copy the model read, so "Financial_Conduct_Authority" in a sheet name counts too
         bodies = [(m.start(), m.end()) for m in _PUBLIC_BODY_RE.finditer(split)]

@@ -41,6 +41,13 @@ def test_a_person_stays_redacted_unless_the_judge_names_a_keep_type_with_confide
     assert str(out) == "The loan came from [PERSON-1]."
 
 
+def test_a_phrase_joining_a_person_by_a_shared_word_is_still_put_to_the_judge():
+    c = case(Judge({"Zorbalek Quintavelle": ("provider", 0.9), "Kemi Zorbalek": ("person", 0.9)}))
+    c._run.person("name:kemi zorbalek", ["Kemi Zorbalek"])
+    assert c._run.person("name:zorbalek quintavelle", ["Zorbalek Quintavelle"]) is None
+    assert c._run.why["judge.keep.provider"] == 1
+
+
 def test_a_listed_person_is_never_put_to_the_judge():
     judge = Judge({"Grace Thornton": ("provider", 0.99)})
     out = case(judge, people="Grace Thornton").redact("Grace Thornton signs for the company.")

@@ -603,3 +603,28 @@ def test_a_coin_with_its_ticker_is_never_a_person():
     case._model = _TagsCoins()
     out = str(case.redact("Eligible: Dogecoin (DOGE), Shiba Inu (SHIB). Kemi Arvelo (MLRO) approves the list."))
     assert "Shiba Inu (SHIB)" in out and "Kemi Arvelo" not in out
+
+
+class _TagsPattern:
+    """A stand-in model that tags each match of one pattern as a person."""
+
+    def __init__(self, pattern):
+        self.pattern = pattern
+
+    def spans(self, text, orgs=False):
+        return [ner.Span(m.start(), m.end(), "person", 0.99) for m in re.finditer(self.pattern, text)]
+
+
+def test_a_name_the_model_runs_into_the_next_sentence_stops_at_the_full_stop():
+    case = Redactor(name_model="off").case()
+    case._model = _TagsPattern(r"Kemi Zorbalek\. Science")
+    out = str(case.redact("Signed by Kemi Zorbalek. Science teams use Sift Science."))
+    assert out == "Signed by [PERSON-1]. Science teams use Sift Science."
+
+
+@pytest.mark.parametrize("name", ["J. Zorbalek", "Dr. Zorbalek"])
+def test_an_initial_or_a_title_with_a_full_stop_stays_in_the_name(name):
+    case = Redactor(name_model="off").case()
+    case._model = _TagsPattern(re.escape(name))
+    out = str(case.redact(f"Signed by {name} today."))
+    assert "Zorbalek" not in out and "J." not in out.replace("[PERSON-1]", "")

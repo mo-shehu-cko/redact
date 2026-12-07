@@ -1108,15 +1108,16 @@ class Run:
         if key.startswith("name:") and not explicit and self._merchant_named(names):
             self.why["person.to_merchant"] += 1
             return None
-        if key not in self.people and key.startswith("name:"):
-            existing = self.find_existing(key[5:])
-            if existing:
-                self.people[key] = existing
+        # asked before a phrase joins a person by a shared word too: "Sift Science" isn't "Kemi Science"
         if key not in self.people and key.startswith("name:") and not explicit and self.judge is not None:
             verdict = self.ask_judge(names[0] if names and names[0] else key[5:])
             if verdict and verdict[0] in KEEP_TYPES and verdict[1] >= KEEP_AT:
                 self.why[f"judge.keep.{verdict[0]}"] += 1
                 return None
+        if key not in self.people and key.startswith("name:"):
+            existing = self.find_existing(key[5:])
+            if existing:
+                self.people[key] = existing
         if key not in self.people:
             if domain in OWN_DOMAINS:
                 self.n_checkout += 1

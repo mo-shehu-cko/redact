@@ -2,6 +2,8 @@
 
 ## 7 Dec 2026
 
+- A name the model runs across the end of a sentence ("Kemi Zorbalek. Science teams ...") stops at the full stop, so the next sentence's first word isn't made part of a person and replaced everywhere ("Sift Science" was redacted 31 times). Initials and titles with a full stop ("J. Smith", "Dr. Banerjee") stay in the name.
+- The judge is also asked before a phrase joins a person by a shared word.
 - `Redactor(judge="strands")` asks Strands Decider about uncertain names. A detected phrase it calls a regulator, institution, provider, or currency at 0.5 or above stays readable ("Goldman Sachs"), and a leftover phrase it calls a person at 0.8 or above is redacted. Off by default.
 - A phrase led by "The", "Our", or "Your" isn't taken for a person ("The BSA Officer" under a sign-off, "Our Compliance Team"). Before, the line after "Sincerely," was redacted as [PERSON] whatever it said.
 
