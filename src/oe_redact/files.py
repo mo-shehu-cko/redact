@@ -16,6 +16,7 @@ import email
 import io
 import logging
 import os
+import posixpath
 import re
 import shutil
 import stat
@@ -86,9 +87,15 @@ class Document:
 
 def read(path: Path) -> Document:
     suffix = path.suffix.lower()
+    try:
+        mode = path.stat().st_mode
+    except OSError as exc:
+        return Document(path.name, suffix.lstrip("."), skipped=f"couldn't be read ({type(exc).__name__})")
+    if not stat.S_ISREG(mode):  # a FIFO, a device, or a folder blocks or fails on open, whatever its name
+        return Document(path.name, suffix.lstrip(".") or "file", skipped="not a regular file")
     known = SHEET_SUFFIXES | TEXT_SUFFIXES | ZIP_SUFFIXES | IMAGE_SUFFIXES | {".pdf", ".eml", ".docx"}
     # a file with no extension is opened only when it's small, to see whether it's plain text
-    sniff = not suffix and _size(path) <= TEXT_SNIFF_MAX_BYTES
+    sniff = not suffix and path.stat().st_size <= TEXT_SNIFF_MAX_BYTES
     if suffix not in known and not sniff:
         # skipped before it's opened, so a large image or video is never read into memory
         return Document(path.name, suffix.lstrip(".") or "file", skipped="no text reader for this kind of file")
@@ -132,39 +139,72 @@ def read_bytes(name: str, data: bytes, _depth: int = 0, _budget: _ZipBudget | No
         if suffix in IMAGE_SUFFIXES:
             return _image(name, data, _budget)
         if not suffix and _plain_text(data):
-            return Document(name, "text", [Segment("text", _text(data).removeprefix("\ufeff"))])
+            return Document(name, "text", [Segment("text", _text(data))])
     except ImportError:  # a reader missing from the install fails the run, never reads as a skipped file
         raise
+    except NotText:
+        return Document(name, "text", skipped="not text in an encoding the redactor reads")
     except Exception as exc:  # a broken file is a skip with its reason, never a crash in the middle of a case
         return Document(name, suffix.lstrip("."), skipped=f"couldn't be read ({type(exc).__name__})")
     return Document(name, suffix.lstrip(".") or "file", skipped="no text reader for this kind of file")
 
 
-def _size(path: Path) -> int:
-    """A regular file's size; anything else (a FIFO, a device, a folder) counts as too big to open."""
-    try:
-        st = path.stat()
-    except OSError:
-        return TEXT_SNIFF_MAX_BYTES + 1
-    return st.st_size if stat.S_ISREG(st.st_mode) else TEXT_SNIFF_MAX_BYTES + 1
-
-
 def _plain_text(data: bytes) -> bool:
-    """Whether a file with no extension is plain text: small, valid UTF-8, and no control bytes but tab and line
-    breaks (a JSON stub, a note). A binary file fails on the first odd byte."""
+    """Whether a file with no extension is plain text: small, in an encoding `_decode` reads, and no control
+    characters but tab and line breaks (a JSON stub, a note). A binary file fails on the first odd byte."""
     if not data or len(data) > TEXT_SNIFF_MAX_BYTES:
         return False
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        return False
-    return not any((ord(c) < 32 and c not in "\t\n\r") or 0x7F <= ord(c) <= 0x9F for c in text)
+    text = _decode(data)
+    return text is not None and not any((ord(c) < 32 and c not in "\t\n\r") or 0x7F <= ord(c) <= 0x9F for c in text)
+
+
+_BOMS = (
+    (b"\x00\x00\xfe\xff", "utf-32"),
+    (b"\xff\xfe\x00\x00", "utf-32"),
+    (b"\xef\xbb\xbf", "utf-8-sig"),
+    (b"\xfe\xff", "utf-16"),
+    (b"\xff\xfe", "utf-16"),
+)
+
+
+def _decode(data: bytes) -> str | None:
+    """Bytes as text, without its byte order mark: UTF-32 or UTF-16 by the mark, or by NUL bytes in every other
+    place when it has none; else UTF-8; else Windows-1252, which Excel and Notepad save. None when it's none of
+    those: a replaced byte could be half a name."""
+    for bom, codec in _BOMS:
+        if data.startswith(bom):
+            try:
+                return data.decode(codec)
+            except UnicodeDecodeError:
+                return None
+    if b"\x00" in data:
+        if len(data) % 2:
+            return None
+        even, odd = data[0::2], data[1::2]
+        codec = "utf-16-le" if odd.count(0) > len(odd) / 2 > even.count(0) else None
+        codec = codec or ("utf-16-be" if even.count(0) > len(even) / 2 > odd.count(0) else None)
+        try:
+            return data.decode(codec) if codec else None
+        except UnicodeDecodeError:
+            return None
+    for codec in ("utf-8", "cp1252"):
+        try:
+            return data.decode(codec)
+        except UnicodeDecodeError:
+            pass
+    return None
+
+
+class NotText(ValueError):
+    """Bytes in no encoding the redactor reads."""
 
 
 def _text(data: bytes) -> str:
-    """Bytes as UTF-8 text, with a bad byte replaced and every line ending made "\n", as `Path.read_text` gives on a
-    Mac."""
-    return data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    """Bytes as text (`_decode`), with every line ending made "\n", as `Path.read_text` gives on a Mac."""
+    text = _decode(data)
+    if text is None:
+        raise NotText("not text in an encoding the redactor reads")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _zip(name: str, data: bytes, depth: int, budget: _ZipBudget) -> Document:
@@ -176,9 +216,16 @@ def _zip(name: str, data: bytes, depth: int, budget: _ZipBudget) -> Document:
         doc.skipped = "a zip inside a zip inside a zip, which isn't opened"
         return doc
     with zipfile.ZipFile(io.BytesIO(data)) as z:
-        members = [m for m in z.infolist() if not m.is_dir() and not _hidden(m.filename)]
-        for info in members:
-            path = info.filename
+        members = []
+        for m in z.infolist():
+            if m.is_dir():
+                continue
+            path = _member_path(m.filename)
+            if _hidden(path):
+                doc.skipped_parts.append((path or m.filename, "a hidden or macOS copy file, not opened"))
+            else:
+                members.append((path, m))
+        for path, info in members:
             if budget.files <= 0:
                 doc.skipped_parts.append((path, f"more than {ZIP_MAX_FILES} files in the zip"))
                 continue
@@ -213,9 +260,17 @@ def _zip(name: str, data: bytes, depth: int, budget: _ZipBudget) -> Document:
     return doc
 
 
+def _member_path(name: str) -> str:
+    """A zip member's path with "." and ".." resolved and no leading "/" or "../", so "a/../.env" is ".env"."""
+    path = posixpath.normpath(name.replace("\\", "/")).lstrip("/")
+    while path.startswith("../"):
+        path = path[3:]
+    return "" if path in (".", "..") else path
+
+
 def _hidden(path: str) -> bool:
     """macOS's __MACOSX folder and dot files: copies of resource forks, never the case's files."""
-    return any(part.startswith(".") or part == "__MACOSX" for part in path.split("/"))
+    return not path or any(part.startswith(".") or part == "__MACOSX" for part in path.split("/"))
 
 
 def _sheet_cells(data: bytes, dates: bool) -> list[tuple[str, list[tuple[str, object, str]], bool]]:

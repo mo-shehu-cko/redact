@@ -2,6 +2,7 @@
 
 ## 7 Dec 2026
 
+- Text files in UTF-16 or UTF-32 (by the byte order mark, or NUL bytes when there's none) and in Windows-1252 are read, never with a replaced byte; text in none of those is skipped with its reason. A zip member's path has "." and ".." resolved before the hidden-file check, and every hidden or macOS copy file is listed in the skipped parts. A FIFO, device, or folder is skipped as "not a regular file" whatever its name, before it's opened.
 - A name the model tags as a person before an organisation word is a body only when the words before it are places, bodies, team, or company words: "Rose Council" hides Rose, "London Council" stays.
 - A role the model tags as a person stays when an article leads it ("The BSA Officer", "Your Account Manager"). A name is never matched across a tab, so a row keeps its cells ("[PERSON-1]\t[PERSON-1]").
 - A name the model tags as a person that ends in an organisation word ("Kemi Okafor FIU", "Ada Agency") is a person beside a body: the name is hidden and the word stays. It's a body only when the words before it are no one's name ("Italian FIU", "Payments Team").

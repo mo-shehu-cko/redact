@@ -99,8 +99,9 @@ def test_read_bytes_gives_what_read_gives_for_every_kind(folder):
 
 
 def test_text_reads_as_read_text_does(folder):
-    for name in ("note.txt", "bad.txt"):
-        assert files.read(folder / name).segments[0].text == (folder / name).read_text(errors="replace")
+    assert files.read(folder / "note.txt").segments[0].text == (folder / "note.txt").read_text()
+    # not UTF-8: read as Windows-1252, never with a replaced byte
+    assert files.read(folder / "bad.txt").segments[0].text == "Café Larkspur\n"
 
 
 def test_a_number_too_large_for_a_date_is_read_as_the_number(folder):
@@ -202,7 +203,8 @@ def test_a_file_that_cant_be_opened_is_skipped_with_its_reason(tmp_path):
     (tmp_path / "folder.pdf").mkdir()
     try:
         assert files.read(locked).skipped == "couldn't be read (PermissionError)"
-        assert files.read(tmp_path / "folder.pdf").skipped == "couldn't be read (IsADirectoryError)"
+        assert files.read(tmp_path / "folder.pdf").skipped == "not a regular file"
+        assert files.read(tmp_path / "missing.txt").skipped == "couldn't be read (FileNotFoundError)"
         assert files.read(locked).segments == []
     finally:
         locked.chmod(0o600)
@@ -210,6 +212,7 @@ def test_a_file_that_cant_be_opened_is_skipped_with_its_reason(tmp_path):
 
 def test_a_kind_with_no_reader_is_skipped_without_being_opened(tmp_path, monkeypatch):
     (tmp_path / "clip.mov").write_bytes(b"\x00" * 16)
+    (tmp_path / "noext").write_bytes(b"a" * (files.TEXT_SNIFF_MAX_BYTES + 1))
     opened = []
     monkeypatch.setattr(Path, "read_bytes", lambda self: opened.append(self.name) or b"")
     assert files.read(tmp_path / "clip.mov").skipped == "no text reader for this kind of file"
@@ -261,10 +264,29 @@ def test_a_zip_is_read_file_by_file(folder):
     assert dict(doc.skipped_parts) == {
         "clip.mov": "no text reader for this kind of file",
         "locked.txt": "encrypted",
+        "__MACOSX/._note.txt": "a hidden or macOS copy file, not opened",
+        ".DS_Store": "a hidden or macOS copy file, not opened",
     }
     assert files.read_bytes("bundle.zip", data).segments == doc.segments
     (folder / "bundle.zip").write_bytes(data)
     assert files.read(folder / "bundle.zip").segments == doc.segments
+
+
+def test_zip_paths_with_dots_are_resolved_and_every_dropped_file_is_listed():
+    from oe_redact import files
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("a/../.env", "Kemi Arvelo")
+        z.writestr("./b/../note.txt", "Ada Okoro")
+        z.writestr("../../up.txt", "Tunde Bello")
+        z.writestr("__MACOSX/._note.txt", "x")
+    doc = files.read_bytes("case.zip", buf.getvalue())
+    assert sorted(s.location.split()[0] for s in doc.segments) == ["note.txt", "up.txt"]
+    assert sorted(doc.skipped_parts) == [
+        (".env", "a hidden or macOS copy file, not opened"),
+        ("__MACOSX/._note.txt", "a hidden or macOS copy file, not opened"),
+    ]
 
 
 def test_a_zip_with_no_text_is_skipped_with_its_reason():
@@ -872,17 +894,61 @@ def test_a_file_with_no_extension_is_read_when_its_plain_text(tmp_path):
     (tmp_path / "blob").write_bytes(b"\x00\x01PK\x03\x04binary")
     assert files.read(tmp_path / "blob").skipped == "no text reader for this kind of file"
     (tmp_path / "latin").write_bytes("caf\xe9".encode("latin-1"))
-    assert files.read(tmp_path / "latin").skipped
+    assert files.read(tmp_path / "latin").segments[0].text == "café"
     (tmp_path / "big").write_text("a" * (files.TEXT_SNIFF_MAX_BYTES + 1))
     assert files.read(tmp_path / "big").skipped
     assert files.read_bytes("Attachment_2", b"Kemi Arvelo\n").segments[0].text == "Kemi Arvelo\n"
 
 
-def test_a_fifo_with_no_extension_is_never_opened(tmp_path):
+@pytest.mark.parametrize("name", ["pipe", "pipe.txt", "pipe.pdf"])
+def test_a_fifo_is_never_opened_whatever_its_name(tmp_path, name):
+    import threading
+
     from oe_redact import files
 
-    os.mkfifo(tmp_path / "pipe")
-    assert files.read(tmp_path / "pipe").skipped == "no text reader for this kind of file"
+    fifo = tmp_path / name
+    os.mkfifo(fifo)
+    got = []
+    t = threading.Thread(target=lambda: got.append(files.read(fifo)), daemon=True)
+    t.start()
+    t.join(5)
+    if t.is_alive():  # opened: write to the FIFO so the reader returns, then fail
+        with open(fifo, "w"):
+            pass
+        t.join(5)
+        pytest.fail("the FIFO was opened")
+    assert got[0].skipped == "not a regular file"
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        "\ufeffKemi Arvelo, café".encode("utf-16-le"),
+        "\ufeffKemi Arvelo, café".encode("utf-16-be"),
+        "Kemi Arvelo, café".encode("utf-16"),
+        "Kemi Arvelo, café".encode("utf-16-le"),
+        "Kemi Arvelo, café".encode("utf-16-be"),
+        "Kemi Arvelo, café".encode("utf-32"),
+        "Kemi Arvelo, café".encode("utf-8-sig"),
+        "Kemi Arvelo, café".encode("cp1252"),
+    ],
+)
+@pytest.mark.parametrize("name", ["note.txt", "note.csv", "note"])
+def test_text_is_read_in_utf16_utf32_and_windows_1252(name, data):
+    from oe_redact import files
+
+    doc = files.read_bytes(name, data)
+    assert [s.text for s in doc.segments] == ["Kemi Arvelo, café"] or name.endswith(".csv"), doc.skipped
+    assert "\ufffd" not in "".join(s.text for s in doc.segments)
+    if name.endswith(".csv"):
+        assert "Kemi Arvelo" in " ".join(s.text for s in doc.segments)
+
+
+def test_text_in_no_encoding_is_refused_never_half_read():
+    from oe_redact import files
+
+    doc = files.read_bytes("note.txt", b"Kemi \x81\x00Arvelo\x00\x00")
+    assert doc.skipped == "not text in an encoding the redactor reads" and not doc.segments
 
 
 def test_a_sniffed_text_file_loses_its_bom_and_control_bytes_fail_it():
