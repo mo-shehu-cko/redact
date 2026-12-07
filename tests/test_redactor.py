@@ -797,3 +797,19 @@ def test_a_tab_is_a_cell_edge_for_a_name_word_alone():
     case._run.person("name:grace price", ["Grace Price"])
     out = str(case.redact("Grace Price joined.\n\nSurname\tFirst name\nPrice\tGrace"))
     assert out == "[PERSON-1] joined.\n\nSurname\tFirst name\n[PERSON-1]\t[PERSON-1]"
+
+
+@pytest.mark.parametrize(
+    ("text", "span", "expected"),
+    [
+        ("Kemi Okafor FIU signed.", "Kemi Okafor FIU", "[PERSON-1] FIU signed."),
+        ("Ada FIU signed.", "Ada FIU", "[PERSON-1] FIU signed."),
+        ("Ada Agency signed.", "Ada Agency", "[PERSON-1] Agency signed."),
+        ("Italian FIU signed.", "Italian FIU", "Italian FIU signed."),
+        ("Payments Team signed.", "Payments Team", "Payments Team signed."),
+    ],
+)
+def test_a_person_span_ending_in_a_body_word(text, span, expected):
+    case = Redactor(name_model="off", vocabulary=common_words()).case()
+    case._model = _TagsPattern(re.escape(span))
+    assert str(case.redact(text)) == expected

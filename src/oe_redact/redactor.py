@@ -157,6 +157,15 @@ _TITLES = "mr|mrs|ms|dr|prof|st|jr|sr|jnr|snr|rev|hon|sra|srta|capt|col|gen|sgt|
 _SENTENCE_END_RE = re.compile(r"(?<![^\W\d_])(?!(?:" + _TITLES + r")\.)([^\W\d_]{2,})[.!?]\s+(?=[^\W\d_])", re.I)
 
 
+def _not_a_name_word(word, vocabulary):
+    """A word no one is named: a place, a public body, a team word, or an ordinary word that isn't also a first name
+    or surname."""
+    low = word.lower().strip(".,'’")
+    if low in COUNTRIES or low in CITIES or low in PUBLIC_BODIES or low in TEAM_WORDS or low in ORG_ENDINGS:
+        return True
+    return (engine_known(low) or low in vocabulary) and low not in name_words()
+
+
 def _split_at_sentence_ends(spans, text):
     """A person span that runs across the end of a sentence ("Kemi Zorbalek. Science ...") is two spans, so the
     word starting the next sentence isn't taken for part of the name. The later part is never a strong hit, so an
@@ -464,6 +473,14 @@ class CaseRedactor:
             # an article the model took into the name ("The Kemi Okafor case") isn't part of it
             while len(words) > 1 and words[0].lower() in ("the", "our", "your"):
                 words = words[1:]
+            # a person span ending in an organisation word ("Kemi Okafor FIU", "Ada Agency") is a person beside a body,
+            # unless the words before it are no one's name ("Italian FIU", "Payments Team")
+            if len(words) >= 2 and words[-1].lower().strip(".,") in ORG_ENDINGS:
+                rest = words[:-1]
+                if all(_not_a_name_word(w, vocabulary) for w in rest):
+                    run.why["model.skip.body_ending"] += 1
+                    continue
+                words = rest
             if not words:
                 continue
             whole = " ".join(words)

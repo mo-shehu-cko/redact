@@ -2,6 +2,7 @@
 
 ## 7 Dec 2026
 
+- A name the model tags as a person that ends in an organisation word ("Kemi Okafor FIU", "Ada Agency") is a person beside a body: the name is hidden and the word stays. It's a body only when the words before it are no one's name ("Italian FIU", "Payments Team").
 - A phrase led by "The", "Our", or "Your" is a role or body only when its other words are a role, a team, or a body ("The BSA Officer", "Our Compliance Team"); an article the model takes into a name is dropped from it, so "The Kemi Okafor case" hides the name. A tab is a cell edge for a name word alone, as a line edge is ("Price\tGrace").
 - A public body known by a short acronym ("PRA", "UN", "ICO") is kept only when written in capitals, and never when it's part of a longer name the model tags as a person: "Pra Okafor", "Kemi Un", and "PRA OKAFOR" are hidden whole, while "the PRA" stays.
 - More public bodies stay readable and are never a person: every regulator in Mo's Golden Set labels (TRACFIN, ACPR, OFSI, NACHA, MHRA, the Gambling Commission, Deutscher Reisesicherungsfonds, Unità di Informazione Finanziaria, Direction Générale du Trésor, and others), plus MGA, PRA, ICO, the Financial Ombudsman Service, EBA, and ECB (Mo, 7 Dec). A name ending in FIU is a body ("Italian FIU"). `oe_redact.PUBLIC_NAMES` (public bodies, card schemes, and Checkout) and `oe_redact.PUBLIC_ENDINGS` are exported for apps that keep their own phrase lists.
