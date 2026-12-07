@@ -990,6 +990,7 @@ class Run:
         self.private_terms = set()  # everything the read-back must not find
         self.cased_terms = set()  # names made of ordinary words: checked only as written
         self.part_terms = set()  # lone parts that are ordinary words: checked as written, mid-sentence
+        self.listed_part_terms = set()  # the same, of a listed person: checked as they were replaced
         user_keep = {k.lower() for k in keep}
         self.user_keep = user_keep
         self.keep = user_keep | DEFAULT_KEEP
@@ -1670,7 +1671,30 @@ def _ordinary(word) -> bool:
 
 
 # words that follow a word opening a question or a sentence when that word is a verb ("Will you sign?", "Mark it")
-_AFTER_A_VERB = r"you|we|i|it|they|he|she|this|that|there|be|not|me|us|them"
+_AFTER_A_VERB = r"you|we|i|it|they|he|she|this|that|there|be|not|me|us|them|the|a|an|your|our|each|all|every|any"
+# a month that is also a listed first name ("May", "June") is the month after these words or before a number
+_MONTH_NAMES = {"april", "may", "june", "july", "august", "march"}
+_BEFORE_A_MONTH = (
+    "in",
+    "on",
+    "by",
+    "of",
+    "since",
+    "until",
+    "till",
+    "from",
+    "during",
+    "before",
+    "after",
+    "last",
+    "next",
+    "early",
+    "late",
+    "mid",
+    "this",
+    "end",
+    "to",
+)
 
 
 def _cased_regex(term, mid_sentence=False, verb_start=False):
@@ -1682,7 +1706,12 @@ def _cased_regex(term, mid_sentence=False, verb_start=False):
     if mid_sentence:
         rx = r"(?<!^)(?<![.!?;:] )(?<![.!?;:]  )(?<!\n)(?:" + rx + ")"
     elif verb_start:
-        rx = r"(?!" + start + r"(?:" + rx + r")[ \t]+(?:" + _AFTER_A_VERB + r")\b)(?:" + rx + ")"
+        # a verb before a pronoun or determiner ("Will you", "Mark the box") or before another name ("Will Mark sign?")
+        after = r"[ \t]+(?:(?:" + _AFTER_A_VERB + r")\b|[A-Z\[])"
+        rx = r"(?!" + start + r"(?:" + rx + r")" + after + r")(?:" + rx + ")"
+        if term.lower() in _MONTH_NAMES:
+            before = "".join(rf"(?<!\b{w} )(?<!\b{w.capitalize()} )" for w in _BEFORE_A_MONTH)
+            rx = before + r"(?:" + rx + r")(?![ \t]*\d)"
     return re.compile(rx, re.M if (mid_sentence or verb_start) else 0)
 
 
@@ -1950,7 +1979,8 @@ def redact_text(text, run):
             listed = run.made_by.get(tok) == "listed"
             for part in parts + [ascii_fold(p) for p in parts if ascii_fold(p) != p]:
                 low = part.lower().strip(".")
-                if len(low) < 3 or low in COMMON_TITLE_WORDS or low in run.keep or low in CITIES or low in COUNTRIES:
+                title_word = low in COMMON_TITLE_WORDS and not (listed and low in _MONTH_NAMES)
+                if len(low) < 3 or title_word or low in run.keep or low in CITIES or low in COUNTRIES:
                     continue
                 # never alone: a company or team word ("Group", "Services", "Compliance"), or an ordinary word of a
                 # name made only of ordinary words ("Due" of "Customer Due Diligence", "Price" of "Grace Price") unless
@@ -1975,7 +2005,7 @@ def redact_text(text, run):
             # as in "Price list attached"; a listed person's goes there too ("Grace approved it")
             listed = run.made_by.get(tok) == "listed"
             text = sub_count(_cased_regex(term, mid_sentence=not listed, verb_start=listed), tok, text, run, "person")
-            run.part_terms.add(term)
+            (run.listed_part_terms if listed else run.part_terms).add(term)
         else:
             text = sub_count(_cased_regex(term) if cased else name_regex(term), tok, text, run, "person")
             (run.cased_terms if cased else run.private_terms).add(term)
@@ -2130,6 +2160,9 @@ def read_back(text, run):
             problems["known_name_or_address"] += 1
     for term in run.part_terms:
         if term.lower() not in run.keep and _cased_regex(term, mid_sentence=True).search(text):
+            problems["known_name_or_address"] += 1
+    for term in run.listed_part_terms:
+        if term.lower() not in run.keep and _cased_regex(term, verb_start=True).search(text):
             problems["known_name_or_address"] += 1
     return problems
 

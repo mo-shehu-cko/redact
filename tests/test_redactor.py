@@ -653,3 +653,19 @@ def test_a_title_with_a_full_stop_doesnt_split_a_name(title):
     case._model = _TagsPattern(re.escape(f"{title} Okonkwo Adebayo"))
     out = str(case.redact(f"Signed by {title} Okonkwo Adebayo today."))
     assert "[PERSON-2]" not in out and "Okonkwo" not in out
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("May signed.", "[PERSON-2] signed."),
+        ("Ask May.", "Ask [PERSON-2]."),
+        ("In May we sign. Due by May 3.", "In May we sign. Due by May 3."),
+        ("Mark the box.", "Mark the box."),
+        ("Will Mark sign?", "Will [PERSON-3] sign?"),
+        ("Mark approved it.", "[PERSON-3] approved it."),
+    ],
+)
+def test_listed_first_names_that_are_words(text, expected):
+    case = Redactor(name_model="off").case(people="Will Hunter\nMay Baker\nMark Rose")
+    assert str(case.redact(text)) == expected
