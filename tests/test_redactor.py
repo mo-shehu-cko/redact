@@ -708,3 +708,16 @@ def test_a_name_word_alone_on_its_line_is_hidden():
     case._run.person("name:grace price", ["Grace Price"])  # as a detector finds one
     out = str(case.redact("Grace Price joined. Price list attached.\n\nPrice\n\nThe policy is reviewed yearly."))
     assert out == "[PERSON-1] joined. Price list attached.\n\n[PERSON-1]\n\nThe policy is reviewed yearly."
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Grace Kemi Okafor signed.", "[PERSON-1] signed."),
+        ("Grace Kemi Adaeze Okafor signed.", "[PERSON-1] signed."),
+        ("Grace and Okafor signed.", "[PERSON-1] and [PERSON-1] signed."),
+    ],
+)
+def test_a_middle_name_between_parts_of_a_person_joins_them(text, expected):
+    case = Redactor(name_model="off").case(people="Grace Okafor")
+    assert str(case.redact(text)) == expected

@@ -2061,6 +2061,28 @@ def redact_text(text, run):
     if not listed_done:
         for word in run.listed_words:
             run.cased_terms.add(word)  # the read-back still checks for it if the passes ran out first
+    return _join_middle_names(text, run)
+
+
+# one or two capitalised words between two copies of one person's token are that person's middle names
+_MIDDLE_NAME_RE = re.compile(
+    r"(\[(?:PERSON|EXTERNAL|CHECKOUT)-\d+\])[ \t]+((?:[A-Z][^\W\d_]*(?:[-'’][^\W\d_]+)*[ \t]+){1,2})\1"
+)
+
+
+def _join_middle_names(text, run):
+    """ "Grace Kemi Okafor" with "Grace Okafor" known: "[PERSON-1] Kemi [PERSON-1]" becomes "[PERSON-1]"."""
+
+    def join(m):
+        for w in m.group(2).split():
+            run.private_terms.add(w)
+            run.person_names.setdefault(m.group(1), set()).add(w)
+        run.trace.append(("person", m.group(2).strip(), m.group(1)))
+        return m.group(1)
+
+    prev = None
+    while prev != text:
+        prev, text = text, _MIDDLE_NAME_RE.sub(join, text)
     return text
 
 

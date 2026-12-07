@@ -2,6 +2,7 @@
 
 ## 7 Dec 2026
 
+- One or two capitalised words between two parts of one person's name are their middle names and go with them as one token ("Grace Kemi Okafor" with "Grace Okafor" known gave "[PERSON-1] Kemi [PERSON-1]").
 - A word of a person's name that is also an ordinary word ("Price" of "Grace Price") is hidden when it stands alone on its line, as in a heading, a table cell, or a signature. Before, a line start counted as a sentence start, so it stayed readable there and the read-back didn't flag it. A word opening a sentence of other words ("Price list attached") still stays.
 - A listed person's first name that is also a month ("May", "June") is replaced, except after a date word ("in", "by", "since") or before a number. A listed first name at the start of a sentence before an article or determiner ("Mark the box") or, for a modal such as "Will" or "May", before another name ("Will Mark sign?") reads as a verb and stays. Before an initial or another part of a name it is still the name ("Grace O.", "May B.", "Mark Hunter").
 - A listed person's surname that is also a word ("Hunter" of "Will Hunter") is replaced on its own too. Their first name at the start of a sentence stays when a pronoun, "be", or "not" follows, as a verb ("Will you sign?"). More titles with a full stop stay in a name ("Rev.", "Hon.", "Capt.", "Mme.", "Jnr.").
