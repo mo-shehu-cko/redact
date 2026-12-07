@@ -1,5 +1,9 @@
 # Changelog
 
+## 7 Dec 2026
+
+- A phrase led by "The", "Our", or "Your" isn't taken for a person ("The BSA Officer" under a sign-off, "Our Compliance Team"). Before, the line after "Sincerely," was redacted as [PERSON] whatever it said.
+
 ## 4 Dec 2026
 
 - A name the model tags as an organisation is still redacted. An organisation right after a person ("Kemi" then "Arvelo") joins that name. One of two to four capitalised words, none of them ordinary, company, team, place, legal, or kept words, and with no legal ending after it, is taken for a person ("Kemi Arvelo is the MLRO", which was left readable before). Organisations named with an ordinary or company word ("Northwind Traders", "Fabrikam Bank") still read as they are.

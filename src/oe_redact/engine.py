@@ -1573,6 +1573,10 @@ def not_person(value, keep=()):
     low = " ".join(words)
     if low in COUNTRIES or low in CITIES or all(w in TEAM_WORDS for w in words):
         return True
+    # a phrase led by an article or "our" names a role or a body ("The BSA Officer", "Our Compliance Team"), not a
+    # person, wherever it turns up (a sign-off line, a label, a cue)
+    if len(words) >= 2 and words[0] in ("the", "our", "your"):
+        return True
     if len(words) >= 2 and (words[-1] in ORG_ENDINGS or words[0] in keep):
         return True
     # a public body, or a name made only of public bodies ("FinCEN", "HMT/OFSI"), whichever rule found it; a

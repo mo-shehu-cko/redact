@@ -333,6 +333,15 @@ def test_a_name_after_a_sign_off_on_the_same_line_is_a_person(text, expected):
 
 
 @pytest.mark.parametrize(
+    "text",
+    ["Sincerely,\nThe BSA Officer", "Kind regards,\nOur Compliance Team", "Kind regards,\nThe Zorbalek Desk"],
+)
+def test_a_role_or_body_led_by_an_article_after_a_sign_off_stays(text):
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text))
+    assert out == text
+
+
+@pytest.mark.parametrize(
     ("text", "expected"),
     [
         (
