@@ -717,6 +717,7 @@ def test_a_name_word_alone_on_its_line_is_hidden():
         ("Grace Kemi Adaeze Okafor signed.", "[PERSON-1] signed."),
         ("Grace Kemi Adaeze Ifeoma Okafor signed.", "[PERSON-1] signed."),
         ("Grace and Okafor signed.", "[PERSON-1] and [PERSON-1] signed."),
+        ("Okafor FCA PRA ICO Okafor.", "[PERSON-1] FCA PRA ICO [PERSON-1]."),
     ],
 )
 def test_a_middle_name_between_parts_of_a_person_joins_them(text, expected):

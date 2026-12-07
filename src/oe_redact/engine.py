@@ -2074,7 +2074,10 @@ def _join_middle_names(text, run):
     """ "Grace Kemi Okafor" with "Grace Okafor" known: "[PERSON-1] Kemi [PERSON-1]" becomes "[PERSON-1]"."""
 
     def join(m):
-        for w in m.group(2).split():
+        words = m.group(2).split()
+        if any(w.lower() in run.keep or w.lower() in PUBLIC_BODIES for w in words):
+            return m.group(0)  # a kept name or a public body between them ("Okafor FCA Okafor") stays
+        for w in words:
             run.private_terms.add(w)
             run.person_names.setdefault(m.group(1), set()).add(w)
         run.trace.append(("person", m.group(2).strip(), m.group(1)))
