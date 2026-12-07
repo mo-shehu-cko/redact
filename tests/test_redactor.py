@@ -701,3 +701,10 @@ def test_a_listed_first_name_before_another_name_is_hidden(text):
 def test_listed_first_names_that_are_verbs_hold(text, expected):
     case = Redactor(name_model="off").case(people="Will Hunter\nGrace Okafor\nMay Baker\nMark Rose")
     assert str(case.redact(text)) == expected
+
+
+def test_a_name_word_alone_on_its_line_is_hidden():
+    case = Redactor(name_model="off").case()
+    case._run.person("name:grace price", ["Grace Price"])  # as a detector finds one
+    out = str(case.redact("Grace Price joined. Price list attached.\n\nPrice\n\nThe policy is reviewed yearly."))
+    assert out == "[PERSON-1] joined. Price list attached.\n\n[PERSON-1]\n\nThe policy is reviewed yearly."

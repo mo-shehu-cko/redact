@@ -1708,7 +1708,10 @@ def _cased_regex(term, mid_sentence=False, verb_start=False, tok=None):
     rx = "|".join(name_regex(v).pattern.replace("(?i)", "") for v in sorted(variants, key=len, reverse=True))
     start = r"(?:^|(?<=[.!?;:] )|(?<=[.!?;:]  )|(?<=\n))"
     if mid_sentence:
-        rx = r"(?<!^)(?<![.!?;:] )(?<![.!?;:]  )(?<!\n)(?:" + rx + ")"
+        # mid-sentence, or alone on its line (a heading, a cell, a signature): only a word opening a sentence of
+        # other words ("Price list attached") stays
+        alone = r"(?:^|(?<=\n))[ \t]*(?:" + rx + r")(?=[ \t]*(?:\n|$))"
+        rx = r"(?<!^)(?<![.!?;:] )(?<![.!?;:]  )(?<!\n)(?:" + rx + ")|" + alone
     elif verb_start:
         # a verb before a pronoun or determiner ("Will you", "Mark the box") or before another name ("Will Mark sign?")
         after = r"[ \t]+(?:(?:" + _AFTER_A_VERB + r")\b"
