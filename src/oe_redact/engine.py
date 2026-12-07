@@ -149,8 +149,95 @@ PUBLIC_BODIES = {
     "unsc",
     "un security council",
     "united nations security council",
+    # Mo's Golden Set labels and the AML and scheme checks (Mo, 7 Dec): sanctions and treasury
+    "ofac",
+    "office of foreign assets control",
+    "office of foreign asset control",
+    "his majesty’s treasury",
+    "hm treasury",
+    "department of the treasury",
+    "us department of the treasury",
+    "u.s. department of the treasury",
+    "united states treasury",
+    "dgt",
+    "dg tresor",
+    "dg trésor",
+    "dg treasury",
+    "direction générale du trésor",
+    "direction generale du tresor",
+    "dfat",
+    # financial intelligence units and law enforcement
+    "fiu",
+    "italian fiu",
+    "uif",
+    "unità di informazione finanziaria",
+    "unita di informazione finanziaria",
+    "rcmp",
+    "fbi",
+    "federal bureau of investigation",
+    "canadian anti-fraud centre",
+    "assets recovery agency",
+    # financial, gambling and data regulators
+    "fca",
+    "pra",
+    "autorité de contrôle prudentiel et de résolution",
+    "autorite de controle prudentiel et de resolution",
+    "autorité des marchés financiers",
+    "autorite des marches financiers",
+    "l'autorité des marchés financiers",
+    "hmrc",
+    "hm revenue and customs",
+    "his majesty's revenue and customs",
+    "gambling commission",
+    "the gambling commission",
+    "mga",
+    "malta gaming authority",
+    "ico",
+    "information commissioner's office",
+    "office of the privacy commissioner",
+    "financial ombudsman service",
+    "eba",
+    "ecb",
+    "european central bank",
+    "cysec",
+    "dnb",
+    "cbi",
+    # standard setters and international bodies
+    "un",
+    "united nations",
+    "eu",
+    "european union",
+    "european commission",
+    "wolfsberg group",
+    "basel committee",
+    "organisation for economic co-operation and development",
+    "organisation for economic cooperation and development",
+    "nacha",
+    "pci security standards council",
+    "british bankers association",
+    "british bankers' association",
+    # travel and other sector bodies
+    "iata",
+    "atol",
+    "abta",
+    "apst",
+    "drsf",
+    "deutscher reisesicherungsfonds",
+    "mhra",
+    "house of commons",
 }
 DEFAULT_KEEP |= PUBLIC_BODIES
+# A public body's name can end in one of these: "Italian FIU", "Malta Gaming Authority"
+PUBLIC_ENDINGS = frozenset(
+    {"authority", "commission", "regulator", "ministry", "government", "council", "agency"} | {"treasury", "fiu"}
+)
+# Every name the AML and scheme checks need readable, for apps that keep their own phrase lists (PACT's
+# golden_phrases): the public bodies, the card schemes and payment networks, and Checkout itself
+PUBLIC_NAMES = frozenset(
+    PUBLIC_BODIES
+    | {"visa", "mastercard", "american express", "amex", "discover", "jcb", "unionpay", "swift", "sepa", "pci"}
+    | {"pci dss", "checkout", "checkout.com"}
+)
 
 OWN_DOMAINS = {"checkout.com"}
 # Tools, vendors and payments companies a merchant names in passing ("we screen with sumsub.com"). A bare mention stays
@@ -1569,6 +1656,7 @@ ORG_ENDINGS = {
     "authority",
     "commission",
     "agency",
+    "fiu",
     "university",
     "college",
     "school",

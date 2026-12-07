@@ -723,3 +723,32 @@ def test_a_name_word_alone_on_its_line_is_hidden():
 def test_a_middle_name_between_parts_of_a_person_joins_them(text, expected):
     case = Redactor(name_model="off").case(people="Grace Okafor")
     assert str(case.redact(text)) == expected
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Gambling Commission",
+        "TRACFIN",
+        "ACPR",
+        "OFSI",
+        "Deutscher Reisesicherungsfonds",
+        "Unità di Informazione Finanziaria",
+        "Direction Générale du Trésor",
+        "Malta Gaming Authority",
+        "Italian FIU",
+        "Financial Ombudsman Service",
+    ],
+)
+def test_a_public_body_is_never_a_person(body):
+    case = Redactor(name_model="off", vocabulary=common_words()).case()
+    case._model = _TagsPattern(re.escape(body))
+    assert str(case.redact(f"We report to {body} every month.")) == f"We report to {body} every month."
+
+
+def test_the_public_names_are_exported():
+    import oe_redact
+
+    assert {"gambling commission", "tracfin", "mga", "visa", "checkout.com"} <= oe_redact.PUBLIC_NAMES
+    assert not {"sec", "mas", "fos"} & oe_redact.PUBLIC_NAMES
+    assert "fiu" in oe_redact.PUBLIC_ENDINGS
