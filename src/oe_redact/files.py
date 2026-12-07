@@ -167,6 +167,9 @@ _BOMS = (
 )
 
 
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0e-\x1f\x7f-\x9f]")
+
+
 def _decode(data: bytes) -> str | None:
     """Bytes as text, without its byte order mark: UTF-32 or UTF-16 by the mark, or by NUL bytes in every other
     place when it has none; else UTF-8; else Windows-1252, which Excel and Notepad save. None when it's none of
@@ -184,9 +187,11 @@ def _decode(data: bytes) -> str | None:
         codec = "utf-16-le" if odd.count(0) > len(odd) / 2 > even.count(0) else None
         codec = codec or ("utf-16-be" if even.count(0) > len(even) / 2 > odd.count(0) else None)
         try:
-            return data.decode(codec) if codec else None
+            text = data.decode(codec) if codec else None
         except UnicodeDecodeError:
             return None
+        # a guess with no mark: binary with NULs in every other place decodes too, so control characters refuse it
+        return None if text is None or _CONTROL.search(text) else text
     for codec in ("utf-8", "cp1252"):
         try:
             return data.decode(codec)

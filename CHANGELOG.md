@@ -2,6 +2,7 @@
 
 ## 7 Dec 2026
 
+- UTF-16 read from NUL bytes alone, with no byte order mark, is refused when it decodes to control characters: binary with a NUL in every other place.
 - Text files in UTF-16 or UTF-32 (by the byte order mark, or NUL bytes when there's none) and in Windows-1252 are read, never with a replaced byte; text in none of those is skipped with its reason. A zip member's path has "." and ".." resolved before the hidden-file check, and every hidden or macOS copy file is listed in the skipped parts. A FIFO, device, or folder is skipped as "not a regular file" whatever its name, before it's opened.
 - A name the model tags as a person before an organisation word is a body only when the words before it are places, bodies, team, or company words: "Rose Council" hides Rose, "London Council" stays.
 - A role the model tags as a person stays when an article leads it ("The BSA Officer", "Your Account Manager"). A name is never matched across a tab, so a row keeps its cells ("[PERSON-1]\t[PERSON-1]").

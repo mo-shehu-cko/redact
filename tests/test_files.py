@@ -947,6 +947,9 @@ def test_text_is_read_in_utf16_utf32_and_windows_1252(name, data):
 def test_text_in_no_encoding_is_refused_never_half_read():
     from oe_redact import files
 
+    binary = bytes(b for i in range(200) for b in ((i * 37 + 11) % 256 or 1, 0))
+    assert files.read_bytes("blob.txt", binary).skipped == "not text in an encoding the redactor reads"
+
     doc = files.read_bytes("note.txt", b"Kemi \x81\x00Arvelo\x00\x00")
     assert doc.skipped == "not text in an encoding the redactor reads" and not doc.segments
 
