@@ -461,6 +461,9 @@ class CaseRedactor:
             # a kept word leaves the name, but a body's acronym inside a longer name is part of it ("PRA OKAFOR")
             many = len(words) > 1
             words = [w for w in words if not kept_word(w, run.keep) or (many and w.lower() in _ACRONYM_BODIES)]
+            # an article the model took into the name ("The Kemi Okafor case") isn't part of it
+            while len(words) > 1 and words[0].lower() in ("the", "our", "your"):
+                words = words[1:]
             if not words:
                 continue
             whole = " ".join(words)

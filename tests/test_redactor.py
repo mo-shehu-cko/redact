@@ -776,3 +776,24 @@ def test_a_body_acronym_in_title_case_after_a_cue_is_a_person(text):
 def test_a_body_acronym_in_capitals_stays():
     out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact("The PRA and the ICO wrote to us."))
     assert out == "The PRA and the ICO wrote to us."
+
+
+@pytest.mark.parametrize(
+    ("text", "span", "expected"),
+    [
+        ("THE KEMI OKAFOR CASE is open.", "THE KEMI OKAFOR", "THE [PERSON-1] CASE is open."),
+        ("Meet The Rock Okafor.", "The Rock Okafor", "Meet The [PERSON-1]."),
+        ("The Okafor family signed.", "The Okafor", "The [PERSON-1] family signed."),
+    ],
+)
+def test_an_article_the_model_takes_into_a_name_is_dropped(text, span, expected):
+    case = Redactor(name_model="off").case()
+    case._model = _TagsPattern(re.escape(span))
+    assert str(case.redact(text)) == expected
+
+
+def test_a_tab_is_a_cell_edge_for_a_name_word_alone():
+    case = Redactor(name_model="off").case()
+    case._run.person("name:grace price", ["Grace Price"])
+    out = str(case.redact("Grace Price joined.\n\nSurname\tFirst name\nPrice\tGrace"))
+    assert out == "[PERSON-1] joined.\n\nSurname\tFirst name\n[PERSON-1]\t[PERSON-1]"

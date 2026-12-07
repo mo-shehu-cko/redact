@@ -1710,6 +1710,41 @@ def _lone_word(value, vocabulary=frozenset()) -> bool:
     return low not in name_words() and (_ordinary(low) or low in vocabulary)
 
 
+_ROLE_WORDS = {
+    "officer",
+    "manager",
+    "director",
+    "head",
+    "lead",
+    "analyst",
+    "mlro",
+    "ceo",
+    "cfo",
+    "coo",
+    "cto",
+    "cco",
+    "owner",
+    "founder",
+    "secretary",
+    "chair",
+    "chairman",
+    "president",
+    "partner",
+    "staff",
+    "management",
+    "signatory",
+    "administrator",
+    "controller",
+    "reporting",
+    "nominated",
+    "money",
+    "laundering",
+    "chief",
+    "deputy",
+    "senior",
+}
+
+
 def not_person(value, keep=()):
     """True for a phrase that names a team, a place or a kept company: "Payments Team", "Compliance",
     "United Kingdom", "Lagos State", "Amazon Web Services", "Visa Direct"."""
@@ -1721,10 +1756,13 @@ def not_person(value, keep=()):
     low = " ".join(words)
     if low in COUNTRIES or low in CITIES or all(w in TEAM_WORDS for w in words):
         return True
-    # a phrase led by an article or "our" names a role or a body ("The BSA Officer", "Our Compliance Team"), not a
-    # person, wherever it turns up (a sign-off line, a label, a cue)
+    # a phrase led by an article or "our" whose other words are a role, a team or a body ("The BSA Officer", "Our
+    # Compliance Team") isn't a person, wherever it turns up; "The Kemi Okafor case" still is
     if len(words) >= 2 and words[0] in ("the", "our", "your"):
-        return True
+        rest = words[1:]
+        role = TEAM_WORDS | ORG_ENDINGS | PUBLIC_BODIES | _ROLE_WORDS
+        if all(w in role for w in rest) or JOB_TITLE_RE.fullmatch(" ".join(rest)):
+            return True
     if len(words) >= 2 and (words[-1] in ORG_ENDINGS or (words[0] in keep and words[0] not in _ACRONYM_BODIES)):
         return True
     # a public body, or a name made only of public bodies ("FinCEN", "HMT/OFSI"), whichever rule found it; a
@@ -1816,7 +1854,7 @@ def _cased_regex(term, mid_sentence=False, verb_start=False, tok=None):
     if mid_sentence:
         # mid-sentence, or alone on its line (a heading, a cell, a signature): only a word opening a sentence of
         # other words ("Price list attached") stays
-        alone = r"(?:^|(?<=\n))[ \t]*(?:" + rx + r")(?=[ \t]*(?:\n|$))"
+        alone = r"(?:^|(?<=\n)|(?<=\t))[ \t]*(?:" + rx + r")(?=[ \t]*(?:\n|\t|$))"
         rx = r"(?<!^)(?<![.!?;:] )(?<![.!?;:]  )(?<!\n)(?:" + rx + ")|" + alone
     elif verb_start:
         # a verb before a pronoun or determiner ("Will you", "Mark the box") or before another name ("Will Mark sign?")
