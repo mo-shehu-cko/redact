@@ -715,6 +715,7 @@ def test_a_name_word_alone_on_its_line_is_hidden():
     [
         ("Grace Kemi Okafor signed.", "[PERSON-1] signed."),
         ("Grace Kemi Adaeze Okafor signed.", "[PERSON-1] signed."),
+        ("Grace Kemi Adaeze Ifeoma Okafor signed.", "[PERSON-1] signed."),
         ("Grace and Okafor signed.", "[PERSON-1] and [PERSON-1] signed."),
     ],
 )

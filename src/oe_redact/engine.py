@@ -2064,9 +2064,9 @@ def redact_text(text, run):
     return _join_middle_names(text, run)
 
 
-# one or two capitalised words between two copies of one person's token are that person's middle names
+# one to three capitalised words between two copies of one person's token are that person's middle names
 _MIDDLE_NAME_RE = re.compile(
-    r"(\[(?:PERSON|EXTERNAL|CHECKOUT)-\d+\])[ \t]+((?:[A-Z][^\W\d_]*(?:[-'’][^\W\d_]+)*[ \t]+){1,2})\1"
+    r"(\[(?:PERSON|EXTERNAL|CHECKOUT)-\d+\])[ \t]+((?:[A-Z][^\W\d_]*(?:[-'’][^\W\d_]+)*[ \t]+){1,3})\1"
 )
 
 
