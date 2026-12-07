@@ -807,6 +807,9 @@ def test_a_tab_is_a_cell_edge_for_a_name_word_alone():
         ("Ada Agency signed.", "Ada Agency", "[PERSON-1] Agency signed."),
         ("Italian FIU signed.", "Italian FIU", "Italian FIU signed."),
         ("Payments Team signed.", "Payments Team", "Payments Team signed."),
+        ("Rose Council wrote.", "Rose Council", "[PERSON-1] Council wrote."),
+        ("Baker Agency wrote.", "Baker Agency", "[PERSON-1] Agency wrote."),
+        ("London Council wrote.", "London Council", "London Council wrote."),
     ],
 )
 def test_a_person_span_ending_in_a_body_word(text, span, expected):

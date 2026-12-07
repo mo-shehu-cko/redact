@@ -159,12 +159,12 @@ _SENTENCE_END_RE = re.compile(r"(?<![^\W\d_])(?!(?:" + _TITLES + r")\.)([^\W\d_]
 
 
 def _not_a_name_word(word, vocabulary):
-    """A word no one is named: a place, a public body, a team word, or an ordinary word that isn't also a first name
-    or surname."""
+    """A word no one is named, before a body word in a span the model called a person: a place, a public body, a team,
+    company or organisation word. An ordinary word isn't enough: "Rose", "Hunter" and "Baker" are names too."""
     low = word.lower().strip(".,'’")
     if low in COUNTRIES or low in CITIES or low in PUBLIC_BODIES or low in TEAM_WORDS or low in ORG_ENDINGS:
         return True
-    return (engine_known(low) or low in vocabulary) and low not in name_words()
+    return low in GENERIC_COMPANY_WORDS
 
 
 def _split_at_sentence_ends(spans, text):
