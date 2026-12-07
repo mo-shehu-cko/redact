@@ -45,6 +45,7 @@ from oe_redact.engine import (
     residual_candidates,
 )
 from oe_redact.engine import known_word as engine_known
+from oe_redact.judge import PERSON_AT, make_judge
 
 
 def _name_like(word: str, keep, vocabulary, ordinary_ok: bool = False) -> bool:
@@ -278,11 +279,13 @@ class Redactor:
         places: bool = False,
         name_model: str = "required",
         vocabulary: frozenset[str] | None = None,
+        judge=None,
     ):
         if name_model not in ("required", "off"):
             raise ValueError(f"name_model is required or off, not {name_model!r}")
         self.names, self.keep, self.strict, self.global_index = names, keep, strict, global_index
         self.places, self.name_model, self.vocabulary = places, name_model, vocabulary
+        self.judge = make_judge(judge)  # one judge for every case, so its model loads once
 
     def case(self, *, merchant: str = "", people: str = "") -> CaseRedactor:
         """A fresh token map for one case, on these shared settings. `merchant` is the case's own merchant, as the
@@ -297,6 +300,7 @@ class Redactor:
             places=self.places,
             name_model=self.name_model,
             vocabulary=self.vocabulary,
+            judge=self.judge,
         )
 
 
@@ -313,6 +317,7 @@ class CaseRedactor:
         places: bool = False,
         name_model: str = "off",
         vocabulary: frozenset[str] | None = None,
+        judge=None,
     ):
         """`names`: one per line; a plain line is a person and `merchant: Name` a company. `keep`: phrases to leave
         alone. `global_index`: a `NameIndex` of every known merchant, from `oe_redact.names`, or None."""
@@ -321,6 +326,7 @@ class CaseRedactor:
             self._run.person("name:" + n.lower(), [n], explicit=True)
         self._run.pending_people = []
         self._run.vocabulary = vocabulary or frozenset()
+        self._run.judge = make_judge(judge)
         self.strict = strict
         self.vocabulary = vocabulary
         self._model = None
@@ -340,6 +346,7 @@ class CaseRedactor:
         self._read.add(key)
         # placeholders from an earlier redaction, such as [PERSON] or [MERCHANT], are blanked so no layer reads them
         text = TOKEN_RE.sub(lambda m: " " * len(m.group(0)), text)
+        run.context = text
         for m in SPACED_LETTERS_RE.finditer(text):
             for piece in re.split(r" {2,}", m.group(0)):
                 word = piece.replace(" ", "")
@@ -454,6 +461,24 @@ class CaseRedactor:
             finally:
                 run.rule = "pattern"
 
+    def _judge_leftovers(self, text: str, output: str) -> str:
+        """Name-like phrases no rule explained, put to the judge: one it calls a person at `PERSON_AT` or above is
+        redacted as one, and the text is redacted again."""
+        run = self._run
+        if run.judge is None:
+            return output
+        run.context = text
+        added = False
+        for phrase in residual_candidates(output, run):
+            verdict = run.ask_judge(phrase)
+            if verdict and verdict[0] == "person" and verdict[1] >= PERSON_AT:
+                run.rule = "judge"
+                try:
+                    added = bool(run.person("name:" + phrase.lower(), [phrase], strong=True)) or added
+                finally:
+                    run.rule = "pattern"
+        return redact_text(text, run) if added else output
+
     def prepare(self, texts) -> None:
         """Read every text of a case before any is redacted, so a name spotted in one document (an MLRO field) is
         also replaced where another document mentions it first and less clearly ("ask kemi to resend")."""
@@ -494,7 +519,7 @@ class CaseRedactor:
         text = normalise(text)
         self._detect(text)
         run.harvest(text)
-        output = redact_text(text, run)
+        output = self._judge_leftovers(text, redact_text(text, run))
         problems = read_back(output, run)
         if problems:
             raise RedactionRefused(source, dict(problems))
@@ -513,7 +538,7 @@ class CaseRedactor:
         self._detect(text)
         run.harvest(text)
         start = len(run.trace)
-        output = redact_text(text, run)
+        output = self._judge_leftovers(text, redact_text(text, run))
         candidates = residual_candidates(output, run)
         return Result(
             output=output,

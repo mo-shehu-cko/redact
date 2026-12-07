@@ -2,6 +2,7 @@
 
 ## 7 Dec 2026
 
+- `Redactor(judge="strands")` asks Strands Decider about uncertain names. A detected phrase it calls a regulator, institution, provider, or currency at 0.5 or above stays readable ("Goldman Sachs"), and a leftover phrase it calls a person at 0.8 or above is redacted. Off by default.
 - A phrase led by "The", "Our", or "Your" isn't taken for a person ("The BSA Officer" under a sign-off, "Our Compliance Team"). Before, the line after "Sincerely," was redacted as [PERSON] whatever it said.
 
 ## 4 Dec 2026

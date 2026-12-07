@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
+from oe_redact.judge import KEEP_AT, KEEP_TYPES
 from oe_redact.names import NameIndex, _legal_free, variants
 
 DATA = Path(__file__).resolve().parent / "data"
@@ -998,6 +999,10 @@ class Run:
         self.vocabulary: frozenset[str] = frozenset()
         # names a weak layer registered (an unexplained capitalised phrase): their ordinary words never go alone
         self.weak_names: set[str] = set()
+        # a second opinion on detected people (`oe_redact.judge`), the text being read for it, and its answers
+        self.judge = None
+        self.context = ""
+        self.verdicts: dict[str, tuple[str, float] | None] = {}
         for n in extra_names:
             if n.lower().startswith("merchant:"):
                 self.add_merchant(n.split(":", 1)[1].strip(), explicit=True)
@@ -1107,6 +1112,11 @@ class Run:
             existing = self.find_existing(key[5:])
             if existing:
                 self.people[key] = existing
+        if key not in self.people and key.startswith("name:") and not explicit and self.judge is not None:
+            verdict = self.ask_judge(names[0] if names and names[0] else key[5:])
+            if verdict and verdict[0] in KEEP_TYPES and verdict[1] >= KEEP_AT:
+                self.why[f"judge.keep.{verdict[0]}"] += 1
+                return None
         if key not in self.people:
             if domain in OWN_DOMAINS:
                 self.n_checkout += 1
@@ -1127,6 +1137,20 @@ class Run:
                 self.person_names[tok].add(n)
                 (self.cased_terms if plain_name(n) else self.private_terms).add(n)
         return tok
+
+    def ask_judge(self, phrase):
+        """The judge's (type, confidence) for a phrase, asked once a case, in the text being read now. A judge that
+        fails is switched off for the case, so the rules decide alone, as with no judge."""
+        low = phrase.lower()
+        if low not in self.verdicts:
+            try:
+                self.verdicts[low] = self.judge(phrase, self.context)
+                self.why["judge.asked"] += 1
+            except Exception:
+                self.verdicts[low] = None
+                self.why["judge.failed"] += 1
+                self.judge = None
+        return self.verdicts[low]
 
     def _merchant_named(self, names):
         """A detected phrase that names the merchant, not a person: its first word is one of the merchant's words
@@ -1183,6 +1207,7 @@ class Run:
         return tok
 
     def harvest(self, text):
+        self.context = text
         for m in DISPLAY_NAME_RE.finditer(text):
             name = m.group(1)
             addr = EMAIL_RE.search(text[m.start() : m.end() + 80])
