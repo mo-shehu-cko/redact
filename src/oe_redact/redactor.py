@@ -24,6 +24,7 @@ from pathlib import Path
 
 from oe_redact import tracing
 from oe_redact.engine import (
+    _ACRONYM_BODIES,
     CITIES,
     CITY_EXONYMS,
     COUNTRIES,
@@ -37,6 +38,7 @@ from oe_redact.engine import (
     Result,
     Run,
     ascii_fold,
+    kept_word,
     name_words,
     names_from_lines,
     normalise,
@@ -435,7 +437,7 @@ class CaseRedactor:
                 run.why["model.skip.public_body"] += 1
                 continue
             value = text[span.start : span.end].strip(" ,.;:()_/")
-            if len(value) < 2 or value.lower() in run.keep or re.fullmatch(r"(?:[A-Za-z]\.){2,}[A-Za-z]?\.?", value):
+            if len(value) < 2 or kept_word(value, run.keep) or re.fullmatch(r"(?:[A-Za-z]\.){2,}[A-Za-z]?\.?", value):
                 continue
             if span.kind != "person":
                 rest = re.sub(r"^[\d\s,.\-/]+", "", value).strip().lower()
@@ -456,7 +458,9 @@ class CaseRedactor:
                 # a particle inside the name stays in it, so the whole name is replaced ("Maria de Souza")
                 or (0 < k < len(found) - 1 and m.group(0) in _NAME_PARTICLES)
             ]
-            words = [w for w in words if w.lower() not in run.keep]
+            # a kept word leaves the name, but a body's acronym inside a longer name is part of it ("PRA OKAFOR")
+            many = len(words) > 1
+            words = [w for w in words if not kept_word(w, run.keep) or (many and w.lower() in _ACRONYM_BODIES)]
             if not words:
                 continue
             whole = " ".join(words)

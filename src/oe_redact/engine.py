@@ -227,6 +227,22 @@ PUBLIC_BODIES = {
     "house of commons",
 }
 DEFAULT_KEEP |= PUBLIC_BODIES
+# public bodies known by a short acronym ("PRA", "UN", "ICO"): kept only when written as one, so "Pra Okafor" and
+# "Kemi Un" are people's names
+_ACRONYM_BODIES = frozenset(b for b in PUBLIC_BODIES if b.isalpha() and len(b) <= 5)
+
+
+def written_as_acronym(word):
+    """Two capitals or more: "PRA", "BaFin", "FinCEN"; never "Pra" or "pra"."""
+    return sum(c.isupper() for c in word) >= 2
+
+
+def kept_word(word, keep):
+    """`word` is kept: in `keep`, and a short-acronym public body only as written in capitals."""
+    low = " ".join(word.lower().strip(".,'’").split())
+    return low in keep and (low not in _ACRONYM_BODIES or written_as_acronym(word))
+
+
 # A public body's name can end in one of these: "Italian FIU", "Malta Gaming Authority"
 PUBLIC_ENDINGS = frozenset(
     {"authority", "commission", "regulator", "ministry", "government", "council", "agency"} | {"treasury", "fiu"}
@@ -1184,7 +1200,7 @@ class Run:
         if key.startswith("name:") and _never_a_lone_name(key[5:]):
             self.why["person.skip.never_a_lone_name"] += 1
             return None  # "Re", "Be", "Pay": not a person's whole name, even when listed
-        if key.startswith("name:") and not explicit and not_person(key[5:], self.keep):
+        if key.startswith("name:") and not explicit and not_person(next((n for n in names if n), key[5:]), self.keep):
             self.why["person.skip.not_person"] += 1
             return None
         if (
@@ -1700,6 +1716,8 @@ def not_person(value, keep=()):
     words = [w.lower().strip(".,'’") for w in value.split()]
     if not words:
         return True
+    if any(w in _ACRONYM_BODIES and not written_as_acronym(o) for w, o in zip(words, value.split(), strict=True)):
+        return False  # "Pra", "Kemi Un": a body's acronym not written as one is a name
     low = " ".join(words)
     if low in COUNTRIES or low in CITIES or all(w in TEAM_WORDS for w in words):
         return True
@@ -1707,7 +1725,7 @@ def not_person(value, keep=()):
     # person, wherever it turns up (a sign-off line, a label, a cue)
     if len(words) >= 2 and words[0] in ("the", "our", "your"):
         return True
-    if len(words) >= 2 and (words[-1] in ORG_ENDINGS or words[0] in keep):
+    if len(words) >= 2 and (words[-1] in ORG_ENDINGS or (words[0] in keep and words[0] not in _ACRONYM_BODIES)):
         return True
     # a public body, or a name made only of public bodies ("FinCEN", "HMT/OFSI"), whichever rule found it; a
     # "task force" or "police force" is one too, though "Force" alone is a surname ("Ashley Force")
@@ -2079,7 +2097,7 @@ def redact_text(text, run):
             for part in parts + [ascii_fold(p) for p in parts if ascii_fold(p) != p]:
                 low = part.lower().strip(".")
                 title_word = low in COMMON_TITLE_WORDS and not (listed and low in _MONTH_NAMES)
-                if len(low) < 3 or title_word or low in run.keep or low in CITIES or low in COUNTRIES:
+                if len(low) < 3 or title_word or kept_word(part, run.keep) or low in CITIES or low in COUNTRIES:
                     continue
                 # never alone: a company or team word ("Group", "Services", "Compliance"), or an ordinary word of a
                 # name made only of ordinary words ("Due" of "Customer Due Diligence", "Price" of "Grace Price") unless
@@ -2097,7 +2115,7 @@ def redact_text(text, run):
                 # capitals, so "we will" stays; any other part ("Adeola", "kemi") goes in any case
                 replacements.append((part, tok, "part" if _ordinary(part) else False))
     for term, tok, cased in sorted(set(replacements), key=lambda x: (-len(x[0]), x[0], x[1], str(x[2]))):
-        if term.lower() in run.keep or len(term) < 2:
+        if kept_word(term, run.keep) or len(term) < 2:
             continue
         if cased == "part":
             # a lone first name or surname that is also a word ("Rich", "Price") stays when it opens a sentence,
@@ -2281,16 +2299,16 @@ def read_back(text, run):
     if not problems["merchant_name"]:
         del problems["merchant_name"]
     for term in run.private_terms:
-        if len(term) >= 3 and term.lower() not in run.keep and name_regex(term).search(text):
+        if len(term) >= 3 and not kept_word(term, run.keep) and name_regex(term).search(text):
             problems["known_name_or_address"] += 1
     for term in run.cased_terms:
-        if term.lower() not in run.keep and _cased_regex(term).search(text):
+        if not kept_word(term, run.keep) and _cased_regex(term).search(text):
             problems["known_name_or_address"] += 1
     for term in run.part_terms:
-        if term.lower() not in run.keep and _cased_regex(term, mid_sentence=True).search(text):
+        if not kept_word(term, run.keep) and _cased_regex(term, mid_sentence=True).search(text):
             problems["known_name_or_address"] += 1
     for term, tok in run.listed_part_terms:
-        if term.lower() not in run.keep and _cased_regex(term, verb_start=True, tok=tok).search(text):
+        if not kept_word(term, run.keep) and _cased_regex(term, verb_start=True, tok=tok).search(text):
             problems["known_name_or_address"] += 1
     return problems
 

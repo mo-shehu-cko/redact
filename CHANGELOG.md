@@ -2,6 +2,7 @@
 
 ## 7 Dec 2026
 
+- A public body known by a short acronym ("PRA", "UN", "ICO") is kept only when written in capitals, and never when it's part of a longer name the model tags as a person: "Pra Okafor", "Kemi Un", and "PRA OKAFOR" are hidden whole, while "the PRA" stays.
 - More public bodies stay readable and are never a person: every regulator in Mo's Golden Set labels (TRACFIN, ACPR, OFSI, NACHA, MHRA, the Gambling Commission, Deutscher Reisesicherungsfonds, Unità di Informazione Finanziaria, Direction Générale du Trésor, and others), plus MGA, PRA, ICO, the Financial Ombudsman Service, EBA, and ECB (Mo, 7 Dec). A name ending in FIU is a body ("Italian FIU"). `oe_redact.PUBLIC_NAMES` (public bodies, card schemes, and Checkout) and `oe_redact.PUBLIC_ENDINGS` are exported for apps that keep their own phrase lists.
 - One to three capitalised words between two parts of one person's name are their middle names and go with them as one token ("Grace Kemi Okafor" with "Grace Okafor" known gave "[PERSON-1] Kemi [PERSON-1]") A kept name or public body between them never joins ("Okafor FCA Okafor").
 - A word of a person's name that is also an ordinary word ("Price" of "Grace Price") is hidden when it stands alone on its line, as in a heading, a table cell, or a signature. Before, a line start counted as a sentence start, so it stayed readable there and the read-back didn't flag it. A word opening a sentence of other words ("Price list attached") still stays.

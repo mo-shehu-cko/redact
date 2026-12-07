@@ -752,3 +752,27 @@ def test_the_public_names_are_exported():
     assert {"gambling commission", "tracfin", "mga", "visa", "checkout.com"} <= oe_redact.PUBLIC_NAMES
     assert not {"sec", "mas", "fos"} & oe_redact.PUBLIC_NAMES
     assert "fiu" in oe_redact.PUBLIC_ENDINGS
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["Pra Okafor", "Kemi Un", "Eu Okafor", "Ico Brandt", "Mga Tembo", "Dnb Lauder", "Grace Eba", "PRA OKAFOR"],
+)
+def test_a_body_acronym_inside_a_persons_name_is_hidden(name):
+    case = Redactor(name_model="off", vocabulary=common_words()).case()
+    case._model = _TagsPattern(re.escape(name))
+    out = str(case.redact(f"Approved by {name} today."))
+    assert out == "Approved by [PERSON-1] today.", out
+
+
+@pytest.mark.parametrize("text", ["Ms Un signed.", "Approved: Pra"])
+def test_a_body_acronym_in_title_case_after_a_cue_is_a_person(text):
+    case = Redactor(name_model="off", vocabulary=common_words()).case()
+    case._model = _TagsPattern(r"\b(?:Un|Pra)\b")
+    out = str(case.redact(text))
+    assert not re.search(r"\b(Un|Pra)\b", out), out
+
+
+def test_a_body_acronym_in_capitals_stays():
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact("The PRA and the ICO wrote to us."))
+    assert out == "The PRA and the ICO wrote to us."
