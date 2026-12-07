@@ -669,3 +669,35 @@ def test_a_title_with_a_full_stop_doesnt_split_a_name(title):
 def test_listed_first_names_that_are_words(text, expected):
     case = Redactor(name_model="off").case(people="Will Hunter\nMay Baker\nMark Rose")
     assert str(case.redact(text)) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Grace O. signed.",
+        "Grace Smith-Okafor signed.",
+        "Mark Hunter signed.",
+        "Grace Kemi Okafor signed.",
+        "May B. signed.",
+    ],
+)
+def test_a_listed_first_name_before_another_name_is_hidden(text):
+    case = Redactor(name_model="off").case(people="Will Hunter\nGrace Okafor\nMay Baker\nMark Rose")
+    case.redact("Will Hunter and Mark Rose signed. In May we sign.")
+    for t in (text, "Kemi Zorbalek replied. " + text):
+        out = str(case.redact(t))
+        assert not re.search(r"\b(Grace|Mark|May)\b", out), out
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Last June, Mark approved.", "Last June, [PERSON-4] approved."),
+        ("Mark our view.", "Mark our view."),
+        ("Will Mark sign?", "Will [PERSON-4] sign?"),
+        ("May Baker signs. May signed.", "[PERSON-3] signs. [PERSON-3] signed."),
+    ],
+)
+def test_listed_first_names_that_are_verbs_hold(text, expected):
+    case = Redactor(name_model="off").case(people="Will Hunter\nGrace Okafor\nMay Baker\nMark Rose")
+    assert str(case.redact(text)) == expected

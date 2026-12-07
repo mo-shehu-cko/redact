@@ -990,7 +990,7 @@ class Run:
         self.private_terms = set()  # everything the read-back must not find
         self.cased_terms = set()  # names made of ordinary words: checked only as written
         self.part_terms = set()  # lone parts that are ordinary words: checked as written, mid-sentence
-        self.listed_part_terms = set()  # the same, of a listed person: checked as they were replaced
+        self.listed_part_terms = set()  # (part, token) of a listed person: checked as they were replaced
         user_keep = {k.lower() for k in keep}
         self.user_keep = user_keep
         self.keep = user_keep | DEFAULT_KEEP
@@ -1672,6 +1672,8 @@ def _ordinary(word) -> bool:
 
 # words that follow a word opening a question or a sentence when that word is a verb ("Will you sign?", "Mark it")
 _AFTER_A_VERB = r"you|we|i|it|they|he|she|this|that|there|be|not|me|us|them|the|a|an|your|our|each|all|every|any"
+# modal verbs that open a question before a name ("Will Mark sign?", "May Grace join?")
+_MODALS = {"will", "may", "can", "shall", "must", "should", "would", "could", "might", "did", "does"}
 # a month that is also a listed first name ("May", "June") is the month after these words or before a number
 _MONTH_NAMES = {"april", "may", "june", "july", "august", "march"}
 _BEFORE_A_MONTH = (
@@ -1697,9 +1699,11 @@ _BEFORE_A_MONTH = (
 )
 
 
-def _cased_regex(term, mid_sentence=False, verb_start=False):
+def _cased_regex(term, mid_sentence=False, verb_start=False, tok=None):
     """`term` as written or in capitals. `mid_sentence`: not where a sentence starts. `verb_start`: anywhere, except
-    at a sentence start before a pronoun or "be"/"not", where it reads as a verb ("Will you sign?")."""
+    at a sentence start before a pronoun, a determiner, or "be"/"not", where it reads as a verb ("Will you sign?",
+    "Mark the box"). A modal also reads as one before a capitalised word or a placeholder ("Will Mark sign?"), but
+    not before an initial ("May B.") or the person's own placeholder `tok`."""
     variants = {term, term.upper(), term[:1].upper() + term[1:]}
     rx = "|".join(name_regex(v).pattern.replace("(?i)", "") for v in sorted(variants, key=len, reverse=True))
     start = r"(?:^|(?<=[.!?;:] )|(?<=[.!?;:]  )|(?<=\n))"
@@ -1707,7 +1711,11 @@ def _cased_regex(term, mid_sentence=False, verb_start=False):
         rx = r"(?<!^)(?<![.!?;:] )(?<![.!?;:]  )(?<!\n)(?:" + rx + ")"
     elif verb_start:
         # a verb before a pronoun or determiner ("Will you", "Mark the box") or before another name ("Will Mark sign?")
-        after = r"[ \t]+(?:(?:" + _AFTER_A_VERB + r")\b|[A-Z\[])"
+        after = r"[ \t]+(?:(?:" + _AFTER_A_VERB + r")\b"
+        if term.lower() in _MODALS:
+            own = r"(?!" + re.escape(tok) + r")" if tok else ""
+            after += r"|" + own + r"\[|[A-Z][^\W\d_]+(?![.\w])"
+        after += ")"
         rx = r"(?!" + start + r"(?:" + rx + r")" + after + r")(?:" + rx + ")"
         if term.lower() in _MONTH_NAMES:
             before = "".join(rf"(?<!\b{w} )(?<!\b{w.capitalize()} )" for w in _BEFORE_A_MONTH)
@@ -2004,8 +2012,12 @@ def redact_text(text, run):
             # a lone first name or surname that is also a word ("Rich", "Price") stays when it opens a sentence,
             # as in "Price list attached"; a listed person's goes there too ("Grace approved it")
             listed = run.made_by.get(tok) == "listed"
-            text = sub_count(_cased_regex(term, mid_sentence=not listed, verb_start=listed), tok, text, run, "person")
-            (run.listed_part_terms if listed else run.part_terms).add(term)
+            rx = _cased_regex(term, mid_sentence=not listed, verb_start=listed, tok=tok)
+            text = sub_count(rx, tok, text, run, "person")
+            if listed:
+                run.listed_part_terms.add((term, tok))
+            else:
+                run.part_terms.add(term)
         else:
             text = sub_count(_cased_regex(term) if cased else name_regex(term), tok, text, run, "person")
             (run.cased_terms if cased else run.private_terms).add(term)
@@ -2161,8 +2173,8 @@ def read_back(text, run):
     for term in run.part_terms:
         if term.lower() not in run.keep and _cased_regex(term, mid_sentence=True).search(text):
             problems["known_name_or_address"] += 1
-    for term in run.listed_part_terms:
-        if term.lower() not in run.keep and _cased_regex(term, verb_start=True).search(text):
+    for term, tok in run.listed_part_terms:
+        if term.lower() not in run.keep and _cased_regex(term, verb_start=True, tok=tok).search(text):
             problems["known_name_or_address"] += 1
     return problems
 
