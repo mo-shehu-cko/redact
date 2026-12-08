@@ -299,7 +299,14 @@ class State:
         `overlaps` as `matches` gives them, for the reviewer to check before labelling them all."""
         return self._found(self.WEB_RE, ids, "url")
 
-    def _found(self, rx: re.Pattern, ids: list[int], kind: str | None) -> list[dict]:
+    def currencies(self, ids: list[int]) -> list[dict]:
+        """Every currency or token the redactor's "currency" hide type finds (ISO codes, names, crypto names and
+        tickers) that isn't labelled as one already, for the reviewer to check before labelling them all."""
+        from redact import hide
+
+        return self._found(hide._CURRENCY_RE, ids, "currency", hide.Hider._currency)
+
+    def _found(self, rx: re.Pattern, ids: list[int], kind: str | None, check=None) -> list[dict]:
         web = rx is self.WEB_RE
         out = []
         for i in ids:
@@ -311,6 +318,11 @@ class State:
             for seg, (_, text) in enumerate(ft.segments):
                 for m in rx.finditer(text):
                     start, end = m.start(), m.end()
+                    if check is not None:
+                        span = check(text, m)
+                        if span is None:
+                            continue
+                        start, end = span
                     if web:
                         end = start + len(m.group(0).rstrip(".,;:!?"))
                         if end - start <= len("https://"):
@@ -563,10 +575,13 @@ def make_handler(state: State):
                         str(data.get("scope", "file")),
                         file if isinstance(file, int) and 0 <= file < len(state.files) else None,
                     )
-                    urls = data.get("urls") is True
-                    kind = "url" if urls else str(data.get("type", ""))
+                    money = data.get("currencies") is True
+                    urls = data.get("urls") is True or money  # both are listed for review the same way
+                    kind = "currency" if money else "url" if urls else str(data.get("type", ""))
 
                     def find(ids):
+                        if money:
+                            return state.currencies(ids)
                         if urls:
                             return state.web_addresses(ids)
                         return state.matches(str(data.get("q", ""))[:200], ids, kind)

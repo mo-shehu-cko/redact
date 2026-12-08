@@ -1411,6 +1411,23 @@ def test_web_addresses_are_found_for_review_and_labelled_as_websites(home):
         server.shutdown()
 
 
+def test_currencies_are_found_for_review_and_labelled_as_currencies(home):
+    tmp, case = home
+    (case / "money.txt").write_text("A pound of flour was bought that day.\nPaid 40 EUR, 0.1 BTC, euros, and 5 pounds.")
+    state = label.State(tmp / "cases", "Ada Reviewer")
+    i = state.names.index("case-a/money.txt")
+    server, base = _serve(state)
+    try:
+        body = json.dumps({"currencies": True, "scope": "file", "file": i}).encode()
+        found = json.loads(_call(base, state, "/api/find", body))
+        assert [x["text"] for x in found["items"]] == ["EUR", "BTC", "euros", "pounds"]  # "a pound of" stays
+        out = json.loads(_call(base, state, "/api/labelall", body))
+        assert len(out["added"]) == 4 and {x["type"] for x in out["added"]} == {"currency"}
+        assert json.loads(_call(base, state, "/api/find", body))["matches"] == 0
+    finally:
+        server.shutdown()
+
+
 def test_a_long_run_of_dots_after_a_web_address_is_quick(home):
     tmp, case = home
     (case / "dots.txt").write_text("https://a.example" + "." * 32000 + " end")

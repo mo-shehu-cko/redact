@@ -196,6 +196,7 @@
     </div>
     <div class="bulk" id="web">
       <button type="button" id="webfind">Find web addresses not labelled yet</button>
+      <button type="button" id="moneyfind">Find currencies not labelled yet</button>
       <div id="webcount" role="status"></div>
       <ol id="weblist" class="weblist" hidden></ol>
       <label id="webreplacebox" hidden><input type="checkbox" id="webreplace"> <span id="webreplacetext"></span></label>
@@ -445,11 +446,16 @@ document.getElementById("bulkundo").addEventListener("click", async () => {
 });
 document.getElementById("btype").addEventListener("input", () => { findMatches.typed = true; findMatches(); });
 // Web addresses: every http:// or https:// address in the scope set above, listed for review, then labelled at once
+// the same list serves currencies: webKind says which the last search was for
+let webKind = "url";
+const WEB_WORDS = {url: ["web address", "web addresses", "Website or handle"],
+  currency: ["currency", "currencies", "Currency or token"]};
 function webScope() {
-  return {urls: true, scope: document.getElementById("lscope").value, file: current,
-    replace: document.getElementById("webreplace").checked};
+  return {[webKind === "currency" ? "currencies" : "urls"]: true, scope: document.getElementById("lscope").value,
+    file: current, replace: document.getElementById("webreplace").checked};
 }
 async function findWeb() {
+  const [one, many, typeName] = WEB_WORDS[webKind];
   const b = webScope(), where = b.scope === "file" ? "this file" : b.scope === "case" ? "this case" : "all cases";
   const count = document.getElementById("webcount"), list = document.getElementById("weblist");
   const go = document.getElementById("webgo");
@@ -461,9 +467,9 @@ async function findWeb() {
   }
   const total = r.matches + (b.replace ? r.overlapping : 0);
   count.textContent = r.matches || r.overlapping
-    ? `${r.matches} web address${r.matches === 1 ? "" : "es"} not labelled yet in ${where}` +
+    ? `${r.matches} ${r.matches === 1 ? one : many} not labelled yet in ${where}` +
       (r.overlapping ? `, and ${r.overlapping} overlapping a label` : "") + "."
-    : `Every web address in ${where} is labelled as a website.`;
+    : `Every ${one} in ${where} is labelled as ${typeName}.`;
   const byFile = Object.fromEntries(files.map(f => [f.id, f]));
   list.innerHTML = "";
   for (const it of r.items.filter(it => b.replace || !it.overlapping)) {
@@ -479,7 +485,7 @@ async function findWeb() {
   document.getElementById("webreplacebox").hidden = !r.overlapping;
   document.getElementById("webreplacetext").textContent =
     `Also label ${r.overlapping} that overlap a label already there, replacing it`;
-  go.hidden = !total; go.textContent = `Label ${total} as Website or handle`;
+  go.hidden = !total; go.textContent = `Label ${total} as ${typeName}`;
 }
 // a list found for one scope or file is cleared when either changes, so nothing is labelled from an old list
 function resetWeb() {
@@ -489,7 +495,8 @@ function resetWeb() {
   document.getElementById("webgo").hidden = true;
 }
 document.getElementById("lscope").addEventListener("input", resetWeb);
-document.getElementById("webfind").addEventListener("click", findWeb);
+document.getElementById("webfind").addEventListener("click", () => { webKind = "url"; findWeb(); });
+document.getElementById("moneyfind").addEventListener("click", () => { webKind = "currency"; findWeb(); });
 document.getElementById("webreplace").addEventListener("input", findWeb);
 document.getElementById("webgo").addEventListener("click", async () => {
   if (busy) return;
@@ -501,7 +508,8 @@ document.getElementById("webgo").addEventListener("click", async () => {
     document.getElementById("bulkundo").hidden = !r.added.length;
     document.getElementById("webreplace").checked = false;
     await refreshAll(); await findMatches();
-    say(`Labelled ${r.added.length} web address${r.added.length === 1 ? "" : "es"}` +
+    const [one, many] = WEB_WORDS[webKind];
+    say(`Labelled ${r.added.length} ${r.added.length === 1 ? one : many}` +
       (r.removed.length ? `, replacing ${r.removed.length}` : "") + ".", true);
   } catch (e) { say(`Couldn't label them: ${e.message}.`); } finally { busy = false; }
   await findWeb();
