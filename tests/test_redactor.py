@@ -1301,3 +1301,65 @@ def test_hidden_characters_and_lookalike_letters_never_let_a_name_through(text, 
     out = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Wron Kestrel Payments Ltd").redact(text)
     for part in gone:
         assert part not in out, out
+
+
+def _brand_case(**kw):
+    return Redactor(name_model="off", vocabulary=common_words()).case(merchant="Tamm Holdings OU", **kw)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # the brand only in the domain the merchant's contact writes from, a subdomain and a registry's level too
+        "From: Kadri Saar <kadri@mail.wrenly.co.uk>\nWRENLY signed, and Wrenly's terms apply.",
+        # the brand only in the merchant's site
+        "Website: wrenly.ee\nWRENLY signed, and Wrenly's terms apply.",
+        "Our site is wrenly.ee. WRENLY signed, and Wrenly's terms apply.",
+    ],
+)
+def test_the_merchants_brand_is_learned_from_its_email_domain_or_site(text):
+    case = _brand_case(people="Kadri Saar")
+    case.prepare([text])
+    out = str(case.redact(text))
+    assert "wrenly" not in out.lower() and out.count("[MERCHANT]") == 2, out
+    assert case._run.why["merchant.brand_from_domain"] == 1
+
+
+def test_a_brand_glued_from_two_words_is_hidden_spaced_too():
+    text = "From: Aino Kask <aino@wrenpay.ee>\nWren Pay signed, and so did WREN PAY."
+    case = _brand_case(people="Aino Kask")
+    case.prepare([text])
+    out = str(case.redact(text))
+    assert "Wren" not in out and "WREN" not in out, out
+
+
+def test_a_company_with_the_learned_brand_in_it_is_the_merchant():
+    # the brand learned from the first document's sender makes the company the model finds in the second the merchant
+    docs = ["From: Kadri Saar <kadri@wrenly.ee>\nSee the file.", "Logistics Wrenly shipped it."]
+    case = _brand_case(people="Kadri Saar")
+    case._model = _TagsAllOrgs("Logistics Wrenly")
+    case.prepare(docs)
+    assert str(case.redact(docs[1])) == "[MERCHANT] shipped it."
+
+
+def test_a_website_given_as_an_alias_gives_its_brand():
+    case = _brand_case(aliases=["wrenly.ee"])
+    case._model = _TagsAllOrgs("Wrenly Logistics")
+    assert str(case.redact("Wrenly Logistics shipped. Wrenly signed.")) == "[MERCHANT] shipped. [MERCHANT] signed."
+
+
+def test_a_free_mailbox_or_a_dictionary_word_is_never_taken_for_a_brand():
+    text = "From: Kadri Saar <kadri@gmail.com>\nWebsite: policy.ee\nOur screening policy applies to Gmail users."
+    case = _brand_case(people="Kadri Saar")
+    case.prepare([text])
+    out = str(case.redact(text))
+    assert "screening policy applies to Gmail users" in out, out
+    assert case._run.why["merchant.brand_from_domain"] == 0
+
+
+def test_a_brand_with_a_plain_ending_is_a_word_but_one_that_only_drops_ly_is_a_brand():
+    from redact.engine import domain_brand, plain_word, usable_brand
+
+    assert domain_brand("mail.wrenly.co.uk") == "wrenly" and domain_brand("wrenly.ee") == "wrenly"
+    assert plain_word("screened") and plain_word("payments") and not plain_word("wrenly")
+    assert usable_brand("wrenly") and not usable_brand("gmail") and not usable_brand("pay")

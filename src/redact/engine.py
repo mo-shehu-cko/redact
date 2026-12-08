@@ -301,6 +301,53 @@ def readable_domain(domain, keep=()):
     return any(d == k or d.endswith("." + k) for k in OWN_DOMAINS | VENDOR_DOMAINS) or d in keep
 
 
+# second-level labels a country's registry sells under ("wrenly.co.uk", "tamm.com.ng"): the brand is the label before
+_SECOND_LEVEL = {"co", "com", "org", "net", "ac", "gov", "edu", "ltd", "plc", "me", "biz", "info"}
+# a domain written as the merchant's site: "Website: wrenly.ee", "our site is wrenly.ee", "URL wrenly.ee"
+_SITE_CUE_RE = re.compile(
+    r"(?i)(?<![^\W\d_])(?:web[ \t]?site|site|web|home[ \t]?page|url|domain)s?[ \t]*(?:is|:|-)?[ \t]*$"
+)
+
+
+def domain_brand(domain):
+    """The main label of a domain, the part a merchant's brand is: "wrenly" of "mail.wrenly.co.uk"."""
+    labels = [x for x in domain.lower().strip(".").split(".") if x]
+    if len(labels) < 2:
+        return ""
+    labels = labels[:-1]
+    if len(labels) >= 2 and labels[-1] in _SECOND_LEVEL:
+        labels = labels[:-1]
+    return labels[-1]
+
+
+_PLAIN_ENDINGS = ("s", "es", "ed", "d", "ing")
+
+
+def plain_word(word, vocabulary=None):
+    """A dictionary word, or one with a plain ending ("-s", "-ed", "-ing") on one. A brand that only makes a word with
+    "-ly", "-er", or "-al" taken off ("Wrenly") isn't one."""
+    vocabulary = common_words() if vocabulary is None else vocabulary
+    w = word.lower().strip("'’.-")
+    if w in vocabulary:
+        return True
+    for end in _PLAIN_ENDINGS:
+        if w.endswith(end) and len(w) - len(end) >= 3:
+            stem = w[: -len(end)]
+            if (
+                stem in vocabulary
+                or stem + "e" in vocabulary
+                or (len(stem) > 3 and stem[-1] == stem[-2] and stem[:-1] in vocabulary)
+            ):
+                return True
+    return False
+
+
+def usable_brand(label, vocabulary=None):
+    """Whether a domain's main label can be taken for the merchant's brand: 4 letters or more, not a free mailbox
+    ("gmail"), and not a plain dictionary word ("policy"), since hiding one of those would blank ordinary text."""
+    return len(label) >= 4 and label not in GENERIC_DOMAINS and not plain_word(label, vocabulary)
+
+
 # Words that are never worth flagging as a suspected name: sentence openers, section labels and
 # payments vocabulary. Used only for the suspected-phrase review, never to decide what gets redacted.
 SUSPECT_IGNORE = {
@@ -1118,6 +1165,7 @@ class Run:
         # the distinctive words of the case's own merchant (`case_merchant`), never of a phrase a rule later took for
         # it or of other listed names, so one company taken for the merchant can't bring in another
         self.merchant_words = set()
+        self.brands = set()  # domain labels taken for the merchant's brand (`learn_brand`)
         self.listed_mid = set()  # ordinary words of a merchant's name, hidden only mid-sentence
         self.global_index = global_index
         # City names and "based in X" places. Off by default: only people and merchants need hiding, and a judge
@@ -1351,6 +1399,20 @@ class Run:
             if " " not in t and len(t) >= 4 and t.lower() not in GENERIC_COMPANY_WORDS
         }
 
+    def learn_brand(self, domain):
+        """The main label of a domain the merchant writes from or names as its site is its brand ("wrenly" of
+        "kadri@wrenly.ee"): hidden as the merchant, spaced too ("Wren Pay" of "wrenpay"), and its words make a
+        company the model finds the merchant."""
+        if readable_domain(domain, self.keep):
+            return
+        label = domain_brand(domain)
+        if label in self.brands or not usable_brand(label, self.vocabulary):
+            return
+        self.brands.add(label)
+        self.why["merchant.brand_from_domain"] += 1
+        self.add_merchant(label, explicit=True)
+        self.case_merchant(label)
+
     def case_merchant(self, name):
         """The case's own merchant or one of its aliases, as `Redactor.case(merchant=..., aliases=...)` names them:
         their distinctive words are the ones a company the model finds needs to be taken for it. Other listed names
@@ -1397,6 +1459,7 @@ class Run:
             label = domain.split(".")[0] if "." in domain else domain
             if label not in GENERIC_DOMAINS and len(label) >= 4:
                 self.merchant_terms.add(label)
+            self.learn_brand(domain)
         return tok
 
     def harvest(self, text):
@@ -1411,6 +1474,9 @@ class Run:
                 self.register_address(addr.group(0), " ".join(words))
         for m in EMAIL_RE.finditer(text):
             self.register_address(m.group(0))
+        for m in DOMAIN_RE.finditer(text):
+            if _SITE_CUE_RE.search(text[max(0, m.start() - 24) : m.start()]):
+                self.learn_brand(m.group(0))
         for m in GREETING_RE.finditer(text):
             name = m.group(1)
             if name.lower() not in NOT_NAMES:
