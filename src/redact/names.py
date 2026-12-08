@@ -5,7 +5,7 @@ of the text, not the length of the list: 20,000 names cost the same as 20.
 
 The snapshot is one JSON file outside the repo and outside any synced folder (default
 `~/Library/Application Support/pact-redact/merchants.json`, or `PACT_REDACT_NAMES`), written owner-only by
-`python -m oe_redact.names build <export.csv>`. It holds the names, or, with `--hash`, keyed hashes of them
+`python -m redact.names build <export.csv>`. It holds the names, or, with `--hash`, keyed hashes of them
 (HMAC-SHA256, with a key in the macOS Keychain), so the file can't be read as a list of merchants. Guessable names
 can still be confirmed by someone who has the key, so treat a hashed file as sensitive too. The file's age is
 reported, and an old one is flagged.

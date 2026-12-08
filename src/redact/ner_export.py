@@ -1,7 +1,7 @@
 """Turn the name model's weights into the ONNX file the redactor runs: `python ner_export.py <model folder>`.
 
-`oe_redact.ner setup` runs this in a throwaway environment (`uv run --no-project --with torch ...`), so torch and
-transformers are never installed into the app itself. It imports nothing from oe_redact for the same reason. It reads
+`redact.ner setup` runs this in a throwaway environment (`uv run --no-project --with torch ...`), so torch and
+transformers are never installed into the app itself. It imports nothing from redact for the same reason. It reads
 `model.safetensors` and `config.json` from the folder and writes `model.onnx` (the graph) and `model.onnx.data` (the
 weights) next to them. With the weights in their own file, ONNX Runtime maps them instead of copying them, so the
 model needs about 0.5 GB of memory rather than 2.7 GB.

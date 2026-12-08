@@ -4,12 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from oe_redact import ner
+from redact import ner
 
 
 def test_an_empty_folder_is_not_ready_and_the_error_names_the_setup_command(tmp_path: Path):
     assert not ner.ready(tmp_path)
-    with pytest.raises(ner.NameModelMissing, match="python -m oe_redact.ner setup"):
+    with pytest.raises(ner.NameModelMissing, match="python -m redact.ner setup"):
         ner._build_pipeline(tmp_path)
 
 

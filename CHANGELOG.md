@@ -1,5 +1,9 @@
 # Changelog
 
+## 8 Dec 2026
+
+- Renamed from oe-redact to redact: install `redact`, import `redact`. `oe_redact` still imports as the same modules, and `python -m oe_redact.ner setup` still runs, until PACT and PATH switch.
+
 ## 7 Dec 2026
 
 - UTF-16 read from NUL bytes alone, with no byte order mark, is refused when it decodes to control characters: binary with a NUL in every other place.

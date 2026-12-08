@@ -1,5 +1,5 @@
 [project]
-name = "oe-redact"
+name = "redact"
 version = "0.1.0"
 description = "Redaction of personal and merchant-identifying text before a model call, shared by PACT and PATH"
 requires-python = ">=3.13"
@@ -20,7 +20,7 @@ requires = ["uv_build>=0.13.6,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-module-name = "oe_redact"
+module-name = ["redact", "oe_redact"]
 
 [dependency-groups]
 dev = [

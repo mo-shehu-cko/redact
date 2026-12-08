@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from oe_redact import Redactor
-from oe_redact.redactor import RedactionRefused
+from redact import Redactor
+from redact.redactor import RedactionRefused
 
 traceact = pytest.importorskip("traceact")
 
@@ -16,7 +16,7 @@ TEXT = f"Signed by {SECRET}, MLRO. Email kemi.arvelo@quokkawren.example."
 @pytest.fixture
 def sink(tmp_path):
     path = tmp_path / "traces.jsonl"
-    traceact.configure(project="oe-redact-test", sinks=[traceact.JsonlSink(str(path))])
+    traceact.configure(project="redact-test", sinks=[traceact.JsonlSink(str(path))])
     yield path
     traceact.reset_config()
 
@@ -53,7 +53,7 @@ def test_a_document_is_one_trace_that_says_which_rule_made_each_placeholder(sink
 
 
 def test_a_refusal_is_traced_by_its_counts_never_its_message(sink, monkeypatch):
-    import oe_redact.redactor as r
+    import redact.redactor as r
 
     monkeypatch.setattr(r, "read_back", lambda output, run: [("person", 1)])
     with pytest.raises(RedactionRefused):
@@ -79,7 +79,7 @@ def test_a_skipped_files_suffix_is_never_traced_as_its_kind(sink, tmp_path):
 
 
 def test_a_reader_error_fails_the_trace_by_its_type_and_is_raised_as_it_was(sink, tmp_path, monkeypatch):
-    import oe_redact.files as files
+    import redact.files as files
 
     def boom(path):
         raise OSError(f"can't read {path.name} for Kemi Okafor")

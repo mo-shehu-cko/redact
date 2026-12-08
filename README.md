@@ -1,12 +1,12 @@
-# oe-redact
+# redact
 
-Redaction of people's names, contact details, street addresses, references and merchant names before text goes to a model. PACT and PATH both use it. Import it as `oe_redact`.
+Redaction of people's names, contact details, street addresses, references and merchant names before text goes to a model. PACT and PATH both use it. Import it as `redact`. The old name, `oe_redact`, still imports the same modules.
 
 ## Use
 
 ```python
-from oe_redact import Redactor, RedactionRefused
-from oe_redact.engine import common_words
+from redact import Redactor, RedactionRefused
+from redact.engine import common_words
 
 redactor = Redactor(vocabulary=common_words())  # one per process
 case = redactor.case(merchant="Quokka Wren Payments Ltd", people="Amara Okafor")  # one per case or document set
@@ -27,7 +27,7 @@ The redactor runs a local name model (Davlan/xlm-roberta-base-ner-hrl, about 1 G
 | Setting | Value |
 |---|---|
 | Model folder | `OE_NER_MODEL`, else `PACT_NER_MODEL`, else `var/models/xlm-roberta-base-ner-hrl` here |
-| Set up | `python -m oe_redact.ner setup` downloads and checks the files |
+| Set up | `python -m redact.ner setup` downloads and checks the files |
 | First load on Arrakis (1 vCPU) | about 5 seconds |
 | Speed on Arrakis (1 vCPU) | about 900 characters a second |
 
@@ -35,7 +35,7 @@ Arrakis builds have no internet, so an app's image has to carry the model files.
 
 ## Tracing
 
-With [TraceAct](https://github.com/traceact/traceact) installed (`pip install "oe-redact[trace]"`) and set up by the app with a sink, each run is traced: `redact.text` for a text, and `redact.document` for a file, covering every text in it. Without a sink, nothing is traced or printed.
+With [TraceAct](https://github.com/traceact/traceact) installed (`pip install "redact[trace]"`) and set up by the app with a sink, each run is traced: `redact.text` for a text, and `redact.document` for a file, covering every text in it. Without a sink, nothing is traced or printed.
 
 A trace holds no text from the input, no file name, and no `source`. It holds:
 
@@ -73,7 +73,7 @@ Any callable `(phrase, context) -> (type, confidence)` can be passed as `judge` 
 
 ## Merchant list
 
-`oe_redact.names` holds an optional index of known merchants. PACT builds one from a Salesforce export with `python -m oe_redact.names build`, and passes it as `global_index`. Without it, only the merchant you pass to `case()` and names found in the text are redacted as merchants.
+`redact.names` holds an optional index of known merchants. PACT builds one from a Salesforce export with `python -m redact.names build`, and passes it as `global_index`. Without it, only the merchant you pass to `case()` and names found in the text are redacted as merchants.
 
 ## Tests
 

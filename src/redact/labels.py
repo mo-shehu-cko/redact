@@ -62,10 +62,10 @@ def earlier_text_hash(texts: list[str], changed) -> str:
 
 
 def read_for_labels(name: str, data: bytes, reader=None) -> FileText:
-    """A file's text for labelling, from its bytes. `reader` is `oe_redact.files` unless given (the Mac tools pass
+    """A file's text for labelling, from its bytes. `reader` is `redact.files` unless given (the Mac tools pass
     their copy of it, loaded without the rest of the redactor)."""
     if reader is None:
-        from oe_redact import files as reader
+        from redact import files as reader
     doc = reader.read_bytes(name, data)
     segments = [(s.location, s.text) for s in doc.segments]
     texts = [t for _, t in segments]
@@ -80,7 +80,7 @@ def old_pdf_text_hash(name: str, data: bytes, ft: FileText, reader=None) -> str:
     """A PDF's text hash as the reader made it before pdfium (2 Dec 2026): the metadata segment, then each page pypdf
     reads with any text. "" for a file that isn't a PDF, or one pypdf can't read."""
     if reader is None:
-        from oe_redact import files as reader
+        from redact import files as reader
     if not name.lower().endswith(".pdf") or not hasattr(reader, "earlier_pdf_pages"):
         return ""
     from pypdf.errors import PyPdfError

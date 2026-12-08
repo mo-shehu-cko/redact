@@ -14,8 +14,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from oe_redact.judge import KEEP_AT, KEEP_TYPES
-from oe_redact.names import NameIndex, _legal_free, variants
+from redact.judge import KEEP_AT, KEEP_TYPES
+from redact.names import NameIndex, _legal_free, variants
 
 DATA = Path(__file__).resolve().parent / "data"
 
@@ -1095,7 +1095,7 @@ class Run:
         # City names and "based in X" places. Off by default: only people and merchants need hiding, and a judge
         # needs to read where a merchant operates. Street addresses and postcodes are always redacted.
         self.places = places
-        self.addresses = set()  # street addresses found by the name model (oe_redact.ner), replaced as [ADDRESS]
+        self.addresses = set()  # street addresses found by the name model (redact.ner), replaced as [ADDRESS]
         self.case_ids = {}
         self._explicit = (-1, None)
         self.private_terms = set()  # everything the read-back must not find
@@ -1111,7 +1111,7 @@ class Run:
         self.vocabulary: frozenset[str] = frozenset()
         # names a weak layer registered (an unexplained capitalised phrase): their ordinary words never go alone
         self.weak_names: set[str] = set()
-        # a second opinion on detected people (`oe_redact.judge`), the text being read for it, and its answers
+        # a second opinion on detected people (`redact.judge`), the text being read for it, and its answers
         self.judge = None
         self.context = ""
         self.verdicts: dict[str, tuple[str, float] | None] = {}

@@ -1,7 +1,7 @@
-"""Strands Decider for `oe_redact.judge.StrandsJudge`, run under the Python that has `strands_decider` installed.
+"""Strands Decider for `redact.judge.StrandsJudge`, run under the Python that has `strands_decider` installed.
 
 Reads one JSON object a line, {"phrase", "before", "after"}, and writes {"choice", "confidence"} for each. Writes
-{"ready": true} once the model is loaded. Imports nothing from oe_redact, so it runs in the Decider's own
+{"ready": true} once the model is loaded. Imports nothing from redact, so it runs in the Decider's own
 environment. The types and wording match the question scored on Mo's labels (`label_strands.py`, `defs`): the
 merchant's name isn't given, as it pulled single first names ("Grace", "Will") towards merchant."""
 

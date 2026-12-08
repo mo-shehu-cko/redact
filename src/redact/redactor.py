@@ -22,8 +22,8 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from oe_redact import tracing
-from oe_redact.engine import (
+from redact import tracing
+from redact.engine import (
     _ACRONYM_BODIES,
     CITIES,
     CITY_EXONYMS,
@@ -47,8 +47,8 @@ from oe_redact.engine import (
     redact_text,
     residual_candidates,
 )
-from oe_redact.engine import known_word as engine_known
-from oe_redact.judge import PERSON_AT, make_judge
+from redact.engine import known_word as engine_known
+from redact.judge import PERSON_AT, make_judge
 
 
 def _name_like(word: str, keep, vocabulary, ordinary_ok: bool = False) -> bool:
@@ -295,9 +295,9 @@ class Redactor:
     """The shared settings every case goes through. Make one and call `case()` for each case.
 
     `names`, `keep`: one per line, for every case (a plain line is a person, `merchant: Name` a company). `strict`:
-    refuse when name-like phrases are left. `global_index`: a `NameIndex` of every known merchant (`oe_redact.names`),
+    refuse when name-like phrases are left. `global_index`: a `NameIndex` of every known merchant (`redact.names`),
     or None. `places`: also redact city names. `name_model`: "required" runs the local multilingual name model
-    (`oe_redact.ner`) on every text and refuses to redact without it; "off" skips it (tests, and PACT's localhost
+    (`redact.ner`) on every text and refuses to redact without it; "off" skips it (tests, and PACT's localhost
     /redact page). `vocabulary`: words the app itself uses, such as PACT's `master_vocabulary()`; a capitalised phrase
     of two or more words that no other layer explained and that isn't made of these words is redacted as a person. None
     turns that rule off."""
@@ -355,7 +355,7 @@ class CaseRedactor:
         judge=None,
     ):
         """`names`: one per line; a plain line is a person and `merchant: Name` a company. `keep`: phrases to leave
-        alone. `global_index`: a `NameIndex` of every known merchant, from `oe_redact.names`, or None."""
+        alone. `global_index`: a `NameIndex` of every known merchant, from `redact.names`, or None."""
         self._run = Run(names_from_lines(names), names_from_lines(keep), global_index, places=places)
         for n in self._run.pending_people:
             self._run.person("name:" + n.lower(), [n], explicit=True)
@@ -368,7 +368,7 @@ class CaseRedactor:
         self._read: set[int] = set()  # hashes of texts `_detect` has read, so `prepare` then `redact` reads once
         self._in_document = False  # inside `document`, whose one trace covers every text it redacts
         if name_model == "required":
-            from oe_redact.ner import NameModel
+            from redact.ner import NameModel
 
             self._model = NameModel.load()  # raises NameModelMissing: no redaction without it
 
@@ -620,9 +620,9 @@ class CaseRedactor:
                     self._run.rule = "pattern"
 
     def document(self, path: Path) -> RedactedDocument:
-        """Any file, read by `oe_redact.files` and redacted segment by segment, with this case's token map.
+        """Any file, read by `redact.files` and redacted segment by segment, with this case's token map.
         Raises `RedactionRefused` if any segment fails; a file with no text comes back with `skipped` set."""
-        from oe_redact.files import read
+        from redact.files import read
 
         run = self._run
         why, made, counts, failed = Counter(run.why), set(run.made_by), Counter(run.counts), None

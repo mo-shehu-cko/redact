@@ -10,7 +10,7 @@ torch). The files are read from `OE_NER_MODEL`, else `PACT_NER_MODEL`, else `var
 the redact/ folder, and every file's SHA-256 is checked before the first use, so a swapped or truncated file stops the
 load instead of tagging badly. Nothing is sent anywhere.
 
-`python -m oe_redact.ner setup` puts the files in place, and PACT's launchers run it on every start, so nobody installs
+`python -m redact.ner setup` puts the files in place, and PACT's launchers run it on every start, so nobody installs
 anything by hand. It downloads the published weights from Hugging Face over plain HTTPS (checked against their pinned
 SHA-256), then turns them into `model.onnx` with `ner_export.py`, run by uv in a throwaway environment that has torch
 and transformers; the app's own environment never gets them. On Arrakis, which has no internet, the files come inside
@@ -35,7 +35,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-# the redact/ folder: src/oe_redact/ner.py is two levels down
+# the redact/ folder: src/redact/ner.py is two levels down
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DIR = ROOT / "var" / "models" / "xlm-roberta-base-ner-hrl"
 HF = "https://huggingface.co"
@@ -233,7 +233,7 @@ def _build_pipeline(path: Path):
     missing = [f for f in RUNTIME_FILES if not (path / f).is_file()]
     if missing:
         raise NameModelMissing(
-            f"The name model isn't at {path} ({', '.join(missing)} missing). Run: python -m oe_redact.ner setup"
+            f"The name model isn't at {path} ({', '.join(missing)} missing). Run: python -m redact.ner setup"
         )
     wrong = [f for f in RUNTIME_FILES if _sha256(path / f) != _expected(f)]
     if wrong:
@@ -336,7 +336,7 @@ def _is_street(text: str, start: int, end: int) -> bool:
 
 def main(argv: list[str]) -> int:
     if argv[:1] != ["setup"]:
-        print("usage: python -m oe_redact.ner setup [--quiet]", file=sys.stderr)
+        print("usage: python -m redact.ner setup [--quiet]", file=sys.stderr)
         return 2
     quiet = "--quiet" in argv
     said: list[str] = []

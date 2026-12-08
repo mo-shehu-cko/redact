@@ -45,7 +45,7 @@ def start(action: str, kind: str = "app"):
         return contextlib.nullcontext(OFF)
     if not get_package_sinks():  # the app hasn't asked for traces, so none go to the console either
         return contextlib.nullcontext(OFF)
-    return traceact.ActionTrace.start(action=action, kind=kind, actor="oe_redact")
+    return traceact.ActionTrace.start(action=action, kind=kind, actor="redact")
 
 
 KINDS = frozenset({"text", "spreadsheet", "pdf", "email", "word", "zip", "image"})

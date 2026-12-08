@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from oe_redact import files, labels
+from redact import files, labels
 
 TEXT = "Hi team,\r\nPlease call Kemi Balogun-Arvelo on +44 20 7946 0123.\rThanks,\n"
 
@@ -115,7 +115,7 @@ def test_a_number_too_large_for_a_date_is_read_as_the_number(folder):
 
 
 def test_the_date_fallback_prints_no_warning(folder):
-    code = "import sys, pathlib; from oe_redact import files; files.read(pathlib.Path(sys.argv[1]))"
+    code = "import sys, pathlib; from redact import files; files.read(pathlib.Path(sys.argv[1]))"
     run = subprocess.run([sys.executable, "-c", code, str(folder / "form.xlsx")], capture_output=True, text=True)
     assert run.returncode == 0 and run.stderr == ""
 
@@ -190,7 +190,7 @@ def test_record_and_export_hold_no_text():
 def test_labels_loads_without_the_name_model(tmp_path):
     import os
 
-    code = "import oe_redact.labels as r; print(r.text_hash(['a']))"
+    code = "import redact.labels as r; print(r.text_hash(['a']))"
     env = {**os.environ, "OE_NER_MODEL": str(tmp_path / "no-model")}
     run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
     assert run.returncode == 0 and run.stdout.strip() == labels.text_hash(["a"])
@@ -273,7 +273,7 @@ def test_a_zip_is_read_file_by_file(folder):
 
 
 def test_zip_paths_with_dots_are_resolved_and_every_dropped_file_is_listed():
-    from oe_redact import files
+    from redact import files
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
@@ -886,7 +886,7 @@ def test_cells_on_a_hidden_sheet_are_read_and_marked(state):
 
 
 def test_a_file_with_no_extension_is_read_when_its_plain_text(tmp_path):
-    from oe_redact import files
+    from redact import files
 
     (tmp_path / "Attachment_1").write_text('{"emoji": "thumbs up", "version": 1}')
     doc = files.read(tmp_path / "Attachment_1")
@@ -904,7 +904,7 @@ def test_a_file_with_no_extension_is_read_when_its_plain_text(tmp_path):
 def test_a_fifo_is_never_opened_whatever_its_name(tmp_path, name):
     import threading
 
-    from oe_redact import files
+    from redact import files
 
     fifo = tmp_path / name
     os.mkfifo(fifo)
@@ -935,7 +935,7 @@ def test_a_fifo_is_never_opened_whatever_its_name(tmp_path, name):
 )
 @pytest.mark.parametrize("name", ["note.txt", "note.csv", "note"])
 def test_text_is_read_in_utf16_utf32_and_windows_1252(name, data):
-    from oe_redact import files
+    from redact import files
 
     doc = files.read_bytes(name, data)
     assert [s.text for s in doc.segments] == ["Kemi Arvelo, café"] or name.endswith(".csv"), doc.skipped
@@ -945,7 +945,7 @@ def test_text_is_read_in_utf16_utf32_and_windows_1252(name, data):
 
 
 def test_text_in_no_encoding_is_refused_never_half_read():
-    from oe_redact import files
+    from redact import files
 
     binary = bytes(b for i in range(200) for b in ((i * 37 + 11) % 256 or 1, 0))
     assert files.read_bytes("blob.txt", binary).skipped == "not text in an encoding the redactor reads"
@@ -955,7 +955,7 @@ def test_text_in_no_encoding_is_refused_never_half_read():
 
 
 def test_a_sniffed_text_file_loses_its_bom_and_control_bytes_fail_it():
-    from oe_redact import files
+    from redact import files
 
     assert files.read_bytes("note", "\ufeffKemi Arvelo".encode()).segments[0].text == "Kemi Arvelo"
     assert files.read_bytes("del", b"abc\x7f").skipped and files.read_bytes("c1", "abc\x85".encode()).skipped

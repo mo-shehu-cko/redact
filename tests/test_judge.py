@@ -1,4 +1,4 @@
-"""The second opinion on person names (`oe_redact.judge`), with a stand-in judge; a live Strands Decider runs only when
+"""The second opinion on person names (`redact.judge`), with a stand-in judge; a live Strands Decider runs only when
 OE_STRANDS_TEST=1."""
 
 from __future__ import annotations
@@ -7,9 +7,9 @@ import os
 
 import pytest
 
-from oe_redact import Redactor
-from oe_redact.engine import common_words
-from oe_redact.judge import JudgeMissing, StrandsJudge, make_judge, window
+from redact import Redactor
+from redact.engine import common_words
+from redact.judge import JudgeMissing, StrandsJudge, make_judge, window
 
 
 class Judge:

@@ -10,8 +10,8 @@ import sys
 
 import pytest
 
-from oe_redact import CaseRedactor, Redacted, Redactor, ner
-from oe_redact.engine import common_words, name_words
+from redact import CaseRedactor, Redacted, Redactor, ner
+from redact.engine import common_words, name_words
 
 needs_model = pytest.mark.skipif(not ner.ready(), reason="the name model isn't on this machine")
 
@@ -22,9 +22,7 @@ SOP = (
 
 
 def test_importing_the_package_loads_nothing_from_pact():
-    code = (
-        "import sys, oe_redact, oe_redact.files, oe_redact.ner\nprint(any(m.startswith('pact') for m in sys.modules))"
-    )
+    code = "import sys, redact, redact.files, redact.ner\nprint(any(m.startswith('pact') for m in sys.modules))"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "False"
 
@@ -101,10 +99,10 @@ def test_with_the_model_and_a_vocabulary_it_finds_people_nobody_listed():
 def test_a_merchant_list_inside_a_src_folder_is_refused(tmp_path):
     from pathlib import Path
 
-    import oe_redact
-    from oe_redact import names
+    import redact
+    from redact import names
 
-    for inside in (Path(oe_redact.__file__).parent / "merchants.json", tmp_path / "app" / "src" / "m.json"):
+    for inside in (Path(redact.__file__).parent / "merchants.json", tmp_path / "app" / "src" / "m.json"):
         (tmp_path / "app" / "src").mkdir(parents=True, exist_ok=True)
         (tmp_path / "app" / "pyproject.toml").write_text("")
         assert names.load_snapshot(inside)[0] is None
@@ -143,7 +141,7 @@ def test_a_person_whose_first_word_is_not_the_merchants_stays_a_person():
 
 
 def test_a_whole_uk_postcode_goes_when_the_model_finds_only_part_of_it():
-    from oe_redact.redactor import _with_postcode
+    from redact.redactor import _with_postcode
 
     text = "The office is at 14 Larkspur Lane, Bristol, BS1 2AB, near the river."
     assert _with_postcode(text, "2AB", text.index("2AB")) == "BS1 2AB"
@@ -264,8 +262,8 @@ def test_the_same_input_gives_the_same_output_in_every_process():
     # Python orders sets of strings differently in each process, so names that tie on length (a shared surname) must
     # be ordered by something fixed, or the tokens and what's left as suspected change from run to run
     script = (
-        "from oe_redact import Redactor\n"
-        "from oe_redact.engine import common_words\n"
+        "from redact import Redactor\n"
+        "from redact.engine import common_words\n"
         "case = Redactor(vocabulary=common_words(), name_model='off').case(merchant='Quokka Wren Payments Ltd',"
         " people='Amara Okafor\\nChinwe Okafor\\nTunde Okafor Adeyemi\\nKemi Adeyemi')\n"
         "for t in ['Applicant: Okafor, Chinwe Amara.', 'Okafor signed; Adeyemi checked.', 'Ask Kemi Okafor and Tunde"
@@ -444,7 +442,7 @@ def test_a_card_number_split_across_table_cells_or_lines_is_hidden(text, expecte
 
 
 def test_the_read_back_pattern_finds_a_split_card_number():
-    from oe_redact.engine import SPLIT_CARD_RE
+    from redact.engine import SPLIT_CARD_RE
 
     assert SPLIT_CARD_RE.search("| 4111 1111 | 1111 1111 |")
 
@@ -608,7 +606,7 @@ def test_a_lone_word_the_model_tags_as_a_person_more_often_is_still_a_person():
     ],
 )
 def test_a_ticker_follows_only_when_spelled_from_the_names_letters(name, after, ticker):
-    from oe_redact.redactor import _ticker_follows
+    from redact.redactor import _ticker_follows
 
     text = name + after
     assert _ticker_follows(name, text, len(name)) is ticker
@@ -770,11 +768,11 @@ def test_a_public_body_is_never_a_person(body):
 
 
 def test_the_public_names_are_exported():
-    import oe_redact
+    import redact
 
-    assert {"gambling commission", "tracfin", "mga", "visa", "checkout.com"} <= oe_redact.PUBLIC_NAMES
-    assert not {"sec", "mas", "fos"} & oe_redact.PUBLIC_NAMES
-    assert "fiu" in oe_redact.PUBLIC_ENDINGS
+    assert {"gambling commission", "tracfin", "mga", "visa", "checkout.com"} <= redact.PUBLIC_NAMES
+    assert not {"sec", "mas", "fos"} & redact.PUBLIC_NAMES
+    assert "fiu" in redact.PUBLIC_ENDINGS
 
 
 @pytest.mark.parametrize(
