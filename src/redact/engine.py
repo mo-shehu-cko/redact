@@ -1109,6 +1109,9 @@ class Run:
         self.merchant_res = []  # spellings of the case's own merchant the index can't match: initials, glued, spaced
         # one-word merchants the caller listed, hidden as written whatever the other layers skip
         self.listed_words = set()
+        # the distinctive words of the merchant as the case names it, never of a phrase a rule later took for it, so
+        # one company taken for the merchant can't bring in another ("Wren Logistics" bringing in "Zorvane Logistics")
+        self.merchant_words = set()
         self.listed_mid = set()  # ordinary words of a merchant's name, hidden only mid-sentence
         self.global_index = global_index
         # City names and "based in X" places. Off by default: only people and merchants need hiding, and a judge
@@ -1152,6 +1155,11 @@ class Run:
                 self.keep.discard(term.lower())  # listing a company as a merchant overrides the built-in keep list
             self.merchant_terms.add(term)
         if explicit:
+            self.merchant_words |= {
+                w.lower()
+                for w in re.findall(r"[^\W_]+", _legal_free(name))
+                if len(w) >= 4 and w.lower() not in GENERIC_COMPANY_WORDS and not _kind_word(w)
+            }
             terms, res = merchant_forms(name, self.keep)
             self.merchant_terms |= terms
             self.merchant_res += res
@@ -1343,14 +1351,9 @@ class Run:
         }
 
     def _holds_merchant_word(self, phrase):
-        """Whether `phrase` has a distinctive word of any of the merchant's terms ("Wren" of "Wren Payments")."""
-        words = {
-            w.lower()
-            for t in self.merchant_terms
-            for w in re.findall(r"[^\W_]+", t)
-            if len(w) >= 4 and w.lower() not in GENERIC_COMPANY_WORDS
-        }
-        return bool(words) and any(w.lower() in words for w in re.findall(r"[^\W_]+", phrase))
+        """Whether `phrase` has a distinctive word of the merchant's name as the case gave it ("Wren" of "Quokka Wren
+        Payments Ltd"). A word that says what kind of body it is ("Bank", "Authority") never counts."""
+        return any(w.lower() in self.merchant_words for w in re.findall(r"[^\W_]+", phrase))
 
     def company_names(self, text):
         """A company name with a legal ending that contains one of the merchant's distinctive words, or whose first
@@ -1775,6 +1778,16 @@ COMPANY_ENDINGS = {
     "industries",
     "payments",
 }
+
+
+def _kind_word(word) -> bool:
+    """A word that names what kind of company or body something is: "Bank", "Payments", "Authority", "Trust"."""
+    low = word.lower()
+    return low in ORG_ENDINGS or low in COMPANY_ENDINGS or re.fullmatch(_KIND_WORD_RE, low) is not None
+
+
+# bank and fund words, which end a company's name as its kind ("Wren Bank", "Kestrel Savings", "Heron Trust")
+_KIND_WORD_RE = r"bank|banque|banco|bancorp|bankhaus|sparkasse|savings|trust|fund|capital|credit|finance|financial"
 
 
 def _lone_word(value, vocabulary=frozenset()) -> bool:

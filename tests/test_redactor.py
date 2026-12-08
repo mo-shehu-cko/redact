@@ -1201,3 +1201,27 @@ def test_an_organisation_with_a_merchant_word_is_the_merchant_at_the_start_of_a_
     case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Tembo Heron Payments Ltd")
     case._model = _TagsOrgs()
     assert str(case.redact(text)) == "[MERCHANT] sent it."
+
+
+class _TagsAllOrgs:
+    """A stand-in model that tags each of the given phrases as an organisation."""
+
+    def __init__(self, *phrases):
+        self.phrases = phrases
+
+    def spans(self, text, orgs=False):
+        found = re.finditer("|".join(map(re.escape, self.phrases)), text)
+        return [ner.Span(m.start(), m.end(), "org", 0.99) for m in found]
+
+
+def test_a_company_taken_for_the_merchant_never_brings_in_another():
+    case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Tembo Heron Payments Ltd")
+    case._model = _TagsAllOrgs("Heron Logistics", "Harbour Logistics", "Harbour Bank")
+    out = str(case.redact("Heron Logistics shipped. Harbour Logistics shipped. Harbour Bank paid."))
+    assert out.startswith("[MERCHANT] shipped.") and out.count("[MERCHANT]") == 1, out
+
+
+def test_a_merchant_named_for_its_kind_never_takes_in_other_companies_of_that_kind():
+    case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Tembo Bank Ltd")
+    case._model = _TagsAllOrgs("Quillmark Bank", "Tembo Bank")
+    assert str(case.redact("Quillmark Bank paid. Tembo Bank paid.")) == "Quillmark Bank paid. [MERCHANT] paid."
