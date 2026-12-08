@@ -1420,11 +1420,11 @@ def test_a_listed_persons_whole_name_is_hidden_in_any_case_and_order(people, tex
     assert "rowan" not in out and "summers" not in out and "[person-1] confirmed it." in out, out
 
 
-@pytest.mark.parametrize("people", ["Will Grant", "director: Will Grant"])
-def test_a_listed_name_made_of_first_name_words_keeps_its_case(people):
-    text = "We will grant access. The grant is annual. Will Grant signed."
+@pytest.mark.parametrize("people", ["Will Grant\nGrace Hope", "director: Will Grant\ndirector: Grace Hope"])
+def test_a_listed_name_made_of_ordinary_words_is_hidden_whole_in_any_case(people):
+    text = "will grant signed it. grace hope agreed. We will pay. The grace period is due. Will Grant left."
     out = str(Redactor(name_model="off", vocabulary=common_words()).case(people=people).redact(text))
-    assert out == "We will grant access. The grant is annual. [PERSON-1] signed.", out
+    assert out == "[PERSON-1] signed it. [PERSON-2] agreed. We will pay. The grace period is due. [PERSON-1] left.", out
 
 
 def test_a_listed_lone_word_name_keeps_its_case():
@@ -1512,7 +1512,8 @@ def test_a_name_in_capitals_is_hidden(text):
 @pytest.mark.parametrize(
     "text",
     [
-        "ANNUAL AML POLICY\nZED QUILLFEATHER",
+        "ANNUAL AML POLICY\nMASTERCARD SECURECODE PROGRAMME",
+        "REF: INV ABC XYZ 1234",
         "We host on AWS EKS in the EU.",
         "Use the GBP EUR USD accounts.",
         "WE WILL PAY THE INVOICE NEXT WEEK.",
@@ -1531,3 +1532,60 @@ def test_a_name_in_capitals_is_suspected_as_written_and_ordinary_words_in_capita
     assert dict(residual_candidates("Paid by ZED QUILLFEATHER today.", run)) == {"ZED QUILLFEATHER": 1}
     for text in ["Please READ CAREFULLY now.", "The ANNUAL BUDGET is attached.", "We SHIPPED ORDERS today."]:
         assert not residual_candidates(text, run), text
+
+
+@pytest.mark.parametrize(
+    "line, name",
+    [
+        ("director: Rowan Summers", "Rowan Summers"),
+        ("Rowan Summers: director", "Rowan Summers"),
+        ("UBO (25%): Rowan Summers", "Rowan Summers"),
+        ("Owner - Rowan Summers", "Rowan Summers"),
+        ("Head of Compliance – Ama Owusu", "Ama Owusu"),
+        ("Ama Owusu (UBO, 30%)", "Ama Owusu"),
+        ("director: Rowan Summers (25%)", "Rowan Summers"),
+        # a role on both sides: the line as written
+        ("director: compliance officer", "director: compliance officer"),
+        # no role on either side: the line as written
+        ("Kestrel Holdings: Rowan Summers", "Kestrel Holdings: Rowan Summers"),
+        ("Ama Owusu (née Mensah)", "Ama Owusu (née Mensah)"),
+        ("Rowan Summers", "Rowan Summers"),
+    ],
+)
+def test_a_role_line_lists_the_side_that_isnt_a_role(line, name):
+    from redact.engine import role_line_name
+
+    assert role_line_name(line) == name
+
+
+@pytest.mark.parametrize("people", ["Rowan Summers: director", "UBO (25%): Rowan Summers", "Rowan Summers (UBO, 30%)"])
+def test_a_person_from_a_role_line_is_hidden_in_any_case_and_the_role_stays(people):
+    case = Redactor(name_model="off", vocabulary=common_words()).case(people=people)
+    out = str(case.redact("rowan summers confirmed. The director agreed."))
+    assert out == "[PERSON-1] confirmed. The director agreed.", out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ANNUAL AML POLICY\nZED QUILLFEATHER\nHEAD OF COMPLIANCE",
+        "PAYMENT SENT VIA VISA ZED QUILLFEATHER TODAY",
+        "SIGNED BY TOBIAS LINDQVIST ON 3 MARCH",
+    ],
+)
+def test_a_name_in_a_line_in_capitals_is_hidden(text):
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text))
+    assert not any(w in out for w in ("ZED", "QUILLFEATHER", "TOBIAS", "LINDQVIST")) and "[PERSON-1]" in out, out
+    assert "AML POLICY" in out or "VIA VISA" in out or "SIGNED BY" in out, out
+
+
+@pytest.mark.parametrize(
+    "text, out",
+    [
+        ("Sent to Adaeze April Okonkwo today.", "Sent to [PERSON-1] today."),
+        ("Zed June Quillfeather approved.", "[PERSON-1] approved."),
+        ("The Quarterly March Review is due.", "The Quarterly March Review is due."),
+    ],
+)
+def test_a_month_between_two_names_is_a_middle_name(text, out):
+    assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == out

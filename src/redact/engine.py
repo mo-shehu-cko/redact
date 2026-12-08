@@ -1198,10 +1198,7 @@ class Run:
             if n.lower().startswith("merchant:"):
                 self.add_merchant(n.split(":", 1)[1].strip(), explicit=True)
             else:
-                # a role line ("director: Rowan Summers") lists the person after the colon
-                role, colon, name = n.partition(":")
-                listed = name.strip() if colon and re.fullmatch(r"[^\W\d_][\w .'’&/-]{0,40}", role.strip()) else n
-                self.pending_people.append(listed or n)
+                self.pending_people.append(role_line_name(n))
 
     def add_merchant(self, name, explicit=False):
         """A company name, without its legal ending, and its first word when that word is distinctive."""
@@ -1928,6 +1925,31 @@ _CALENDAR_WORDS = frozenset(
 )
 
 
+_ROLE_SPLIT_RE = re.compile(r"\s*(?::|\s[-–—]\s)\s*")
+_ROLES_RE = re.compile(rf"(?i)\b(?:{_ROLES})\b")
+
+
+def _is_role(side):
+    return bool(_ROLES_RE.search(side)) or any(w.lower().strip(".,") in _ROLE_WORDS for w in side.split())
+
+
+def role_line_name(line):
+    """The person in a role line: "director: Rowan Summers", "Rowan Summers: director", "UBO (25%): Rowan Summers",
+    "Owner - Rowan Summers", "Rowan Summers (UBO, 30%)". A line without a role on one side is the name as written
+    ("Rowan Summers")."""
+    parts = _ROLE_SPLIT_RE.split(line.strip(), maxsplit=1)
+    if len(parts) != 2:
+        # a role in brackets after the name ("Ama Owusu (UBO, 30%)")
+        m = re.fullmatch(r"\s*([^()]+?)\s*\(([^)]*)\)\s*", line)
+        return " ".join(m.group(1).split()) if m and _is_role(m.group(2)) and not _is_role(m.group(1)) else line
+    left, right = (re.sub(r"\([^)]*\)|[\d%]+", " ", p).strip(" ,.") for p in parts)
+    if left and right and _is_role(left) and not _is_role(right):
+        return " ".join(right.split())
+    if left and right and _is_role(right) and not _is_role(left):
+        return " ".join(left.split())
+    return line
+
+
 def kept_lead(value, keep=()):
     """The words a phrase starts with that are kept as they are ("Visa", "Stripe", a given provider), split from the
     rest: ("Visa", "Zed Quillfeather") for "Visa Zed Quillfeather", ("", phrase) when none lead."""
@@ -2455,16 +2477,15 @@ def redact_text(text, run):
             parts = [p for p in re.split(r"[\s,]+", n) if p]
             # a name made only of ordinary words ("Will", "Grace Hope", "Mark Price") goes only as written or in
             # capitals; any other name goes in any case. A listed person's whole name goes in any case and either
-            # order ("rowan summers", "summers, rowan") unless a word of it is also a first name ("Will Grant"): its
-            # lone words still keep their case, so "we will" and "we will grant access" stay
-            whole = (
-                run.made_by.get(tok) == "listed"
-                and len(parts) >= 2
-                and not any(p.lower().strip(".") in name_words() for p in parts)
-            )
+            # order ("rowan summers", "summers, rowan", "will grant signed it"): its lone words still keep their
+            # case, so "we will" stays
+            whole = run.made_by.get(tok) == "listed" and len(parts) >= 2
             replacements.append((n, tok, plain_name(n) and not whole))
             if whole and len(parts) == 2:
-                replacements += [(f"{parts[1]}, {parts[0]}", tok, False), (f"{parts[1]} {parts[0]}", tok, False)]
+                replacements.append((f"{parts[1]}, {parts[0]}", tok, False))
+                # without the comma only when the name isn't ordinary words: "Hunter will sign" stays for Will Hunter
+                if not plain_name(n):
+                    replacements.append((f"{parts[1]} {parts[0]}", tok, False))
             if ascii_fold(n) != n:
                 replacements.append((ascii_fold(n), tok, False))
             if len(parts) < 2:
@@ -2581,6 +2602,35 @@ def _multi_word_places() -> tuple[str, ...]:
     return tuple(sorted({ascii_fold(p) for p in COUNTRIES | CITIES if " " in p}))
 
 
+def _caps_line_names(text, run):
+    """In a line all in capitals, where every word is capitalised, a word of 5 letters or more in no word list with the
+    one or two words before it that could be a name: "ZED QUILLFEATHER" of "PAYMENT SENT VIA VISA ZED QUILLFEATHER
+    TODAY". Pairs only, so a lone brand or code in a heading ("MASTERCARD SECURECODE") is left."""
+    vocabulary = run.vocabulary or None
+    kept = {w for phrase in run.keep for w in phrase.split()}
+
+    def name_like(w):
+        low = w.lower()
+        return not (low in kept or low in SHORT_WORDS or low in COMMON_TITLE_WORDS or low in _CALENDAR_WORDS)
+
+    out = []
+    for line in text.split("\n"):
+        if re.search(r"[a-z]", line) or not re.search(r"[A-Z]{2}", line):
+            continue
+        words = [m.group(0) for m in re.finditer(r"[A-Z][A-Z'’\-]+", line)]
+        for i, w in enumerate(words):
+            if len(w) < 5 or known_word(w, vocabulary) or not name_like(w):
+                continue
+            k = i
+            while k > 0 and i - k < 2 and name_like(words[k - 1]) and f"{words[k - 1]} " in line:
+                k -= 1
+            if k < i:
+                written = " ".join(words[k : i + 1])
+                if written in line:
+                    out.append((written, " ".join(x.capitalize() for x in words[k : i + 1])))
+    return out
+
+
 def residual_candidates(text, run):
     """Title-case phrases that no layer explained and the keep list does not cover."""
     found = Counter()
@@ -2595,6 +2645,7 @@ def residual_candidates(text, run):
         long_word = any(len(w) >= 5 and not known_word(w, run.vocabulary or None) for w in words)
         if 2 <= len(words) <= 4 and long_word and re.search(r"[a-z]", line):
             runs.append((m.group(0), " ".join(w.capitalize() for w in m.group(0).split())))
+    runs += _caps_line_names(clean, run)
     for written, value in runs:
         # a kept word in front ("Visa Zed Quillfeather") is split off, and the rest is checked alone
         run_words = value.split()
@@ -2617,7 +2668,9 @@ def residual_candidates(text, run):
             continue
         if phrase.lower() in CITIES or phrase.lower() in COUNTRIES:
             continue  # a place, left readable on purpose (Run.places)
-        if phrase.lower() in run.keep or any(w in COMMON_TITLE_WORDS or w in SUSPECT_IGNORE for w in words):
+        # a day or month between two words is a middle name ("Zed April Quillfeather"), not a common word
+        common = [w for i, w in enumerate(words) if not (0 < i < len(words) - 1 and w in _CALENDAR_WORDS)]
+        if phrase.lower() in run.keep or any(w in COMMON_TITLE_WORDS or w in SUSPECT_IGNORE for w in common):
             continue
         if all(w in run.keep for w in words):
             continue
@@ -2747,7 +2800,8 @@ def names_from_lines(lines: str) -> list[str]:
     for line in lines.splitlines():
         if line.lstrip().startswith("#"):
             continue
-        for part in line.split(","):
+        # a comma inside brackets stays ("Ama Owusu (UBO, 30%)")
+        for part in re.split(r",(?![^(]*\))", line):
             part = part.strip()
             if part and part.strip(" .").lower() not in LEGAL_ONLY:
                 out.append(part)

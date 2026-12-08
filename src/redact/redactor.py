@@ -488,9 +488,10 @@ class CaseRedactor:
                         run.weak_names.add(phrase)
 
     def _model_names(self, text: str) -> None:
-        """The model reads a copy the same length as the text, with two changes. Letters joined by "/" or "_"
+        """The model reads a copy the same length as the text, with three changes. Letters joined by "/" or "_"
         ("Tunde/Adeyemi", "tunde_adeyemi") and table cells ("| Ngozi | Okonkwo-Eze |") are split by a space. A
-        lower-case word in no word list is capitalised ("ask kemi" reads as "ask Kemi"): the model goes by capitals."""
+        lower-case word in no word list is capitalised ("ask kemi" reads as "ask Kemi"): the model goes by capitals. A
+        line in capitals is read in title case ("ZED QUILLFEATHER" reads as "Zed Quillfeather")."""
         run = self._run
         vocabulary = self.vocabulary or frozenset()
         split = re.sub(r"(?<=[^\W\d_])[/_](?=[^\W\d_])|[|\t]", " ", text)
@@ -504,6 +505,21 @@ class CaseRedactor:
             return w
 
         cased = re.sub(r"(?<![^\W\d_])[a-z][a-z'’\-]*[a-z](?![^\W\d_])", cap, split)
+
+        # a line in capitals ("SIGNED BY ZED QUILLFEATHER", a form or a heading) is read in title case, where its
+        # lower-case form is the same length so every span maps back
+        def title_word(m):
+            low = m.group(0).lower()
+            return m.group(0)[0] + low[1:] if len(low) == len(m.group(0)) else m.group(0)
+
+        def title_line(m):
+            line = m.group(0)
+            if re.search(r"[^\W\d_]{2}", line) and not re.search(r"[a-zß-ÿ]", line):
+                return re.sub(r"(?<![^\W\d_])[^\W\d_]{2,}", title_word, line)
+            return line
+
+        cased = re.sub(r"[^\n]+", title_line, cased)
+        titled = re.sub(r"[^\n]+", title_line, text)
         # a model that takes `orgs` gives organisations too, so names it tags as one are still found
         with_orgs = "orgs" in inspect.signature(self._model.spans).parameters
         spans = list(self._model.spans(cased, orgs=True) if with_orgs else self._model.spans(cased))
@@ -521,7 +537,8 @@ class CaseRedactor:
                 run.why["model.org_to_merchant"] += 1
                 run.add_merchant(value)
         people_before = sum(sp.kind == "person" for sp in spans)
-        spans = _names_tagged_as_orgs(spans, text, run.keep, vocabulary)
+        # read as title case too, so a name in a line in capitals passes the same checks
+        spans = _names_tagged_as_orgs(spans, titled, run.keep, vocabulary)
         spans = _split_at_sentence_ends(spans, text)
         run.why["model.org_to_person"] += max(0, sum(sp.kind == "person" for sp in spans) - people_before)
         # on the copy the model read, so "Financial_Conduct_Authority" in a sheet name counts too
