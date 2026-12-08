@@ -16,30 +16,214 @@ that also redacts its judge evidence, and builds its default redactor with its o
 
 from __future__ import annotations
 
+import inspect
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from oe_redact import tracing
 from oe_redact.engine import (
+    _ACRONYM_BODIES,
     CITIES,
     CITY_EXONYMS,
     COUNTRIES,
+    GENERIC_COMPANY_WORDS,
     LEGAL_ONLY,
+    ORG_ENDINGS,
     POSTCODE_RE,
+    PUBLIC_BODIES,
     TEAM_WORDS,
     TOKEN_RE,
     Result,
     Run,
     ascii_fold,
+    kept_word,
     name_words,
     names_from_lines,
     normalise,
+    not_person,
     read_back,
     redact_text,
     residual_candidates,
 )
 from oe_redact.engine import known_word as engine_known
+from oe_redact.judge import PERSON_AT, make_judge
+
+
+def _name_like(word: str, keep, vocabulary, ordinary_ok: bool = False) -> bool:
+    """A word that could be part of a person's name: capitalised ("Arvelo") or in capitals of four letters or more
+    ("ARVELO"), and no company, team, place, legal, or kept word, nor an ordinary one unless `ordinary_ok` (a name
+    with a particle, where "Ana" of "Ana dos Santos" is a first name)."""
+    w = word.strip(",.;:()'’\"")
+    low = w.lower()
+    if len(w) < 2 or not w[:1].isalpha():
+        return False
+    if not ((w[0].isupper() and any(c.islower() for c in w[1:])) or (w.isupper() and len(w) >= 4 and w.isalpha())):
+        return False
+    return not (
+        (not ordinary_ok and (engine_known(low) or low in vocabulary))
+        or low in keep
+        or low in ORG_ENDINGS
+        or low in TEAM_WORDS
+        or low in GENERIC_COMPANY_WORDS
+        or low in LEGAL_ONLY
+        or low in CITIES
+        or low in COUNTRIES
+    )
+
+
+# lower-case words inside a name ("Maria de Souza", "Pieter van der Berg")
+_NAME_PARTICLES = {
+    "de",
+    "da",
+    "do",
+    "dos",
+    "das",
+    "van",
+    "der",
+    "den",
+    "von",
+    "bin",
+    "binti",
+    "al",
+    "el",
+    "di",
+    "du",
+    "la",
+    "le",
+}
+
+
+_COIN_WORD_RE = re.compile(r"(?i)\b(?:coin|token|protocol|chain|network|finance|swap|dao|cash|classic)\b")
+
+
+def _failure(exc: Exception) -> dict:
+    """How a failed run shows in its trace: a refusal's problem counts, or another error's type, never its message."""
+    if isinstance(exc, RedactionRefused):
+        return {"refused": dict(exc.problems)}
+    return {"error": type(exc).__name__}
+
+
+def _failure_type(exc: Exception) -> str:
+    return "refused" if isinstance(exc, RedactionRefused) else type(exc).__name__
+
+
+def _trace_body(run, why: Counter, made: set, **fields) -> dict:
+    """A trace's output: what the run decided since `why` was taken and the placeholders it made since `made`, with
+    the rule behind each. No text from the input."""
+    body = {k: v for k, v in fields.items() if v not in (None, {}, 0)}
+    body["decisions"] = tracing.since(run.why, why)
+    new = {tok: rule for tok, rule in run.made_by.items() if tok not in made}
+    if new:
+        body["new_placeholders"] = new
+    return body
+
+
+_TICKER_RE = re.compile(r"\s*\(([A-Z0-9]{3,10})\)")
+
+
+def _ticker_follows(name: str, text: str, end: int) -> bool:
+    """Whether a ticker made from the name's own letters follows it: three or more capitals, starting with the
+    name's first letter and spelled from its letters in order ("Shiba Inu (SHIB)", "Bitcoin (BTC)"). A role
+    ("Kemi Arvelo (MLRO)"), a person's initials ("(KA)"), or a user name holding a word of the name isn't one."""
+    m = _TICKER_RE.match(text, end)
+    if not m:
+        return False
+    letters, ticker = re.sub(r"[^A-Z0-9]", "", name.upper()), m.group(1)
+    if not letters or ticker[0] != letters[0]:
+        return False
+    words = re.findall(r"[A-Z0-9]{3,}", name.upper())
+    if len(words) > 1 and any(w in ticker for w in words):
+        return False  # a user name made from a person's name ("Grace Mensah (GMENSAH)")
+    if len(name.split()) > 1 and not _COIN_WORD_RE.search(name):
+        # a name of two or more words needs the ticker to be its first letters ("Shiba Inu (SHIB)"), so a person's
+        # initials in a sign-off ("Kemi Arvelo (KAR)") never count
+        return letters.startswith(ticker)
+    rest = iter(letters)
+    return all(ch in rest for ch in ticker)
+
+
+def _lone_word_tagged(phrase: str) -> str:
+    """A model span's text as one lower-case word, without a possessive ("Fabrikam's" -> "fabrikam"), or "" when
+    it's more than one word."""
+    words = phrase.split()
+    if len(words) != 1:
+        return ""
+    return re.sub(r"['’]s$", "", words[0]).lower()
+
+
+# a full stop after a word of two or more letters that isn't a title, then a space: a sentence ends there
+_TITLES = "mr|mrs|ms|dr|prof|st|jr|sr|jnr|snr|rev|hon|sra|srta|capt|col|gen|sgt|lt|fr|mme|mlle|sig|esq"
+_SENTENCE_END_RE = re.compile(r"(?<![^\W\d_])(?!(?:" + _TITLES + r")\.)([^\W\d_]{2,})[.!?]\s+(?=[^\W\d_])", re.I)
+
+
+def _not_a_name_word(word, vocabulary):
+    """A word no one is named, before a body word in a span the model called a person: a place, a public body, a team,
+    company or organisation word. An ordinary word isn't enough: "Rose", "Hunter" and "Baker" are names too."""
+    low = word.lower().strip(".,'’")
+    if low in COUNTRIES or low in CITIES or low in PUBLIC_BODIES or low in TEAM_WORDS or low in ORG_ENDINGS:
+        return True
+    return low in GENERIC_COMPANY_WORDS
+
+
+def _split_at_sentence_ends(spans, text):
+    """A person span that runs across the end of a sentence ("Kemi Zorbalek. Science ...") is two spans, so the
+    word starting the next sentence isn't taken for part of the name. The later part is never a strong hit, so an
+    ordinary word alone there ("Science") stays readable. Initials ("J. Smith") and titles ("Dr. Banerjee") don't end
+    a sentence."""
+    out = []
+    for sp in spans:
+        if sp.kind != "person":
+            out.append(sp)
+            continue
+        start, weak = sp.start, min(sp.score, STRONG_MODEL_SCORE - 0.01)
+        for m in _SENTENCE_END_RE.finditer(text, sp.start, sp.end):
+            out.append(replace(sp, start=start, end=m.end(1), score=sp.score if start == sp.start else weak))
+            start = m.end()
+        out.append(replace(sp, start=start, score=weak) if start != sp.start else sp)
+    return out
+
+
+def _names_tagged_as_orgs(spans, text, keep, vocabulary):
+    """The model often tags a name it doesn't know as an organisation. An organisation right after a person, with only
+    a space between ("Kemi" then "Arvelo"), joins that person. One of two to four words that could each be part of a
+    name, with no legal ending after it ("Kemi Arvelo is the MLRO"), is taken for a person. Every other organisation is
+    dropped: they aren't redacted here."""
+    # people tagged in pieces with only spaces between ("Pieter", then "van der Berg") are one name
+    people = []
+    for p in sorted((s for s in spans if s.kind == "person"), key=lambda s: s.start):
+        if people and 0 <= p.start - people[-1].end <= 2 and not text[people[-1].end : p.start].strip(" \t"):
+            people[-1] = replace(people[-1], end=max(p.end, people[-1].end), score=min(p.score, people[-1].score))
+        else:
+            people.append(p)
+    out = [s for s in spans if s.kind not in ("person", "org")]
+    for o in sorted((s for s in spans if s.kind == "org"), key=lambda s: s.start):
+        words = text[o.start : o.end].split()
+        # every word could be part of a name, a particle allowed between two that are ("de" in "Maria de Souza"); a
+        # particle also lets an ordinary word in ("Ana dos Santos")
+        inner = any(0 < i < len(words) - 1 and w in _NAME_PARTICLES for i, w in enumerate(words))
+        if not words or not all(
+            _name_like(w, keep, vocabulary, ordinary_ok=inner) or (0 < i < len(words) - 1 and w in _NAME_PARTICLES)
+            for i, w in enumerate(words)
+        ):
+            continue
+        before = next((p for p in people if 0 <= o.start - p.end <= 2 and not text[p.end : o.start].strip(" \t")), None)
+        if before is not None and len(words) <= 2:
+            people[people.index(before)] = replace(before, end=o.end, score=min(before.score, o.score))
+        elif 2 <= len(words) <= 4 and not _COMPANY_AFTER_RE.match(text, o.end):
+            people.append(replace(o, kind="person"))
+    return out + people
+
+
+# a public body written out, with any spaces or line break between its words: a model hit on part of one ("Task
+# Force" of "Financial Action Task Force") is never a person
+_PUBLIC_BODY_RE = re.compile(
+    r"(?<!\w)(?:"
+    + "|".join(r"\s+".join(map(re.escape, b.split())) for b in sorted(PUBLIC_BODIES, key=len, reverse=True) if " " in b)
+    + r")(?!\w)",
+    re.I,
+)
 
 # a model hit this sure is a person even when it's one ordinary word ("Smith" alone)
 STRONG_MODEL_SCORE = 0.9
@@ -130,11 +314,13 @@ class Redactor:
         places: bool = False,
         name_model: str = "required",
         vocabulary: frozenset[str] | None = None,
+        judge=None,
     ):
         if name_model not in ("required", "off"):
             raise ValueError(f"name_model is required or off, not {name_model!r}")
         self.names, self.keep, self.strict, self.global_index = names, keep, strict, global_index
         self.places, self.name_model, self.vocabulary = places, name_model, vocabulary
+        self.judge = make_judge(judge)  # one judge for every case, so its model loads once
 
     def case(self, *, merchant: str = "", people: str = "") -> CaseRedactor:
         """A fresh token map for one case, on these shared settings. `merchant` is the case's own merchant, as the
@@ -149,6 +335,7 @@ class Redactor:
             places=self.places,
             name_model=self.name_model,
             vocabulary=self.vocabulary,
+            judge=self.judge,
         )
 
 
@@ -165,6 +352,7 @@ class CaseRedactor:
         places: bool = False,
         name_model: str = "off",
         vocabulary: frozenset[str] | None = None,
+        judge=None,
     ):
         """`names`: one per line; a plain line is a person and `merchant: Name` a company. `keep`: phrases to leave
         alone. `global_index`: a `NameIndex` of every known merchant, from `oe_redact.names`, or None."""
@@ -173,10 +361,12 @@ class CaseRedactor:
             self._run.person("name:" + n.lower(), [n], explicit=True)
         self._run.pending_people = []
         self._run.vocabulary = vocabulary or frozenset()
+        self._run.judge = make_judge(judge)
         self.strict = strict
         self.vocabulary = vocabulary
         self._model = None
         self._read: set[int] = set()  # hashes of texts `_detect` has read, so `prepare` then `redact` reads once
+        self._in_document = False  # inside `document`, whose one trace covers every text it redacts
         if name_model == "required":
             from oe_redact.ner import NameModel
 
@@ -191,13 +381,18 @@ class CaseRedactor:
         self._read.add(key)
         # placeholders from an earlier redaction, such as [PERSON] or [MERCHANT], are blanked so no layer reads them
         text = TOKEN_RE.sub(lambda m: " " * len(m.group(0)), text)
+        run.context = text
         for m in SPACED_LETTERS_RE.finditer(text):
             for piece in re.split(r" {2,}", m.group(0)):
                 word = piece.replace(" ", "")
                 low = word.lower()
                 if len(word) >= 5 and word.isalpha() and not engine_known(low) and low not in (self.vocabulary or ()):
                     if not run.merchant_spans(word) and low not in run.keep:
-                        run.person("name:" + low, [piece])
+                        run.rule = "spaced_letters"
+                        try:
+                            run.person("name:" + low, [piece])
+                        finally:
+                            run.rule = "pattern"
         if self._model is not None:
             self._model_names(text)
         if self.vocabulary is not None:
@@ -232,10 +427,27 @@ class CaseRedactor:
             return w
 
         cased = re.sub(r"(?<![^\W\d_])[a-z][a-z'’\-]*[a-z](?![^\W\d_])", cap, split)
-        spans = list(self._model.spans(cased))
+        # a model that takes `orgs` gives organisations too, so names it tags as one are still found
+        with_orgs = "orgs" in inspect.signature(self._model.spans).parameters
+        spans = list(self._model.spans(cased, orgs=True) if with_orgs else self._model.spans(cased))
         for span in spans:
+            word = _lone_word_tagged(text[span.start : span.end])
+            if word:
+                run.model_tags[(word, span.kind)] += 1
+        for span in spans:
+            run.why[f"model.span.{span.kind}"] += 1
+        people_before = sum(sp.kind == "person" for sp in spans)
+        spans = _names_tagged_as_orgs(spans, text, run.keep, vocabulary)
+        spans = _split_at_sentence_ends(spans, text)
+        run.why["model.org_to_person"] += max(0, sum(sp.kind == "person" for sp in spans) - people_before)
+        # on the copy the model read, so "Financial_Conduct_Authority" in a sheet name counts too
+        bodies = [(m.start(), m.end()) for m in _PUBLIC_BODY_RE.finditer(split)]
+        for span in spans:
+            if span.kind == "person" and any(a <= span.start and span.end <= b for a, b in bodies):
+                run.why["model.skip.public_body"] += 1
+                continue
             value = text[span.start : span.end].strip(" ,.;:()_/")
-            if len(value) < 2 or value.lower() in run.keep or re.fullmatch(r"(?:[A-Za-z]\.){2,}[A-Za-z]?\.?", value):
+            if len(value) < 2 or kept_word(value, run.keep) or re.fullmatch(r"(?:[A-Za-z]\.){2,}[A-Za-z]?\.?", value):
                 continue
             if span.kind != "person":
                 rest = re.sub(r"^[\d\s,.\-/]+", "", value).strip().lower()
@@ -246,24 +458,79 @@ class CaseRedactor:
             # keep the words that read as a name: capitalised in the text, written in another script, or coined
             # words this pass capitalised; drop the rest ("mlro" in "the mlro is tunde adeyemi")
             base = text.index(value, span.start)
+            found = list(re.finditer(r"[^\s/_,;:()]+", value))
             words = [
                 m.group(0)
-                for m in re.finditer(r"[^\s/_,;:()]+", value)
-                if m.group(0)[:1].isupper() or not m.group(0)[:1].isascii() or base + m.start() in coined
+                for k, m in enumerate(found)
+                if m.group(0)[:1].isupper()
+                or not m.group(0)[:1].isascii()
+                or base + m.start() in coined
+                # a particle inside the name stays in it, so the whole name is replaced ("Maria de Souza")
+                or (0 < k < len(found) - 1 and m.group(0) in _NAME_PARTICLES)
             ]
-            words = [w for w in words if w.lower() not in run.keep]
+            # a kept word leaves the name, but a body's acronym inside a longer name is part of it ("PRA OKAFOR")
+            many = len(words) > 1
+            words = [w for w in words if not kept_word(w, run.keep) or (many and w.lower() in _ACRONYM_BODIES)]
+            # a role or body led by an article ("The BSA Officer", "Your Account Manager") is no one's name
+            if len(words) >= 2 and words[0].lower() in ("the", "our", "your") and not_person(" ".join(words)):
+                run.why["model.skip.role"] += 1
+                continue
+            # an article the model took into the name ("The Kemi Okafor case") isn't part of it
+            while len(words) > 1 and words[0].lower() in ("the", "our", "your"):
+                words = words[1:]
+            # a person span ending in an organisation word ("Kemi Okafor FIU", "Ada Agency") is a person beside a body,
+            # unless the words before it are no one's name ("Italian FIU", "Payments Team")
+            if len(words) >= 2 and words[-1].lower().strip(".,") in ORG_ENDINGS:
+                rest = words[:-1]
+                if all(_not_a_name_word(w, vocabulary) for w in rest):
+                    run.why["model.skip.body_ending"] += 1
+                    continue
+                words = rest
             if not words:
                 continue
             whole = " ".join(words)
+            # a lone word the model calls an organisation more often than a person, in this case so far, is one: a
+            # payment firm's own policy names it a hundred times as a firm, and once ("X provides ...") as a person
+            lone = _lone_word_tagged(whole)
+            if lone and run.model_tags[(lone, "org")] > run.model_tags[(lone, "person")]:
+                run.why["model.skip.mostly_org"] += 1
+                continue
+            # a coin or token with its ticker after it ("Shiba Inu (SHIB)") is a product, never a person
+            if _ticker_follows(whole, text, span.end):
+                run.why["model.skip.ticker"] += 1
+                continue
             # a "person" followed by a legal ending is a company: "Zorbalek Technology Quintavelle Co. Ltd."
             if _COMPANY_AFTER_RE.match(text, span.end):
+                run.why["model.to_merchant.legal_ending"] += 1
                 run.add_merchant(whole)
                 continue
-            run.person(
-                "name:" + whole.lower(),
-                [value if len(words) == len(value.split()) else whole],
-                strong=span.score >= STRONG_MODEL_SCORE,
-            )
+            run.rule = "model.strong" if span.score >= STRONG_MODEL_SCORE else "model"
+            try:
+                run.person(
+                    "name:" + whole.lower(),
+                    [value if len(words) == len(value.split()) else whole],
+                    strong=span.score >= STRONG_MODEL_SCORE,
+                )
+            finally:
+                run.rule = "pattern"
+
+    def _judge_leftovers(self, text: str, output: str) -> str:
+        """Name-like phrases no rule explained, put to the judge: one it calls a person at `PERSON_AT` or above is
+        redacted as one, and the text is redacted again."""
+        run = self._run
+        if run.judge is None:
+            return output
+        run.context = text
+        added = False
+        for phrase in residual_candidates(output, run):
+            verdict = run.ask_judge(phrase)
+            if verdict and verdict[0] == "person" and verdict[1] >= PERSON_AT:
+                run.rule = "judge"
+                try:
+                    added = bool(run.person("name:" + phrase.lower(), [phrase], strong=True)) or added
+                finally:
+                    run.rule = "pattern"
+        return redact_text(text, run) if added else output
 
     def prepare(self, texts) -> None:
         """Read every text of a case before any is redacted, so a name spotted in one document (an MLRO field) is
@@ -275,12 +542,37 @@ class CaseRedactor:
                 self._run.harvest(t)
 
     def redact(self, text: str, *, source: str = "") -> Redacted:
+        """`text` with every personal and merchant detail replaced by a placeholder. Raises `RedactionRefused` when
+        the read-back finds something left. Traced as "redact.text", unless it's part of a `document`, whose trace
+        covers it."""
+        if self._in_document:
+            return self._redact(text, source)
+        run = self._run
+        why, made, failed = Counter(run.why), set(run.made_by), None
+        # an error is raised again after the trace closes, so its message (which can name the file) isn't recorded
+        try:
+            with tracing.start("redact.text") as trace:
+                trace.input({"chars": len(text), "sha256": tracing.short_hash(text)})
+                try:
+                    out = self._redact(text, source)
+                except Exception as exc:  # noqa: BLE001 - recorded by type only, then raised below
+                    failed = exc
+                    trace.output(_trace_body(run, why, made, **_failure(exc)))
+                    raise tracing.Failed(_failure_type(exc)) from None
+                trace.output(_trace_body(run, why, made, counts=out.report.counts, suspected=len(out.report.suspected)))
+        except tracing.Failed:
+            raise failed from None
+        if failed is not None:  # tracing was off, so nothing stood in for the error
+            raise failed
+        return out
+
+    def _redact(self, text: str, source: str) -> Redacted:
         run = self._run
         before = Counter(run.counts)
         text = normalise(text)
         self._detect(text)
         run.harvest(text)
-        output = redact_text(text, run)
+        output = self._judge_leftovers(text, redact_text(text, run))
         problems = read_back(output, run)
         if problems:
             raise RedactionRefused(source, dict(problems))
@@ -299,7 +591,7 @@ class CaseRedactor:
         self._detect(text)
         run.harvest(text)
         start = len(run.trace)
-        output = redact_text(text, run)
+        output = self._judge_leftovers(text, redact_text(text, run))
         candidates = residual_candidates(output, run)
         return Result(
             output=output,
@@ -321,14 +613,53 @@ class CaseRedactor:
         if label and NAME_FIELD_RE.search(label[-160:]) and 2 <= len(value) <= 80 and not re.search(r"\d|@", value):
             words = value.split()
             if 1 <= len(words) <= 5 and value.lower() not in self._run.keep:
-                self._run.person("name:" + value.lower(), [value])
+                self._run.rule = "name_field"
+                try:
+                    self._run.person("name:" + value.lower(), [value])
+                finally:
+                    self._run.rule = "pattern"
 
     def document(self, path: Path) -> RedactedDocument:
         """Any file, read by `oe_redact.files` and redacted segment by segment, with this case's token map.
         Raises `RedactionRefused` if any segment fails; a file with no text comes back with `skipped` set."""
         from oe_redact.files import read
 
-        doc = read(path)
+        run = self._run
+        why, made, counts, failed = Counter(run.why), set(run.made_by), Counter(run.counts), None
+        try:
+            with tracing.start("redact.document") as trace:
+                try:
+                    size = path.stat().st_size
+                except OSError:
+                    size = None
+                self._in_document = True
+                try:
+                    doc = read(path)
+                    trace.input({"kind": tracing.kind(doc.kind), "bytes": size, "segments": len(doc.segments)})
+                    result = self._document(doc)
+                except Exception as exc:  # noqa: BLE001 - recorded by type only, then raised below
+                    failed = exc
+                    trace.output(_trace_body(run, why, made, **_failure(exc)))
+                    raise tracing.Failed(_failure_type(exc)) from None
+                finally:
+                    self._in_document = False
+                trace.output(
+                    _trace_body(
+                        run,
+                        why,
+                        made,
+                        counts=tracing.since(run.counts, counts),
+                        skipped=doc.skipped or None,
+                        skipped_parts=len(doc.skipped_parts),
+                    )
+                )
+        except tracing.Failed:
+            raise failed from None
+        if failed is not None:  # tracing was off, so nothing stood in for the error
+            raise failed
+        return result
+
+    def _document(self, doc) -> RedactedDocument:
         for seg in doc.segments:
             self.name_field(seg.label, seg.text)
         self.prepare([doc.name, *(t for seg in doc.segments for t in (seg.location, seg.text))])

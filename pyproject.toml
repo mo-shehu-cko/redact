@@ -8,8 +8,12 @@ dependencies = [
     "onnxruntime>=1.20",
     "openpyxl>=3.1.5",
     "pypdf>=6",
+    "pypdfium2>=5",
     "tokenizers>=0.21",
 ]
+
+[project.optional-dependencies]
+trace = ["traceact>=1.5.0"]
 
 [build-system]
 requires = ["uv_build>=0.13.6,<0.14.0"]

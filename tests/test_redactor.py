@@ -4,6 +4,7 @@ is invented."""
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 
@@ -332,6 +333,15 @@ def test_a_name_after_a_sign_off_on_the_same_line_is_a_person(text, expected):
 
 
 @pytest.mark.parametrize(
+    "text",
+    ["Sincerely,\nThe BSA Officer", "Kind regards,\nOur Compliance Team", "Kind regards,\nThe Zorbalek Desk"],
+)
+def test_a_role_or_body_led_by_an_article_after_a_sign_off_stays(text):
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text))
+    assert out == text
+
+
+@pytest.mark.parametrize(
     ("text", "expected"),
     [
         (
@@ -437,3 +447,411 @@ def test_the_read_back_pattern_finds_a_split_card_number():
     from oe_redact.engine import SPLIT_CARD_RE
 
     assert SPLIT_CARD_RE.search("| 4111 1111 | 1111 1111 |")
+
+
+def test_a_social_media_handle_is_hidden():
+    r = Redactor(name_model="off").case(merchant="Quokkawren Holdings")
+    assert str(r.redact("Instagram: @larkspurpay")) == "Instagram: [HANDLE]"
+    assert "larkspur" not in str(r.redact("Follow @larkspur_pay.ltd on X."))
+    assert str(r.redact("Meet @ 3pm, price @ 5%")) == "Meet @ 3pm, price @ 5%"
+    assert "[HANDLE]" not in str(r.redact("ada@larkspur.example"))
+    assert str(r.redact("See https://www.tiktok.com/@larkspurpay/video/1 now")) == "See [URL] now"
+    assert str(r.redact("Also x.com/@larkspurpay")) == "Also [URL]"
+    assert str(r.redact("By @LarkspurPayoutsLimitedOfficialAccountUK2026.")) == "By [HANDLE]."
+    assert str(r.redact("Call @3pm or @10AM, pay @100, in @2026.")) == "Call @3pm or @10AM, pay @100, in @2026."
+    assert str(r.redact("Ask @3dsecure")) == "Ask [HANDLE]"
+    assert str(r.redact("Fee @1_000 each")) == "Fee @1_000 each"
+    for kept in ("ada_@x", "word.@x"):
+        assert kept in str(r.redact(f"see {kept} here"))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "HMT",
+        "Contact: FINTRAC",
+        "Contact person: FinCEN",
+        "Name: HMT",
+        "Signed by: NCA",
+        "MLRO: FINTRAC",
+        "Please ask FinCEN to resend.",
+        "cc FinCEN",
+        "Contact: HMT/OFSI",
+        "Contact: BSA",
+    ],
+)
+def test_a_public_body_stays_readable_whichever_rule_takes_it_for_a_name(text):
+    assert str(Redactor(name_model="off").case().redact(text)) == text
+
+
+def test_a_person_next_to_a_public_body_is_still_redacted():
+    out = (
+        Redactor(name_model="off")
+        .case(people="Pieter Quintavelle")
+        .redact("Contact: Pieter Quintavelle, who reports to FINTRAC and the Financial Action Task Force.")
+    )
+    text = str(out)
+    assert "Quintavelle" not in text and "Pieter" not in text
+    assert "FINTRAC" in text and "Financial Action Task Force" in text
+
+
+@pytest.mark.parametrize(
+    "text, name",
+    [
+        ("Contact: Esma Yilmaz", "Yilmaz"),
+        ("Please ask Esma to resend.", "Esma"),
+        ("Contact: Irs Kovac", "Kovac"),
+        ("Contact: Ashley Force", "Force"),
+        ("Signed by: Brittany Force", "Brittany"),
+    ],
+)
+def test_a_person_whose_name_is_also_a_public_body_or_org_word_is_still_redacted(text, name):
+    assert name not in str(Redactor(name_model="off").case().redact(text))
+
+
+def test_a_task_force_is_an_organisation():
+    text = "Contact: Northern Fraud Task Force"
+    assert str(Redactor(name_model="off").case().redact(text)) == text
+
+
+@needs_model
+def test_a_public_body_written_out_is_never_partly_a_person():
+    text = (
+        "Our policies follow the Financial Action Task Force recommendations and Financial Crimes\n"
+        "Enforcement Network guidance. Contact Pieter Quintavelle at the Financial Conduct Authority."
+    )
+    out = str(Redactor().case().redact(text))
+    for body in ("Financial Action Task Force", "Financial Crimes\nEnforcement Network", "Financial Conduct Authority"):
+        assert body in out
+    assert "Quintavelle" not in out
+
+
+@needs_model
+@pytest.mark.parametrize(
+    "text, gone",
+    [
+        ("Kemi Arvelo is the MLRO.", ("Kemi", "Arvelo")),  # the model tags the whole name as an organisation
+        ("Kemi Arvelo", ("Kemi", "Arvelo")),  # a person, then an organisation: one name
+        ("Maria de Souza is the MLRO.", ("Maria", "Souza")),
+        ("Pieter van der Berg is the MLRO.", ("Pieter", "van der", "Berg")),
+        ("Ana dos Santos signed.", ("Ana", "Santos")),
+    ],
+)
+def test_a_name_the_model_takes_for_an_organisation_is_still_redacted(text, gone):
+    out = str(Redactor().case().redact(text))
+    assert not any(w in out for w in gone)
+
+
+@needs_model
+@pytest.mark.parametrize(
+    "text",
+    [
+        "We use Sumsub and ComplyAdvantage for screening.",
+        "Payments are processed by Fabrikam Bank and Northwind Traders.",
+        "Acme Payments Ltd is our acquirer.",
+        "QZ GLOBAL MARKETS is authorised by the FCA.",
+        "Visa Direct and Mastercard Send are used.",
+    ],
+)
+def test_an_organisation_with_a_company_or_ordinary_word_stays_readable(text):
+    assert str(Redactor().case().redact(text)) == text
+
+
+class _TagsWord:
+    """A stand-in model that tags every "Fabrikam" as an organisation, except one it tags as a person."""
+
+    def __init__(self, person_at):
+        self.person_at = person_at
+
+    def spans(self, text, orgs=False):
+        out = []
+        for k, m in enumerate(re.finditer(r"Fabrikam|Kemi Arvelo", text)):
+            if m.group(0) == "Kemi Arvelo":
+                out.append(ner.Span(m.start(), m.end(), "person", 0.99))
+            elif orgs:
+                out.append(ner.Span(m.start(), m.end(), "person" if k == self.person_at else "org", 0.98))
+        return out
+
+
+def test_a_lone_word_the_model_mostly_tags_as_an_organisation_is_never_a_person():
+    text = (
+        "Fabrikam is a payment institution. Fabrikam's employees follow this policy. Fabrikam's Regulatory Team "
+        "reviews it. For this purpose, Fabrikam provides the bank with data. Kemi Arvelo is the MLRO."
+    )
+    case = Redactor(name_model="off").case()
+    case._model = _TagsWord(person_at=3)
+    out = str(case.redact(text))
+    assert out.count("Fabrikam") == 4 and "Kemi Arvelo" not in out
+
+
+def test_a_lone_word_the_model_tags_as_a_person_more_often_is_still_a_person():
+    case = Redactor(name_model="off").case()
+    case._model = _TagsWord(person_at=0)
+    out = str(case.redact("Fabrikam signed it. Ask Fabrikam to resend."))
+    assert "Fabrikam" not in out
+
+
+@pytest.mark.parametrize(
+    ("name", "after", "ticker"),
+    [
+        ("Shiba Inu", " (SHIB)", True),
+        ("Bitcoin", " (BTC)", True),
+        ("Lido DAO", " (LDO)", True),
+        ("Kemi Arvelo", " (MLRO)", False),
+        ("Tunde Adeyemi", " (TA)", False),
+        ("Grace Mensah", " (GMENSAH)", False),
+        ("Kemi Arvelo", " (KAR) signed", False),
+        ("Kemi Ade Arvelo", " (KAA)", False),
+        ("Bitcoin Cash", " (BCH)", True),
+        ("Basic Attention Token", " (BAT)", True),
+        ("Kemi Arvelo", " signed", False),
+    ],
+)
+def test_a_ticker_follows_only_when_spelled_from_the_names_letters(name, after, ticker):
+    from oe_redact.redactor import _ticker_follows
+
+    text = name + after
+    assert _ticker_follows(name, text, len(name)) is ticker
+
+
+class _TagsCoins:
+    """A stand-in model that tags "Shiba Inu" and "Kemi Arvelo" as people."""
+
+    def spans(self, text, orgs=False):
+        return [ner.Span(m.start(), m.end(), "person", 0.99) for m in re.finditer(r"Shiba Inu|Kemi Arvelo", text)]
+
+
+def test_a_coin_with_its_ticker_is_never_a_person():
+    case = Redactor(name_model="off").case()
+    case._model = _TagsCoins()
+    out = str(case.redact("Eligible: Dogecoin (DOGE), Shiba Inu (SHIB). Kemi Arvelo (MLRO) approves the list."))
+    assert "Shiba Inu (SHIB)" in out and "Kemi Arvelo" not in out
+
+
+class _TagsPattern:
+    """A stand-in model that tags each match of one pattern as a person."""
+
+    def __init__(self, pattern):
+        self.pattern = pattern
+
+    def spans(self, text, orgs=False):
+        return [ner.Span(m.start(), m.end(), "person", 0.99) for m in re.finditer(self.pattern, text)]
+
+
+def test_a_name_the_model_runs_into_the_next_sentence_stops_at_the_full_stop():
+    case = Redactor(name_model="off").case()
+    case._model = _TagsPattern(r"Kemi Zorbalek\. Science")
+    out = str(case.redact("Signed by Kemi Zorbalek. Science teams use Sift Science."))
+    assert out == "Signed by [PERSON-1]. Science teams use Sift Science."
+
+
+@pytest.mark.parametrize("name", ["J. Zorbalek", "Dr. Zorbalek"])
+def test_an_initial_or_a_title_with_a_full_stop_stays_in_the_name(name):
+    case = Redactor(name_model="off").case()
+    case._model = _TagsPattern(re.escape(name))
+    out = str(case.redact(f"Signed by {name} today."))
+    assert "Zorbalek" not in out and "J." not in out.replace("[PERSON-1]", "")
+
+
+@pytest.mark.parametrize("keep", ["Brixa", "Grace Okafor", "Tunde Brixa", "Tunde Brixa Foundation", ""])
+def test_a_listed_person_beats_a_keep(keep):
+    text = "Grace Okafor signed the policy. A grace period applies. Grace approved it. Contact Tunde Brixa or Brixa."
+    case = Redactor(name_model="off", keep=keep).case(merchant="Zorvexa Ltd", people="Grace Okafor\nTunde Brixa")
+    out = str(case.redact(text))
+    assert out == (
+        "[PERSON-1] signed the policy. A grace period applies. [PERSON-1] approved it. "
+        "Contact [PERSON-2] or [PERSON-2]."
+    )
+
+
+def test_a_listed_persons_word_names_go_alone_but_not_as_a_verb():
+    case = Redactor(name_model="off").case(people="Will Hunter")
+    out = str(case.redact("Will Hunter signs. Hunter will sign. Ask Hunter. Will you sign? Will approved it."))
+    assert out == "[PERSON-1] signs. [PERSON-1] will sign. Ask [PERSON-1]. Will you sign? [PERSON-1] approved it."
+
+
+@pytest.mark.parametrize("title", ["Rev.", "Hon.", "Sra.", "Capt.", "Mme.", "Jnr."])
+def test_a_title_with_a_full_stop_doesnt_split_a_name(title):
+    case = Redactor(name_model="off").case()
+    case._model = _TagsPattern(re.escape(f"{title} Okonkwo Adebayo"))
+    out = str(case.redact(f"Signed by {title} Okonkwo Adebayo today."))
+    assert "[PERSON-2]" not in out and "Okonkwo" not in out
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("May signed.", "[PERSON-2] signed."),
+        ("Ask May.", "Ask [PERSON-2]."),
+        ("In May we sign. Due by May 3.", "In May we sign. Due by May 3."),
+        ("Mark the box.", "Mark the box."),
+        ("Will Mark sign?", "Will [PERSON-3] sign?"),
+        ("Mark approved it.", "[PERSON-3] approved it."),
+    ],
+)
+def test_listed_first_names_that_are_words(text, expected):
+    case = Redactor(name_model="off").case(people="Will Hunter\nMay Baker\nMark Rose")
+    assert str(case.redact(text)) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Grace O. signed.",
+        "Grace Smith-Okafor signed.",
+        "Mark Hunter signed.",
+        "Grace Kemi Okafor signed.",
+        "May B. signed.",
+    ],
+)
+def test_a_listed_first_name_before_another_name_is_hidden(text):
+    case = Redactor(name_model="off").case(people="Will Hunter\nGrace Okafor\nMay Baker\nMark Rose")
+    case.redact("Will Hunter and Mark Rose signed. In May we sign.")
+    for t in (text, "Kemi Zorbalek replied. " + text):
+        out = str(case.redact(t))
+        assert not re.search(r"\b(Grace|Mark|May)\b", out), out
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Last June, Mark approved.", "Last June, [PERSON-4] approved."),
+        ("Mark our view.", "Mark our view."),
+        ("Will Mark sign?", "Will [PERSON-4] sign?"),
+        ("May Baker signs. May signed.", "[PERSON-3] signs. [PERSON-3] signed."),
+    ],
+)
+def test_listed_first_names_that_are_verbs_hold(text, expected):
+    case = Redactor(name_model="off").case(people="Will Hunter\nGrace Okafor\nMay Baker\nMark Rose")
+    assert str(case.redact(text)) == expected
+
+
+def test_a_name_word_alone_on_its_line_is_hidden():
+    case = Redactor(name_model="off").case()
+    case._run.person("name:grace price", ["Grace Price"])  # as a detector finds one
+    out = str(case.redact("Grace Price joined. Price list attached.\n\nPrice\n\nThe policy is reviewed yearly."))
+    assert out == "[PERSON-1] joined. Price list attached.\n\n[PERSON-1]\n\nThe policy is reviewed yearly."
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Grace Kemi Okafor signed.", "[PERSON-1] signed."),
+        ("Grace Kemi Adaeze Okafor signed.", "[PERSON-1] signed."),
+        ("Grace Kemi Adaeze Ifeoma Okafor signed.", "[PERSON-1] signed."),
+        ("Grace and Okafor signed.", "[PERSON-1] and [PERSON-1] signed."),
+        ("Okafor FCA PRA ICO Okafor.", "[PERSON-1] FCA PRA ICO [PERSON-1]."),
+    ],
+)
+def test_a_middle_name_between_parts_of_a_person_joins_them(text, expected):
+    case = Redactor(name_model="off").case(people="Grace Okafor")
+    assert str(case.redact(text)) == expected
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Gambling Commission",
+        "TRACFIN",
+        "ACPR",
+        "OFSI",
+        "Deutscher Reisesicherungsfonds",
+        "Unità di Informazione Finanziaria",
+        "Direction Générale du Trésor",
+        "Malta Gaming Authority",
+        "Italian FIU",
+        "Financial Ombudsman Service",
+    ],
+)
+def test_a_public_body_is_never_a_person(body):
+    case = Redactor(name_model="off", vocabulary=common_words()).case()
+    case._model = _TagsPattern(re.escape(body))
+    assert str(case.redact(f"We report to {body} every month.")) == f"We report to {body} every month."
+
+
+def test_the_public_names_are_exported():
+    import oe_redact
+
+    assert {"gambling commission", "tracfin", "mga", "visa", "checkout.com"} <= oe_redact.PUBLIC_NAMES
+    assert not {"sec", "mas", "fos"} & oe_redact.PUBLIC_NAMES
+    assert "fiu" in oe_redact.PUBLIC_ENDINGS
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["Pra Okafor", "Kemi Un", "Eu Okafor", "Ico Brandt", "Mga Tembo", "Dnb Lauder", "Grace Eba", "PRA OKAFOR"],
+)
+def test_a_body_acronym_inside_a_persons_name_is_hidden(name):
+    case = Redactor(name_model="off", vocabulary=common_words()).case()
+    case._model = _TagsPattern(re.escape(name))
+    out = str(case.redact(f"Approved by {name} today."))
+    assert out == "Approved by [PERSON-1] today.", out
+
+
+@pytest.mark.parametrize("text", ["Ms Un signed.", "Approved: Pra"])
+def test_a_body_acronym_in_title_case_after_a_cue_is_a_person(text):
+    case = Redactor(name_model="off", vocabulary=common_words()).case()
+    case._model = _TagsPattern(r"\b(?:Un|Pra)\b")
+    out = str(case.redact(text))
+    assert not re.search(r"\b(Un|Pra)\b", out), out
+
+
+def test_a_body_acronym_in_capitals_stays():
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact("The PRA and the ICO wrote to us."))
+    assert out == "The PRA and the ICO wrote to us."
+
+
+@pytest.mark.parametrize(
+    ("text", "span", "expected"),
+    [
+        ("THE KEMI OKAFOR CASE is open.", "THE KEMI OKAFOR", "THE [PERSON-1] CASE is open."),
+        ("Meet The Rock Okafor.", "The Rock Okafor", "Meet The [PERSON-1]."),
+        ("The Okafor family signed.", "The Okafor", "The [PERSON-1] family signed."),
+    ],
+)
+def test_an_article_the_model_takes_into_a_name_is_dropped(text, span, expected):
+    case = Redactor(name_model="off").case()
+    case._model = _TagsPattern(re.escape(span))
+    assert str(case.redact(text)) == expected
+
+
+def test_a_tab_is_a_cell_edge_for_a_name_word_alone():
+    case = Redactor(name_model="off").case()
+    case._run.person("name:grace price", ["Grace Price"])
+    out = str(case.redact("Grace Price joined.\n\nSurname\tFirst name\nPrice\tGrace"))
+    assert out == "[PERSON-1] joined.\n\nSurname\tFirst name\n[PERSON-1]\t[PERSON-1]"
+
+
+@pytest.mark.parametrize(
+    ("text", "span", "expected"),
+    [
+        ("Kemi Okafor FIU signed.", "Kemi Okafor FIU", "[PERSON-1] FIU signed."),
+        ("Ada FIU signed.", "Ada FIU", "[PERSON-1] FIU signed."),
+        ("Ada Agency signed.", "Ada Agency", "[PERSON-1] Agency signed."),
+        ("Italian FIU signed.", "Italian FIU", "Italian FIU signed."),
+        ("Payments Team signed.", "Payments Team", "Payments Team signed."),
+        ("Rose Council wrote.", "Rose Council", "[PERSON-1] Council wrote."),
+        ("Baker Agency wrote.", "Baker Agency", "[PERSON-1] Agency wrote."),
+        ("London Council wrote.", "London Council", "London Council wrote."),
+    ],
+)
+def test_a_person_span_ending_in_a_body_word(text, span, expected):
+    case = Redactor(name_model="off", vocabulary=common_words()).case()
+    case._model = _TagsPattern(re.escape(span))
+    assert str(case.redact(text)) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "span"),
+    [("Sincerely,\nThe BSA Officer", "The BSA Officer"), ("Your Account Manager signed.", "Your Account Manager")],
+)
+def test_a_role_the_model_tags_stays(text, span):
+    case = Redactor(name_model="off").case()
+    case._model = _TagsPattern(re.escape(span))
+    assert str(case.redact(text)) == text
+
+
+def test_a_name_across_a_tab_keeps_its_cells():
+    case = Redactor(name_model="off").case()
+    case._model = _TagsPattern("Kemi Okafor")
+    assert str(case.redact("Kemi Okafor signed.\nKemi\tOkafor")) == "[PERSON-1] signed.\n[PERSON-1]\t[PERSON-1]"

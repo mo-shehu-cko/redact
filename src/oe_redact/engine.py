@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
+from oe_redact.judge import KEEP_AT, KEEP_TYPES
 from oe_redact.names import NameIndex, _legal_free, variants
 
 DATA = Path(__file__).resolve().parent / "data"
@@ -96,6 +97,164 @@ DEFAULT_KEEP = {
     "hm treasury",
     "united nations",
 }
+PUBLIC_BODIES = {
+    # regulators, financial intelligence units, sanctions bodies, and standard setters: public bodies an analyst needs
+    # to read, which the name model sometimes tags as people ("FINTRAC", "HMT", "FinCEN"). Keeping one can only leave a
+    # public body's name readable, never a person's. Acronyms that are also names or ordinary words ("MAS", "SEC",
+    # "ESMA", "IRS") are listed only by their long names. All are kept too, so they're never redacted as anything.
+    "hmt",
+    "his majesty's treasury",
+    "her majesty's treasury",
+    "us treasury",
+    "u.s. treasury",
+    "ofsi",
+    # laws an analyst needs to read, named like bodies ("BSA Officer")
+    "bsa",
+    "bank secrecy act",
+    "office of financial sanctions implementation",
+    "nca",
+    "national crime agency",
+    "fintrac",
+    "fincen",
+    "financial crimes enforcement network",
+    "fatf",
+    "financial action task force",
+    "financial conduct authority",
+    "prudential regulation authority",
+    "tracfin",
+    "amf",
+    "acpr",
+    "bafin",
+    "central bank of ireland",
+    "mfsa",
+    "cssf",
+    "uae fiu",
+    "monetary authority of singapore",
+    "securities and exchange commission",
+    "european banking authority",
+    "goaml",
+    "austrac",
+    "finra",
+    "cftc",
+    "fdic",
+    "ffiec",
+    "internal revenue service",
+    "oecd",
+    "jmlsg",
+    "joint money laundering steering group",
+    "egmont group",
+    "europol",
+    "interpol",
+    "european securities and markets authority",
+    "unsc",
+    "un security council",
+    "united nations security council",
+    # Mo's Golden Set labels and the AML and scheme checks (Mo, 7 Dec): sanctions and treasury
+    "ofac",
+    "office of foreign assets control",
+    "office of foreign asset control",
+    "his majesty’s treasury",
+    "hm treasury",
+    "department of the treasury",
+    "us department of the treasury",
+    "u.s. department of the treasury",
+    "united states treasury",
+    "dgt",
+    "dg tresor",
+    "dg trésor",
+    "dg treasury",
+    "direction générale du trésor",
+    "direction generale du tresor",
+    "dfat",
+    # financial intelligence units and law enforcement
+    "fiu",
+    "italian fiu",
+    "uif",
+    "unità di informazione finanziaria",
+    "unita di informazione finanziaria",
+    "rcmp",
+    "fbi",
+    "federal bureau of investigation",
+    "canadian anti-fraud centre",
+    "assets recovery agency",
+    # financial, gambling and data regulators
+    "fca",
+    "pra",
+    "autorité de contrôle prudentiel et de résolution",
+    "autorite de controle prudentiel et de resolution",
+    "autorité des marchés financiers",
+    "autorite des marches financiers",
+    "l'autorité des marchés financiers",
+    "hmrc",
+    "hm revenue and customs",
+    "his majesty's revenue and customs",
+    "gambling commission",
+    "the gambling commission",
+    "mga",
+    "malta gaming authority",
+    "ico",
+    "information commissioner's office",
+    "office of the privacy commissioner",
+    "financial ombudsman service",
+    "eba",
+    "ecb",
+    "european central bank",
+    "cysec",
+    "dnb",
+    "cbi",
+    # standard setters and international bodies
+    "un",
+    "united nations",
+    "eu",
+    "european union",
+    "european commission",
+    "wolfsberg group",
+    "basel committee",
+    "organisation for economic co-operation and development",
+    "organisation for economic cooperation and development",
+    "nacha",
+    "pci security standards council",
+    "british bankers association",
+    "british bankers' association",
+    # travel and other sector bodies
+    "iata",
+    "atol",
+    "abta",
+    "apst",
+    "drsf",
+    "deutscher reisesicherungsfonds",
+    "mhra",
+    "house of commons",
+}
+DEFAULT_KEEP |= PUBLIC_BODIES
+# public bodies known by a short acronym ("PRA", "UN", "ICO"): kept only when written as one, so "Pra Okafor" and
+# "Kemi Un" are people's names
+_ACRONYM_BODIES = frozenset(b for b in PUBLIC_BODIES if b.isalpha() and len(b) <= 5)
+
+
+def written_as_acronym(word):
+    """Two capitals or more: "PRA", "BaFin", "FinCEN"; never "Pra" or "pra"."""
+    return sum(c.isupper() for c in word) >= 2
+
+
+def kept_word(word, keep):
+    """`word` is kept: in `keep`, and a short-acronym public body only as written in capitals."""
+    low = " ".join(word.lower().strip(".,'’").split())
+    return low in keep and (low not in _ACRONYM_BODIES or written_as_acronym(word))
+
+
+# A public body's name can end in one of these: "Italian FIU", "Malta Gaming Authority"
+PUBLIC_ENDINGS = frozenset(
+    {"authority", "commission", "regulator", "ministry", "government", "council", "agency"} | {"treasury", "fiu"}
+)
+# Every name the AML and scheme checks need readable, for apps that keep their own phrase lists (PACT's
+# golden_phrases): the public bodies, the card schemes and payment networks, and Checkout itself
+PUBLIC_NAMES = frozenset(
+    PUBLIC_BODIES
+    | {"visa", "mastercard", "american express", "amex", "discover", "jcb", "unionpay", "swift", "sepa", "pci"}
+    | {"pci dss", "checkout", "checkout.com"}
+)
+
 OWN_DOMAINS = {"checkout.com"}
 # Tools, vendors and payments companies a merchant names in passing ("we screen with sumsub.com"). A bare mention stays
 # readable, subdomains included; an email address at one is still a person and is redacted, and so is any full URL.
@@ -345,6 +504,11 @@ HEADER_LINE = re.compile(r"^\s*(from|to|cc|bcc|sent|date|subject|reply-to)\s*:\s
 QUOTE_INTRO = re.compile(r"^\s*on .{5,120} wrote:\s*$", re.I)
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}")
+# a social media handle (@name), the whole of it, however long. It needs a letter, and a time or a figure ("@3pm",
+# "@100") is kept.
+HANDLE_RE = re.compile(
+    r"(?<![\w@.])@(?=[A-Za-z0-9_.]*[A-Za-z])(?![0-9]+(?:[aApP][mM])?(?![A-Za-z0-9_]))[A-Za-z0-9_][A-Za-z0-9_.]*(?<!\.)"
+)
 URL_RE = re.compile(r"(?:https?://|www\.)[^\s<>\"')\]]+", re.I)
 TLDS = "com|net|org|io|co|uk|eu|de|fr|nl|ie|info|biz|app|dev|ae|sa|us|ca|au|in|sg|hk|ch|es|it|pl|se|no|dk|fi|pt|be|at"
 DOMAIN_RE = re.compile(rf"\b(?:[a-z0-9\-]+\.)+(?:{TLDS})\b", re.I)
@@ -913,6 +1077,12 @@ class Run:
     def __init__(self, extra_names, keep, global_index=None, places=False):
         # a plain line is a person; "merchant: Name" is a company
         self.people = {}  # normalised key -> token
+        # (lone word, "person" or "org") -> how often the model tagged it so, across the case so far
+        self.model_tags = Counter()
+        # for traces: how often each rule decided something, and the rule that made each person's placeholder
+        self.why = Counter()
+        self.made_by = {}  # token -> rule
+        self.rule = "pattern"  # the rule registering people right now; callers set it around their calls
         self.person_names = {}  # token -> set of name strings
         self.counts = Counter()
         self.trace = []  # (category, original text) in the order replaced, for the page's "what was replaced" list
@@ -931,6 +1101,7 @@ class Run:
         self.private_terms = set()  # everything the read-back must not find
         self.cased_terms = set()  # names made of ordinary words: checked only as written
         self.part_terms = set()  # lone parts that are ordinary words: checked as written, mid-sentence
+        self.listed_part_terms = set()  # (part, token) of a listed person: checked as they were replaced
         user_keep = {k.lower() for k in keep}
         self.user_keep = user_keep
         self.keep = user_keep | DEFAULT_KEEP
@@ -940,6 +1111,10 @@ class Run:
         self.vocabulary: frozenset[str] = frozenset()
         # names a weak layer registered (an unexplained capitalised phrase): their ordinary words never go alone
         self.weak_names: set[str] = set()
+        # a second opinion on detected people (`oe_redact.judge`), the text being read for it, and its answers
+        self.judge = None
+        self.context = ""
+        self.verdicts: dict[str, tuple[str, float] | None] = {}
         for n in extra_names:
             if n.lower().startswith("merchant:"):
                 self.add_merchant(n.split(":", 1)[1].strip(), explicit=True)
@@ -1028,9 +1203,13 @@ class Run:
         first name ("Customer", "Policy", "COMPLIANCE") is skipped too, unless the cue is `strong`: a title
         ("Mr Price") or a confident model hit."""
         key = key.lower()
+        if explicit and key.startswith("name:"):
+            self._unkeep(names)
         if key.startswith("name:") and _never_a_lone_name(key[5:]):
+            self.why["person.skip.never_a_lone_name"] += 1
             return None  # "Re", "Be", "Pay": not a person's whole name, even when listed
-        if key.startswith("name:") and not explicit and not_person(key[5:], self.keep):
+        if key.startswith("name:") and not explicit and not_person(next((n for n in names if n), key[5:]), self.keep):
+            self.why["person.skip.not_person"] += 1
             return None
         if (
             key.startswith("name:")
@@ -1038,9 +1217,17 @@ class Run:
             and not strong
             and any(_lone_word(n, self.vocabulary) for n in names if n)
         ):
+            self.why["person.skip.ordinary_word"] += 1
             return None
         if key.startswith("name:") and not explicit and self._merchant_named(names):
+            self.why["person.to_merchant"] += 1
             return None
+        # asked before a phrase joins a person by a shared word too: "Sift Science" isn't "Kemi Science"
+        if key not in self.people and key.startswith("name:") and not explicit and self.judge is not None:
+            verdict = self.ask_judge(names[0] if names and names[0] else key[5:])
+            if verdict and verdict[0] in KEEP_TYPES and verdict[1] >= KEEP_AT:
+                self.why[f"judge.keep.{verdict[0]}"] += 1
+                return None
         if key not in self.people and key.startswith("name:"):
             existing = self.find_existing(key[5:])
             if existing:
@@ -1057,12 +1244,41 @@ class Run:
                 tok = f"[PERSON-{self.n_person}]"
             self.people[key] = tok
             self.person_names[tok] = set()
+            self.made_by[tok] = "listed" if explicit else self.rule
+            self.why[f"person.new.{self.made_by[tok]}"] += 1
         tok = self.people[key]
         for n in names:
             if n and n.lower() not in NOT_NAMES:
                 self.person_names[tok].add(n)
                 (self.cased_terms if plain_name(n) else self.private_terms).add(n)
         return tok
+
+    def _unkeep(self, names):
+        """A person the caller lists beats a keep, the caller's own or one shared from other cases: the name, each of
+        its parts, and any kept phrase that holds the whole name are no longer kept in this case."""
+        for n in names:
+            low = " ".join((n or "").lower().split())
+            if not low:
+                continue
+            drop = {low} | {p.strip(".,") for p in low.split() if len(p.strip(".,")) >= 2}
+            whole = re.compile(r"(?<![^\W_])" + re.escape(low) + r"(?![^\W_])")
+            drop |= {k for k in self.keep if whole.search(k)}
+            self.keep -= drop
+            self.user_keep -= drop
+
+    def ask_judge(self, phrase):
+        """The judge's (type, confidence) for a phrase, asked once a case, in the text being read now. A judge that
+        fails is switched off for the case, so the rules decide alone, as with no judge."""
+        low = phrase.lower()
+        if low not in self.verdicts:
+            try:
+                self.verdicts[low] = self.judge(phrase, self.context)
+                self.why["judge.asked"] += 1
+            except Exception:
+                self.verdicts[low] = None
+                self.why["judge.failed"] += 1
+                self.judge = None
+        return self.verdicts[low]
 
     def _merchant_named(self, names):
         """A detected phrase that names the merchant, not a person: its first word is one of the merchant's words
@@ -1119,6 +1335,7 @@ class Run:
         return tok
 
     def harvest(self, text):
+        self.context = text
         for m in DISPLAY_NAME_RE.finditer(text):
             name = m.group(1)
             addr = EMAIL_RE.search(text[m.start() : m.end() + 80])
@@ -1463,6 +1680,7 @@ ORG_ENDINGS = {
     "authority",
     "commission",
     "agency",
+    "fiu",
     "university",
     "college",
     "school",
@@ -1500,16 +1718,67 @@ def _lone_word(value, vocabulary=frozenset()) -> bool:
     return low not in name_words() and (_ordinary(low) or low in vocabulary)
 
 
+_ROLE_WORDS = {
+    "officer",
+    "manager",
+    "director",
+    "head",
+    "lead",
+    "analyst",
+    "mlro",
+    "ceo",
+    "cfo",
+    "coo",
+    "cto",
+    "cco",
+    "owner",
+    "founder",
+    "secretary",
+    "chair",
+    "chairman",
+    "president",
+    "partner",
+    "staff",
+    "management",
+    "signatory",
+    "administrator",
+    "controller",
+    "reporting",
+    "nominated",
+    "money",
+    "laundering",
+    "chief",
+    "deputy",
+    "senior",
+}
+
+
 def not_person(value, keep=()):
     """True for a phrase that names a team, a place or a kept company: "Payments Team", "Compliance",
     "United Kingdom", "Lagos State", "Amazon Web Services", "Visa Direct"."""
     words = [w.lower().strip(".,'’") for w in value.split()]
     if not words:
         return True
+    if any(w in _ACRONYM_BODIES and not written_as_acronym(o) for w, o in zip(words, value.split(), strict=True)):
+        return False  # "Pra", "Kemi Un": a body's acronym not written as one is a name
     low = " ".join(words)
     if low in COUNTRIES or low in CITIES or all(w in TEAM_WORDS for w in words):
         return True
-    if len(words) >= 2 and (words[-1] in ORG_ENDINGS or words[0] in keep or low in keep):
+    # a phrase led by an article or "our" whose other words are a role, a team or a body ("The BSA Officer", "Our
+    # Compliance Team") isn't a person, wherever it turns up; "The Kemi Okafor case" still is
+    if len(words) >= 2 and words[0] in ("the", "our", "your"):
+        rest = words[1:]
+        role = TEAM_WORDS | ORG_ENDINGS | PUBLIC_BODIES | _ROLE_WORDS
+        if all(w in role for w in rest) or JOB_TITLE_RE.fullmatch(" ".join(rest)):
+            return True
+    if len(words) >= 2 and (words[-1] in ORG_ENDINGS or (words[0] in keep and words[0] not in _ACRONYM_BODIES)):
+        return True
+    # a public body, or a name made only of public bodies ("FinCEN", "HMT/OFSI"), whichever rule found it; a
+    # "task force" or "police force" is one too, though "Force" alone is a surname ("Ashley Force")
+    parts = [w for w in re.split(r"[\s/]+", low) if w]
+    if low in PUBLIC_BODIES or (parts and all(w in PUBLIC_BODIES for w in parts)):
+        return True
+    if len(words) >= 2 and low.endswith(("task force", "police force")):
         return True
     return False
 
@@ -1553,12 +1822,60 @@ def _ordinary(word) -> bool:
     return word[:1].isalpha() and _latin(word[0]) and (low in name_words() or known_word(low))
 
 
-def _cased_regex(term, mid_sentence=False):
+# words that follow a word opening a question or a sentence when that word is a verb ("Will you sign?", "Mark it")
+_AFTER_A_VERB = r"you|we|i|it|they|he|she|this|that|there|be|not|me|us|them|the|a|an|your|our|each|all|every|any"
+# modal verbs that open a question before a name ("Will Mark sign?", "May Grace join?")
+_MODALS = {"will", "may", "can", "shall", "must", "should", "would", "could", "might", "did", "does"}
+# a month that is also a listed first name ("May", "June") is the month after these words or before a number
+_MONTH_NAMES = {"april", "may", "june", "july", "august", "march"}
+_BEFORE_A_MONTH = (
+    "in",
+    "on",
+    "by",
+    "of",
+    "since",
+    "until",
+    "till",
+    "from",
+    "during",
+    "before",
+    "after",
+    "last",
+    "next",
+    "early",
+    "late",
+    "mid",
+    "this",
+    "end",
+    "to",
+)
+
+
+def _cased_regex(term, mid_sentence=False, verb_start=False, tok=None):
+    """`term` as written or in capitals. `mid_sentence`: not where a sentence starts. `verb_start`: anywhere, except
+    at a sentence start before a pronoun, a determiner, or "be"/"not", where it reads as a verb ("Will you sign?",
+    "Mark the box"). A modal also reads as one before a capitalised word or a placeholder ("Will Mark sign?"), but
+    not before an initial ("May B.") or the person's own placeholder `tok`."""
     variants = {term, term.upper(), term[:1].upper() + term[1:]}
     rx = "|".join(name_regex(v).pattern.replace("(?i)", "") for v in sorted(variants, key=len, reverse=True))
+    start = r"(?:^|(?<=[.!?;:] )|(?<=[.!?;:]  )|(?<=\n))"
     if mid_sentence:
-        rx = r"(?<!^)(?<![.!?;:] )(?<![.!?;:]  )(?<!\n)(?:" + rx + ")"
-    return re.compile(rx, re.M if mid_sentence else 0)
+        # mid-sentence, or alone on its line (a heading, a cell, a signature): only a word opening a sentence of
+        # other words ("Price list attached") stays
+        alone = r"(?:^|(?<=\n)|(?<=\t))[ \t]*(?:" + rx + r")(?=[ \t]*(?:\n|\t|$))"
+        rx = r"(?<!^)(?<![.!?;:] )(?<![.!?;:]  )(?<!\n)(?:" + rx + ")|" + alone
+    elif verb_start:
+        # a verb before a pronoun or determiner ("Will you", "Mark the box") or before another name ("Will Mark sign?")
+        after = r"[ \t]+(?:(?:" + _AFTER_A_VERB + r")\b"
+        if term.lower() in _MODALS:
+            own = r"(?!" + re.escape(tok) + r")" if tok else ""
+            after += r"|" + own + r"\[|[A-Z][^\W\d_]+(?![.\w])"
+        after += ")"
+        rx = r"(?!" + start + r"(?:" + rx + r")" + after + r")(?:" + rx + ")"
+        if term.lower() in _MONTH_NAMES:
+            before = "".join(rf"(?<!\b{w} )(?<!\b{w.capitalize()} )" for w in _BEFORE_A_MONTH)
+            rx = before + r"(?:" + rx + r")(?![ \t]*\d)"
+    return re.compile(rx, re.M if (mid_sentence or verb_start) else 0)
 
 
 def name_regex(term):
@@ -1567,7 +1884,8 @@ def name_regex(term):
     Chinese, matches anywhere."""
     term = term.strip()
     parts = [re.escape(p) for p in re.split(r"[\s\-_]+", term) if p]
-    body = r"[\s\-_]?".join(parts)
+    # never across a tab: a tab is a cell edge, so "Kemi<tab>Okafor" keeps its two cells ("[PERSON-1]<tab>[PERSON-1]")
+    body = r"(?:(?!\t)[\s\-_])?".join(parts)
     # a word starting in lower case straight after a letter and an apostrophe is the end of a contraction ("you're",
     # "don't"), never a name
     head = r"(?<![^\W\d_])(?!(?<=[^\W\d_]['’])(?-i:[a-z]))" if term and _latin(term[0]) else ""
@@ -1744,6 +2062,8 @@ def redact_text(text, run):
     text = sub_count(SPELLED_EMAIL_RE, _spelled_email(run), text, run, "email")
     text = sub_count(URL_RE, "[URL]", text, run, "url")
     text = sub_count(PATH_URL_RE, "[URL]", text, run, "url")
+    # after the URL rules, so a handle in a link goes with the link
+    text = sub_count(HANDLE_RE, "[HANDLE]", text, run, "handle")
     text = sub_count(
         DOMAIN_RE, lambda m: m.group(0) if readable_domain(m.group(0), run.keep) else "[DOMAIN]", text, run, "domain"
     )
@@ -1830,9 +2150,11 @@ def redact_text(text, run):
                 continue
             all_ordinary = plain_name(n)
             weak = n in run.weak_names
+            listed = run.made_by.get(tok) == "listed"
             for part in parts + [ascii_fold(p) for p in parts if ascii_fold(p) != p]:
                 low = part.lower().strip(".")
-                if len(low) < 3 or low in COMMON_TITLE_WORDS or low in run.keep or low in CITIES or low in COUNTRIES:
+                title_word = low in COMMON_TITLE_WORDS and not (listed and low in _MONTH_NAMES)
+                if len(low) < 3 or title_word or kept_word(part, run.keep) or low in CITIES or low in COUNTRIES:
                     continue
                 # never alone: a company or team word ("Group", "Services", "Compliance"), or an ordinary word of a
                 # name made only of ordinary words ("Due" of "Customer Due Diligence", "Price" of "Grace Price") unless
@@ -1840,7 +2162,8 @@ def redact_text(text, run):
                 # ("Berg" of "Pieter van der Berg") still goes alone.
                 if low in GENERIC_COMPANY_WORDS or low in ORG_ENDINGS or low in TEAM_WORDS:
                     continue
-                if all_ordinary and low not in name_words():
+                # a listed person's surname that is also a word ("Hunter" of "Will Hunter") still goes alone
+                if all_ordinary and low not in name_words() and not listed:
                     continue
                 # a phrase only the capitalised-phrase rule took for a person: its ordinary and app words stay
                 if weak and low not in name_words() and (_ordinary(part) or low in run.vocabulary):
@@ -1849,13 +2172,18 @@ def redact_text(text, run):
                 # capitals, so "we will" stays; any other part ("Adeola", "kemi") goes in any case
                 replacements.append((part, tok, "part" if _ordinary(part) else False))
     for term, tok, cased in sorted(set(replacements), key=lambda x: (-len(x[0]), x[0], x[1], str(x[2]))):
-        if term.lower() in run.keep or len(term) < 2:
+        if kept_word(term, run.keep) or len(term) < 2:
             continue
         if cased == "part":
             # a lone first name or surname that is also a word ("Rich", "Price") stays when it opens a sentence,
-            # as in "Price list attached"
-            text = sub_count(_cased_regex(term, mid_sentence=True), tok, text, run, "person")
-            run.part_terms.add(term)
+            # as in "Price list attached"; a listed person's goes there too ("Grace approved it")
+            listed = run.made_by.get(tok) == "listed"
+            rx = _cased_regex(term, mid_sentence=not listed, verb_start=listed, tok=tok)
+            text = sub_count(rx, tok, text, run, "person")
+            if listed:
+                run.listed_part_terms.add((term, tok))
+            else:
+                run.part_terms.add(term)
         else:
             text = sub_count(_cased_regex(term) if cased else name_regex(term), tok, text, run, "person")
             (run.cased_terms if cased else run.private_terms).add(term)
@@ -1896,6 +2224,31 @@ def redact_text(text, run):
     if not listed_done:
         for word in run.listed_words:
             run.cased_terms.add(word)  # the read-back still checks for it if the passes ran out first
+    return _join_middle_names(text, run)
+
+
+# one to three capitalised words between two copies of one person's token are that person's middle names
+_MIDDLE_NAME_RE = re.compile(
+    r"(\[(?:PERSON|EXTERNAL|CHECKOUT)-\d+\])[ \t]+((?:[A-Z][^\W\d_]*(?:[-'’][^\W\d_]+)*[ \t]+){1,3})\1"
+)
+
+
+def _join_middle_names(text, run):
+    """ "Grace Kemi Okafor" with "Grace Okafor" known: "[PERSON-1] Kemi [PERSON-1]" becomes "[PERSON-1]"."""
+
+    def join(m):
+        words = m.group(2).split()
+        if any(w.lower() in run.keep or w.lower() in PUBLIC_BODIES for w in words):
+            return m.group(0)  # a kept name or a public body between them ("Okafor FCA Okafor") stays
+        for w in words:
+            run.private_terms.add(w)
+            run.person_names.setdefault(m.group(1), set()).add(w)
+        run.trace.append(("person", m.group(2).strip(), m.group(1)))
+        return m.group(1)
+
+    prev = None
+    while prev != text:
+        prev, text = text, _MIDDLE_NAME_RE.sub(join, text)
     return text
 
 
@@ -2007,13 +2360,16 @@ def read_back(text, run):
     if not problems["merchant_name"]:
         del problems["merchant_name"]
     for term in run.private_terms:
-        if len(term) >= 3 and term.lower() not in run.keep and name_regex(term).search(text):
+        if len(term) >= 3 and not kept_word(term, run.keep) and name_regex(term).search(text):
             problems["known_name_or_address"] += 1
     for term in run.cased_terms:
-        if term.lower() not in run.keep and _cased_regex(term).search(text):
+        if not kept_word(term, run.keep) and _cased_regex(term).search(text):
             problems["known_name_or_address"] += 1
     for term in run.part_terms:
-        if term.lower() not in run.keep and _cased_regex(term, mid_sentence=True).search(text):
+        if not kept_word(term, run.keep) and _cased_regex(term, mid_sentence=True).search(text):
+            problems["known_name_or_address"] += 1
+    for term, tok in run.listed_part_terms:
+        if not kept_word(term, run.keep) and _cased_regex(term, verb_start=True, tok=tok).search(text):
             problems["known_name_or_address"] += 1
     return problems
 

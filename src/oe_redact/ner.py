@@ -80,7 +80,7 @@ class NameModelMissing(Exception):
 class Span:
     start: int
     end: int
-    kind: str  # "person" or "address"
+    kind: str  # "person" or "address"; "org" only when `spans` is asked for organisations too
     score: float
 
 
@@ -138,7 +138,9 @@ class NameModel:
                 yield offset, chunk[:cut]
                 offset, chunk = offset + cut, chunk[cut:]
 
-    def spans(self, text: str) -> list[Span]:
+    def spans(self, text: str, orgs: bool = False) -> list[Span]:
+        """People and street addresses; with `orgs`, organisations too, from the same pass, as "org" spans (the
+        model often tags a name it doesn't know as one: "Kemi Arvelo is the MLRO")."""
         out: list[Span] = []
         for offset, chunk in self._pieces(text):
             raw = [e for e in self._pipe(chunk) if float(e["score"]) >= MIN_SCORE]
@@ -151,6 +153,8 @@ class NameModel:
                 elif e["entity_group"] == "LOC" and _is_street(text, start, end):
                     head = HOUSE_NUMBER_RE.search(text[max(0, start - 8) : start])
                     out.append(Span(start - (len(head.group(0)) if head else 0), end, "address", e["score"]))
+                elif orgs and e["entity_group"] == "ORG":
+                    out.append(Span(start, end, "org", e["score"]))
         return out
 
     def orgs(self, text: str) -> list[Span]:
