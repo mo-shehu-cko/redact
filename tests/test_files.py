@@ -1008,3 +1008,120 @@ def test_date_text_writes_quoted_text_and_times():
 
     assert files.date_text(datetime(1985, 3, 14, 17, 5), 'dd"."mm"."yyyy hh:mm AM/PM') == "14.03.1985 05:05 PM"
     assert files.date_text(date(1985, 3, 14), "[$-809]dddd d mmm yy") == "Thursday 14 Mar 85"
+
+
+def _pages_pdf(texts: list[str], catalog_last: bool = False, packed: bool = False) -> tuple[bytes, list[int]]:
+    """A PDF with one page per text, and where each page's content starts. Object 1 is the catalog, 2 the page tree,
+    3 the font, then each page and its content. With `catalog_last` the catalog is written at the end, as many
+    writers do; with `packed` the catalog, page tree, font, and page objects are in an object stream (PDF 1.5)."""
+    import zlib
+
+    pages = [4 + 2 * i for i in range(len(texts))]
+    kids = " ".join(f"{n} 0 R" for n in pages)
+    dicts = {2: f"<< /Type /Pages /Kids [{kids}] /Count {len(texts)} >>", 3: "<< /Type /Font /Subtype /Type1 >>"}
+    for n in pages:
+        dicts[n] = f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {n + 1} 0 R "
+        dicts[n] += "/Resources << /Font << /F1 3 0 R >> >> >>"
+    dicts[3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+    out, starts = bytearray(b"%PDF-1.5\n"), []
+
+    def put(n: int, body: bytes) -> None:
+        out.extend(f"{n} 0 obj\n".encode() + body + b"\nendobj\n")
+
+    catalog = b"<< /Type /Catalog /Pages 2 0 R >>"
+    if packed:
+        dicts[1] = catalog.decode()
+    elif not catalog_last:
+        put(1, catalog)
+    if packed:
+        bodies = [dicts[n].encode() for n in sorted(dicts)]
+        at, header = 0, []
+        for n, body in zip(sorted(dicts), bodies, strict=True):
+            header.append(f"{n} {at}")
+            at += len(body) + 1
+        first = " ".join(header).encode() + b"\n"
+        raw = zlib.compress(first + b"\n".join(bodies))
+        head = f"<< /Type /ObjStm /N {len(dicts)} /First {len(first)} /Filter /FlateDecode /Length {len(raw)} >>"
+        put(100, head.encode() + b"\nstream\n" + raw + b"\nendstream")
+    else:
+        put(2, dicts[2].encode())
+        put(3, dicts[3].encode())
+    for n, text in zip(pages, texts, strict=True):
+        if not packed:
+            put(n, dicts[n].encode())
+        stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode()
+        starts.append(len(out))
+        put(n + 1, b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream")
+    if catalog_last and not packed:
+        put(1, catalog)
+    out += b"xref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 101 /Root 1 0 R >>\nstartxref\n0\n%%EOF\n"
+    return bytes(out), starts
+
+
+PAGES = ["Larkspur intake form", "Second page of notes", "Third page closes"]
+
+
+def _texts(doc) -> list[str]:
+    return [s.text.strip() for s in doc.segments]
+
+
+def test_a_pdf_cut_short_gives_the_pages_before_the_cut():
+    data, starts = _pages_pdf(PAGES)
+    doc = files.read_bytes("cut.pdf", data[: starts[2]])
+    assert _texts(doc) == PAGES[:2] and not doc.skipped
+    assert doc.skipped_parts == [("p. 3", "not read: the file ends early, after p. 2")]
+
+
+def test_a_page_cut_through_its_content_counts_as_not_read():
+    data, starts = _pages_pdf(PAGES)
+    doc = files.read_bytes("cut.pdf", data[: starts[1] + 30])
+    assert _texts(doc) == PAGES[:1]
+    assert doc.skipped_parts == [("p. 2 to 3", "not read: the file ends early, after p. 1")]
+
+
+def test_a_pdf_that_lost_only_its_end_says_so():
+    data, _ = _pages_pdf(PAGES)
+    doc = files.read_bytes("cut.pdf", data[: data.index(b"xref")])
+    assert _texts(doc) == PAGES
+    assert doc.skipped_parts == [("end of file", "missing: the file ends early, but all 3 pages were read")]
+
+
+def test_a_pdf_cut_before_its_catalog_is_read():
+    data, starts = _pages_pdf(PAGES, catalog_last=True)
+    doc = files.read_bytes("cut.pdf", data[: starts[2]])
+    assert _texts(doc) == PAGES[:2]
+    assert doc.skipped_parts == [("p. 3", "not read: the file ends early, after p. 2")]
+
+
+def test_a_pdf_cut_short_with_its_pages_in_an_object_stream_is_read():
+    data, starts = _pages_pdf(PAGES, packed=True)
+    doc = files.read_bytes("cut.pdf", data[: starts[2]])
+    assert _texts(doc) == PAGES[:2]
+
+
+def test_a_pdf_cut_before_its_pages_is_still_unreadable():
+    data, starts = _pages_pdf(PAGES, catalog_last=True, packed=True)
+    doc = files.read_bytes("cut.pdf", data[:40])
+    assert doc.segments == [] and doc.skipped.startswith("couldn't be read")
+
+
+def test_an_encrypted_pdf_cut_short_is_not_rebuilt():
+    data, starts = _pages_pdf(PAGES)
+    data = data.replace(b"/Type /Catalog", b"/Type /Catalog /Encrypt 9 0 R", 1)
+    doc = files.read_bytes("cut.pdf", data[: starts[2]])
+    assert doc.segments == [] and doc.skipped.startswith("couldn't be read")
+
+
+def test_a_packed_pdf_that_lost_its_end_is_read():
+    data, _ = _pages_pdf(PAGES, catalog_last=True, packed=True)
+    data = data[: data.index(b"xref")]
+    doc = files.read_bytes("cut.pdf", data)
+    assert _texts(doc) == PAGES
+
+
+def test_a_made_up_object_number_is_left_out_of_the_rebuilt_pdf():
+    data, starts = _pages_pdf(PAGES)
+    cut = data[: starts[2]] + b"\n9999999999 0 obj\n<< >>\nendobj\n"
+    fixed = files._repaired_pdf(cut)
+    assert fixed is not None and len(fixed) < 2 * len(cut)
+    assert _texts(files.read_bytes("cut.pdf", cut)) == PAGES[:2]

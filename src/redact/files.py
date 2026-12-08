@@ -407,13 +407,36 @@ def _sheet(name: str, data: bytes) -> Document:
 def _pdf(name: str, data: bytes, budget: _ZipBudget) -> Document:
     from pypdf import PdfReader
 
-    reader = PdfReader(io.BytesIO(data))
     doc = Document(name, "pdf")
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        pages, total = _pdf_pages(data), None
+    except Exception as failed:
+        # a PDF cut short (a broken upload or download) has lost its cross-reference table, so neither reader opens
+        # it. It's rebuilt from the objects that survived and read up to the first page that's missing. When that
+        # fails too, the first error is the one reported.
+        fixed = None if b"%%EOF" in data[-1024:] or b"/Encrypt" in data else _repaired_pdf(data)
+        if fixed is None:
+            raise
+        try:
+            reader = PdfReader(io.BytesIO(fixed))
+            pages, total = _pdf_pages(fixed, up_to_damage=True)
+        except Exception:
+            raise failed from None
+        data = fixed
     if reader.metadata:
         meta = " ".join(str(v) for v in reader.metadata.values() if isinstance(v, str))
         if meta.strip():
             doc.segments.append(Segment("metadata", meta))
-    pages = _pdf_pages(data)
+    if total is not None:
+        if pages and not pages[-1].strip():
+            pages.pop()  # the last page before the cut, loaded with its content stream lost
+        if len(pages) < total:
+            where = f"p. {len(pages) + 1}" + (f" to {total}" if total > len(pages) + 1 else "")
+            end = f"after p. {len(pages)}" if pages else "before p. 1"
+            doc.skipped_parts.append((where, f"not read: the file ends early, {end}"))
+        else:
+            doc.skipped_parts.append(("end of file", f"missing: the file ends early, but all {total} pages were read"))
     # a page with no text layer is a scan: it's read from its image, up to OCR_MAX_PAGES of them
     blank = [n for n, text in enumerate(pages, start=1) if not text.strip()]
     scanned = blank[:OCR_MAX_PAGES]
@@ -431,7 +454,9 @@ def _pdf(name: str, data: bytes, budget: _ZipBudget) -> Document:
         if late:
             doc.skipped_parts.append((", ".join(f"p. {n}" for n in late), why))
     if not any(s.location.startswith("p.") for s in doc.segments):
-        doc.segments, doc.skipped = [], "no text found, on the page or in its images"
+        cut = "the file ends early, and no page's text was left"
+        why = "on the page or in its images" if total is None else cut
+        doc.segments, doc.skipped = [], f"no text found, {why}"
     return doc
 
 
@@ -638,18 +663,23 @@ def _pgm(buffer, width: int, height: int, stride: int) -> bytes:
     return f"P5 {width} {height} 255\n".encode() + rows
 
 
-def _pdf_pages(data: bytes) -> list[str]:
+def _pdf_pages(data: bytes, up_to_damage: bool = False):
     """Each page's text, read by pdfium. pypdf reads a PDF that places each word on its own (Google Docs writes them
     this way) one word per line, which splits a name across lines; pdfium joins the words on a line and reads
     ligatures such as "ﬁ" as letters. Line breaks become "\n", and a word broken with a hyphen at a line end is joined
-    again."""
+    again. With `up_to_damage`, for a repaired file: (the pages before the first that won't load, the page count)."""
     import pypdfium2 as pdfium
 
     pdf = pdfium.PdfDocument(data)
     try:
         pages = []
         for i in range(len(pdf)):
-            page = pdf[i]
+            try:
+                page = pdf[i]
+            except pdfium.PdfiumError:
+                if not up_to_damage:
+                    raise
+                return pages, len(pdf)
             textpage = page.get_textpage()
             try:
                 text = textpage.get_text_range()
@@ -657,9 +687,84 @@ def _pdf_pages(data: bytes) -> list[str]:
                 textpage.close()
                 page.close()
             pages.append(_pdf_text(text))
-        return pages
+        return (pages, len(pdf)) if up_to_damage else pages
     finally:
         pdf.close()
+
+
+_PDF_OBJ_RE = re.compile(rb"(?<![0-9])(\d{1,10})[ \t\r\n]+(\d{1,5})[ \t\r\n]+obj\b")
+_PDF_MAX_OBJECTS = 1_000_000  # the highest object number kept, so a made-up number can't build a huge table
+_PDF_MAX_UNPACKED = 200_000_000  # bytes unpacked from object streams in all
+
+
+def _repaired_pdf(data: bytes) -> bytes | None:
+    """A PDF cut short, rebuilt from its complete objects with a new cross-reference table, or None when no page is
+    left to rebuild from. Objects packed in object streams (PDF 1.5 and later) are unpacked into the file, as
+    the table can't point inside a stream. Of two plain copies of an object the later counts, as an incremental
+    update's would, and a plain copy counts over a packed one."""
+    import zlib
+
+    body = data[: data.rfind(b"endobj") + len(b"endobj")] if b"endobj" in data else b""
+    objects: dict[int, tuple[int, bytes]] = {}  # number -> (generation, what's between "obj" and "endobj")
+    unpacked = 0
+    for m in _PDF_OBJ_RE.finditer(body):
+        stop = body.find(b"endobj", m.end())
+        if stop < 0:
+            break
+        if int(m.group(1)) > _PDF_MAX_OBJECTS:
+            continue
+        inner = body[m.end() : stop]
+        objects[int(m.group(1))] = (int(m.group(2)), inner)
+        if re.search(rb"/Type\s*/ObjStm\b", inner[: inner.find(b"stream")]):
+            head = inner[: inner.find(b"stream")]
+            n, first = re.search(rb"/N\s+(\d+)", head), re.search(rb"/First\s+(\d+)", head)
+            raw = inner[inner.find(b"stream") + 6 :].lstrip(b"\r\n")
+            raw = raw[: raw.rfind(b"endstream")]
+            if not (n and first and re.search(rb"/Filter\s*/FlateDecode\b", head)):
+                continue
+            try:
+                packed = zlib.decompressobj().decompress(raw, max(0, _PDF_MAX_UNPACKED - unpacked) or 1)
+            except zlib.error:
+                continue
+            unpacked += len(packed)
+            nums = [int(x) for x in packed[: int(first.group(1))].split()]
+            pairs = list(zip(nums[0::2], nums[1::2], strict=False))[: int(n.group(1))]
+            for k, (num, at) in enumerate(pairs):
+                start = int(first.group(1)) + at
+                end = int(first.group(1)) + pairs[k + 1][1] if k + 1 < len(pairs) else len(packed)
+                if num <= _PDF_MAX_OBJECTS:
+                    objects.setdefault(num, (0, b"\n" + packed[start:end].strip() + b"\n"))
+    if not objects:
+        return None
+    root = next((n for n, (_, inner) in objects.items() if re.search(rb"/Type\s*/Catalog\b", inner)), None)
+    if root is None:
+        # many writers put the catalog last, so the cut took it: a new one points at the page tree's root when it
+        # survived, else at a new tree of the pages left, in the order they're written
+        trees = [n for n, (_, inner) in objects.items() if re.search(rb"/Type\s*/Pages\b", inner)]
+        tops = [n for n in trees if not re.search(rb"/Parent\s", objects[n][1])]
+        pages_root = tops[0] if tops else max(objects) + 2
+        if not tops:
+            kids = [n for n, (_, inner) in objects.items() if re.search(rb"/Type\s*/Page\b(?!s)", inner)]
+            if not kids:
+                return None
+            refs = " ".join(f"{n} {objects[n][0]} R" for n in kids)
+            objects[pages_root] = (0, f"\n<< /Type /Pages /Kids [{refs}] /Count {len(kids)} >>\n".encode())
+        root = max(objects) + 1 if tops else pages_root - 1
+        ref = f"{pages_root} {objects[pages_root][0]} R"
+        objects[root] = (0, f"\n<< /Type /Catalog /Pages {ref} >>\n".encode())
+    out, offsets = bytearray(b"%PDF-1.7\n"), {}
+    for num, (gen, inner) in sorted(objects.items()):
+        offsets[num] = (len(out), gen)
+        out += f"{num} {gen} obj".encode() + inner + b"endobj\n"
+    size = max(objects) + 1
+    xref = len(out)
+    out += f"xref\n0 {size}\n".encode()
+    out += b"".join(
+        f"{offsets[n][0]:010d} {offsets[n][1]:05d} n \n".encode() if n in offsets else b"0000000000 65535 f \n"
+        for n in range(size)
+    )
+    out += f"trailer\n<< /Size {size} /Root {root} {objects[root][0]} R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    return bytes(out)
 
 
 def earlier_pdf_pages(data: bytes) -> list[str]:
