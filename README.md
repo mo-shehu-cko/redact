@@ -49,6 +49,24 @@ A trace holds no text from the input, no file name, and no `source`. It holds:
 
 PACT sets TraceAct up in `pact.tracing`, so the engine's traces nest under PACT's own.
 
+## Redaction levels
+
+By default, regulators, banks, card schemes, payment providers, currencies, and Checkout itself stay readable. `Redactor(hide=...)` hides them too, each type with its own placeholder. `hide` takes a type, a set of types, or `"all"`. `case(hide=...)` sets the level for one case.
+
+| Type | Hides | Placeholder |
+|---|---|---|
+| `regulator` | Regulators, financial intelligence units, and sanctions bodies: "FCA", "Malta Gaming Authority", "Central Bank of Ireland" | `[REGULATOR-1]` |
+| `institution` | Card schemes, payment networks, and banks: "Visa", "SWIFT", "Barclays Bank plc", "Bank of Ireland" | `[INSTITUTION-1]` |
+| `provider` | Payments, fraud, and screening companies: "Stripe", "Sumsub", "onfido.com" | `[PROVIDER-1]` |
+| `currency` | Currency codes in capitals, currency names, and major cryptocurrencies: "EUR", "pound sterling", "BTC" | `[CURRENCY-1]` |
+| `checkout` | Checkout.com | `[CHECKOUT]` |
+
+- Standards and laws ("PCI DSS", "KYC", "AML", "Bank Secrecy Act"), countries, and currency symbols stay readable at every level.
+- The same name gets the same placeholder in every text of a case.
+- A phrase the judge keeps as one of these types is hidden as that type.
+- `out.report.hidden` counts what was hidden, by type. Traces count `hide.<type>` too.
+- `python tools/recall/score.py ... --hide all` scores with everything hidden: a label of a hidden type counts as one to find.
+
 ## Second opinion on person names
 
 `Redactor(judge="strands")` asks Strands Decider, a local model, about the names the rules aren't sure of. It reads each phrase in its sentence and answers a type (person, merchant, regulator, institution, provider, currency, and others) with a confidence from 0 to 1. Each phrase is asked about once a case.

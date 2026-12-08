@@ -1,0 +1,178 @@
+"""Redaction levels (`redact.hide`): kept names hidden on request, each type with its own placeholder. Invented text."""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+from redact import Redactor, ner
+from redact.engine import common_words
+from redact.hide import hide_types
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "recall"))
+
+
+def _case(hide=(), **kw):
+    return Redactor(name_model="off", vocabulary=common_words(), hide=hide).case(people="Tunde Adeyemi", **kw)
+
+
+TEXT = (
+    "We reported to the FCA and the Malta Gaming Authority, then the Central Bank of Ireland. "
+    "Funds settle at Barclays Bank plc and Bank of Ireland. Cards: Visa, Mastercard and American Express via SWIFT. "
+    "We screen with Sumsub and onfido.com and pay out by Stripe. Volume was EUR 1,200, £50 and 0.5 BTC. "
+    "Checkout.com acquires for us. Mr Tunde Adeyemi signed."
+)
+
+
+def test_nothing_more_is_hidden_by_default():
+    out = _case().redact(TEXT)
+    assert str(out) == TEXT.replace("Tunde Adeyemi", "[PERSON-1]") and out.report.hidden == {}
+
+
+def test_all_hides_every_type_with_its_own_placeholder():
+    out = _case("all").redact(TEXT)
+    assert str(out) == (
+        "We reported to the [REGULATOR-1] and the [REGULATOR-2], then the [REGULATOR-3]. "
+        "Funds settle at [INSTITUTION-1] and [INSTITUTION-2]. Cards: [INSTITUTION-3], [INSTITUTION-4] and "
+        "[INSTITUTION-5] via [INSTITUTION-6]. "
+        "We screen with [PROVIDER-1] and [PROVIDER-2] and pay out by [PROVIDER-3]. "
+        "Volume was [CURRENCY-1] 1,200, £50 and 0.5 [CURRENCY-2]. "
+        "[CHECKOUT] acquires for us. Mr [PERSON-1] signed."
+    )
+    assert out.report.hidden == {"regulator": 3, "institution": 6, "provider": 3, "currency": 2, "checkout": 1}
+
+
+@pytest.mark.parametrize(
+    ("kind", "placeholder"),
+    [
+        ("regulator", "REGULATOR"),
+        ("institution", "INSTITUTION"),
+        ("provider", "PROVIDER"),
+        ("currency", "CURRENCY"),
+        ("checkout", "CHECKOUT"),
+    ],
+)
+def test_each_type_hides_only_its_own_names(kind, placeholder):
+    out = str(_case(kind).redact(TEXT))
+    found = set(re.findall(r"\[([A-Z]+)(?:-\d+)?\]", out))
+    assert found == {placeholder, "PERSON"}, out
+
+
+def test_the_same_name_gets_the_same_placeholder_across_a_case():
+    case = _case("all")
+    first = str(case.redact("Paid by Stripe in EUR to the FCA."))
+    second = str(case.redact("Stripe refunded EUR 30; the FCA and Adyen were told."))
+    assert first == "Paid by [PROVIDER-1] in [CURRENCY-1] to the [REGULATOR-1]."
+    assert second == "[PROVIDER-1] refunded [CURRENCY-1] 30; the [REGULATOR-1] and [PROVIDER-2] were told."
+
+
+def test_standards_laws_symbols_and_countries_stay_readable_with_all():
+    text = "PCI DSS, KYC, AML, KYB and the Bank Secrecy Act apply in the United Kingdom; fees are $5, €4 and £3."
+    assert str(_case("all").redact(text)) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "We sift through alerts.",
+        "A visa application was filed.",
+        "The checkout page loads.",
+        "Discover more below.",
+        "A pound of flour.",
+        "The Authority wrote.",
+        "Bank details follow.",
+    ],
+)
+def test_ordinary_words_stay_readable_with_all(text):
+    assert str(_case("all").redact(text)) == text
+
+
+def test_a_short_acronym_body_is_hidden_only_in_capitals():
+    out = str(_case("regulator").redact("MAS wrote. Kemi Mas replied."))
+    assert out.startswith("[REGULATOR-1] wrote.") and "MAS" not in out
+
+
+def test_a_currency_word_with_another_meaning_counts_next_to_an_amount():
+    case = _case("currency")
+    assert str(case.redact("We paid 300 pounds.")) == "We paid 300 [CURRENCY-1]."
+    assert str(case.redact("Paid in euros and Bitcoin.")) == "Paid in [CURRENCY-2] and [CURRENCY-3]."
+
+
+def test_placeholders_already_made_are_left_alone():
+    case = _case("all")
+    out = str(case.redact("Mr Tunde Adeyemi of Stripe emailed tunde@stripe.com."))
+    assert out == "Mr [PERSON-1] of [PROVIDER-1] emailed [EXTERNAL-1]."
+
+
+def test_a_case_can_set_its_own_level():
+    redactor = Redactor(name_model="off", vocabulary=common_words(), hide="all")
+    assert str(redactor.case(hide=()).redact("Paid by Stripe.")) == "Paid by Stripe."
+    assert str(redactor.case().redact("Paid by Stripe.")) == "Paid by [PROVIDER-1]."
+
+
+def test_hide_types_reads_all_a_type_or_several_and_refuses_others():
+    assert hide_types("all") == {"regulator", "institution", "provider", "currency", "checkout"}
+    assert hide_types(["currency", "checkout"]) == {"currency", "checkout"} and hide_types(()) == set()
+    with pytest.raises(ValueError):
+        hide_types("bank")
+
+
+def test_a_name_the_judge_kept_is_hidden_as_its_type():
+    class TagsBank:
+        def spans(self, text, orgs=False):
+            return [ner.Span(m.start(), m.end(), "person", 0.99) for m in re.finditer("Zorvane Kessit", text)]
+
+    def judge(phrase, context):
+        return ("institution", 0.9) if phrase == "Zorvane Kessit" else ("other", 0.9)
+
+    for hide, expected in ((), "Funds sit with Zorvane Kessit."), ("all", "Funds sit with [INSTITUTION-1]."):
+        case = Redactor(name_model="off", vocabulary=common_words(), judge=judge, hide=hide).case()
+        case._model = TagsBank()
+        assert str(case.redact("Funds sit with Zorvane Kessit.")) == expected
+
+
+def test_preview_counts_what_was_hidden():
+    result = _case("all").preview("Paid by Stripe in EUR.")
+    assert result.output == "Paid by [PROVIDER-1] in [CURRENCY-1]."
+    assert result.counts["provider"] == 1 and result.counts["currency"] == 1
+
+
+def test_score_counts_a_hidden_keep_label_as_found(tmp_path, monkeypatch):
+    import common
+    import score
+
+    monkeypatch.setattr(common, "LABELS_HOME", tmp_path / "labels")
+    case = tmp_path / "cases" / "case-a"
+    case.mkdir(parents=True)
+    text = "Paid by Stripe and reported to the FCA.\n"
+    (case / "note.txt").write_text(text)
+    sha, txt, segments, *_ = common.read_file(case / "note.txt")
+    labels = [
+        {"segment": 0, "start": text.index("Stripe"), "end": text.index("Stripe") + 6, "type": "provider"},
+        {"segment": 0, "start": text.index("FCA"), "end": text.index("FCA") + 3, "type": "regulator"},
+    ]
+    common.save_labels("Ada Reviewer", sha, txt, [t for _, t in segments], labels, True)
+
+    def factory(folder):
+        return Redactor(name_model="off", vocabulary=common_words()).case()
+
+    cases = score.folder_cases(tmp_path / "cases")
+    plain = score.score(cases, [tmp_path / "labels"], factory)["reviewers"]["Ada Reviewer"]
+    assert plain["keep"]["provider"] == {"labels": 1, "redacted": 0} and plain["labels"] == 0
+    hidden = score.score(cases, [tmp_path / "labels"], factory, hide=["provider"])
+    ada = hidden["reviewers"]["Ada Reviewer"]
+    assert ada["by_type"]["provider"] == {"labels": 1, "found": 1, "missed": 0, "recall": 1.0}
+    assert ada["keep"]["regulator"] == {"labels": 1, "redacted": 0} and "provider" not in ada["keep"]
+    assert hidden["hide"] == ["provider"] and hidden["hidden"] == {"provider": 1}
+
+
+def test_a_checkout_persons_placeholder_is_left_alone():
+    out = str(_case("all").redact("Write to tunde.adeyemi@checkout.com about Checkout."))
+    assert out == "Write to [CHECKOUT-1] about [CHECKOUT]."
+
+
+def test_a_short_acronym_body_written_as_a_name_stays():
+    assert str(_case("all").redact("Ana Mas.")) == "Ana Mas."

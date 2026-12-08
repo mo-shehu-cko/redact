@@ -103,10 +103,16 @@ def folder_cases(folder: Path) -> list[tuple[str, Path, list[Path]]]:
 map_cases = common.map_cases
 
 
-def score(cases: list[tuple[str, Path, list[Path]]], label_paths: list[Path], factory) -> dict:
+def score(cases: list[tuple[str, Path, list[Path]]], label_paths: list[Path], factory, hide=()) -> dict:
+    """With `hide` (`redact.hide`), each case hides those types too, and a label of a hidden keep type counts as one
+    to find, not one to keep."""
     import redact
     from redact.engine import normalise
+    from redact.hide import hide_types
     from redact.redactor import RedactionRefused
+
+    hide = hide_types(hide)
+    keep = common.KEEP - hide
 
     records = common.all_label_records(label_paths)
     by_sha = defaultdict(list)
@@ -148,7 +154,10 @@ def score(cases: list[tuple[str, Path, list[Path]]], label_paths: list[Path], fa
         "reviewers": {},
         "cases": {},
         "agreement": {},
+        "hide": sorted(hide),
+        "hidden": {},
     }
+    hidden = Counter()
     stats = defaultdict(
         lambda: {
             "labels": Counter(),
@@ -167,6 +176,8 @@ def score(cases: list[tuple[str, Path, list[Path]]], label_paths: list[Path], fa
             continue
         try:
             cr = factory(case_folder)
+            if hide:
+                cr.hide = hide
         except Exception as exc:  # noqa: BLE001
             kind = type(exc).__name__
             out["failed_files"][kind] = out["failed_files"].get(kind, 0) + len(items)
@@ -191,6 +202,8 @@ def score(cases: list[tuple[str, Path, list[Path]]], label_paths: list[Path], fa
                 kind = type(exc).__name__
                 out["failed_files"][kind] = out["failed_files"].get(kind, 0) + 1
                 continue
+            for report in red.reports:
+                hidden.update(getattr(report, "hidden", {}))
             outputs = [t for _, t in red.segments]
             aligned = [
                 alignment(raw, normalise(raw), outputs[i], PLACEHOLDER_RE) if i < len(outputs) else None
@@ -206,7 +219,7 @@ def score(cases: list[tuple[str, Path, list[Path]]], label_paths: list[Path], fa
                 spans_by_seg = defaultdict(list)
                 for lab in labels:
                     al = aligned[lab["segment"]]
-                    if lab["type"] in common.KEEP:
+                    if lab["type"] in keep:
                         # a name to leave as it is: any redaction touching it is over-redaction
                         s["kept"][lab["type"]] += 1
                         if al is not None:
@@ -237,7 +250,7 @@ def score(cases: list[tuple[str, Path, list[Path]]], label_paths: list[Path], fa
 
     for reviewer, s in sorted(stats.items()):
         by_type = {}
-        for kind in (k for k in common.TYPES if k not in common.KEEP):
+        for kind in (k for k in common.TYPES if k not in keep):
             n, f = s["labels"][kind], s["found"][kind]
             by_type[kind] = {"labels": n, "found": f, "missed": n - f, "recall": round(f / n, 3) if n else None}
         total, found = sum(s["labels"].values()), sum(s["found"].values())
@@ -249,7 +262,7 @@ def score(cases: list[tuple[str, Path, list[Path]]], label_paths: list[Path], fa
             "redactions": s["redactions"],
             "false_positives": s["redactions"] - s["on_label"],
             "precision": round(s["on_label"] / s["redactions"], 3) if s["redactions"] else None,
-            "keep": {k: {"labels": s["kept"][k], "redacted": s["hit"][k]} for k in sorted(common.KEEP)},
+            "keep": {k: {"labels": s["kept"][k], "redacted": s["hit"][k]} for k in sorted(keep)},
         }
 
     for case, reviewers in per_case.items():
@@ -277,6 +290,7 @@ def score(cases: list[tuple[str, Path, list[Path]]], label_paths: list[Path], fa
                 agree[(key, "files")] += 1
     for (key, field), n in agree.items():
         out["agreement"].setdefault(key, {})[field] = n
+    out["hidden"] = dict(sorted(hidden.items()))
     return out
 
 
@@ -294,6 +308,12 @@ def main(argv=None):
     )
     parser.add_argument("--labels", required=True, nargs="+", help="label folders or exported label files")
     parser.add_argument("--redactor", help="module:function returning a CaseRedactor for a case folder")
+    parser.add_argument(
+        "--hide",
+        nargs="+",
+        default=(),
+        help="also hide these types: regulator, institution, provider, currency, checkout, or all",
+    )
     parser.add_argument("--json", action="store_true", help="print JSON only")
     args = parser.parse_args(argv)
     folder = Path(args.folder).expanduser()
@@ -302,7 +322,7 @@ def main(argv=None):
         if args.map
         else folder_cases(folder)
     )
-    result = score(cases, [Path(p).expanduser() for p in args.labels], load_factory(args.redactor))
+    result = score(cases, [Path(p).expanduser() for p in args.labels], load_factory(args.redactor), args.hide)
     if args.json:
         print(json.dumps(result, indent=1))
         return
@@ -315,6 +335,11 @@ def main(argv=None):
         f"not marked done: {result['not_marked_done']}, files with no labels: {result['files_unlabelled']}, "
         f"in the map, not on disk: {result['files_not_on_disk']}"
     )
+    if result["hide"]:
+        print(
+            f"Hiding: {', '.join(result['hide'])}; hidden: "
+            + (", ".join(f"{k} {n}" for k, n in result["hidden"].items()) or "none")
+        )
     if result["failed_files"]:
         print(
             "Files the redactor failed on, by error type: "

@@ -1111,6 +1111,7 @@ class Run:
         # needs to read where a merchant operates. Street addresses and postcodes are always redacted.
         self.places = places
         self.addresses = set()  # street addresses found by the name model (redact.ner), replaced as [ADDRESS]
+        self.judge_kept = {}  # phrase -> the keep type the judge gave it, for `redact.hide`
         self.dob_values = set()  # dates (or a cell's text) given for a date-of-birth label, replaced as [DOB]
         self.case_ids = {}
         self._explicit = (-1, None)
@@ -1243,6 +1244,8 @@ class Run:
             verdict = self.ask_judge(names[0] if names and names[0] else key[5:])
             if verdict and verdict[0] in KEEP_TYPES and verdict[1] >= KEEP_AT:
                 self.why[f"judge.keep.{verdict[0]}"] += 1
+                phrase = names[0] if names and names[0] else key[5:]
+                self.judge_kept[phrase] = verdict[0]
                 return None
         if key not in self.people and key.startswith("name:"):
             existing = self.find_existing(key[5:])

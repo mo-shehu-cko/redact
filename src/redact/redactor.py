@@ -54,6 +54,7 @@ from redact.engine import (
     residual_candidates,
 )
 from redact.engine import known_word as engine_known
+from redact.hide import Hider, hide_types
 from redact.judge import PERSON_AT, make_judge
 
 
@@ -277,6 +278,7 @@ class Report:
     source: str
     counts: dict[str, int]
     suspected: dict[str, int] = field(default_factory=dict)  # phrase -> occurrences, left in the text
+    hidden: dict[str, int] = field(default_factory=dict)  # type -> names hidden at the case's level (`redact.hide`)
 
     @property
     def clean(self) -> bool:
@@ -323,7 +325,8 @@ class Redactor:
     (`redact.ner`) on every text and refuses to redact without it; "off" skips it (tests, and PACT's localhost
     /redact page). `vocabulary`: words the app itself uses, such as PACT's `master_vocabulary()`; a capitalised phrase
     of two or more words that no other layer explained and that isn't made of these words is redacted as a person. None
-    turns that rule off."""
+    turns that rule off. `hide`: what to hide beyond people and merchants (`redact.hide`): "regulator",
+    "institution", "provider", "currency", "checkout", any set of them, or "all"; none by default."""
 
     case_class: type[CaseRedactor]  # CaseRedactor, set below; an app's subclass can set its own
 
@@ -338,17 +341,20 @@ class Redactor:
         name_model: str = "required",
         vocabulary: frozenset[str] | None = None,
         judge=None,
+        hide=(),
     ):
         if name_model not in ("required", "off"):
             raise ValueError(f"name_model is required or off, not {name_model!r}")
         self.names, self.keep, self.strict, self.global_index = names, keep, strict, global_index
         self.places, self.name_model, self.vocabulary = places, name_model, vocabulary
         self.judge = make_judge(judge)  # one judge for every case, so its model loads once
+        self.hide = hide_types(hide)
 
-    def case(self, *, merchant: str = "", people: str = "") -> CaseRedactor:
+    def case(self, *, merchant: str = "", people: str = "", hide=None) -> CaseRedactor:
         """A fresh token map for one case, on these shared settings. `merchant` is the case's own merchant, as the
         case record names it (Salesforce account, folder), so it's always redacted. `people` adds names the record
-        holds. Tokens never carry from one case to another."""
+        holds. `hide`, when given, replaces the shared level for this case. Tokens never carry from one case to
+        another."""
         names = "\n".join(x for x in (self.names, f"merchant: {merchant}" if merchant else "", people) if x)
         return self.case_class(
             names=names,
@@ -359,6 +365,7 @@ class Redactor:
             name_model=self.name_model,
             vocabulary=self.vocabulary,
             judge=self.judge,
+            hide=self.hide if hide is None else hide,
         )
 
 
@@ -380,9 +387,11 @@ class CaseRedactor:
         name_model: str = "off",
         vocabulary: frozenset[str] | None = None,
         judge=None,
+        hide=(),
     ):
         """`names`: one per line; a plain line is a person and `merchant: Name` a company. `keep`: phrases to leave
-        alone. `global_index`: a `NameIndex` of every known merchant, from `redact.names`, or None."""
+        alone. `global_index`: a `NameIndex` of every known merchant, from `redact.names`, or None. `hide`: see
+        `Redactor`; set `case.hide` later with `redact.hide.hide_types`."""
         self._run = Run(names_from_lines(names), names_from_lines(keep), global_index, places=places)
         for n in self._run.pending_people:
             self._run.person("name:" + n.lower(), [n], explicit=True)
@@ -391,6 +400,8 @@ class CaseRedactor:
         self._run.judge = make_judge(judge)
         self.strict = strict
         self.vocabulary = vocabulary
+        self.hide = hide_types(hide)
+        self._hider = Hider(self._run.judge_kept)
         self._model = None
         self._read: set[int] = set()  # hashes of texts `_detect` has read, so `prepare` then `redact` reads once
         self._in_document = False  # inside `document`, whose one trace covers every text it redacts
@@ -611,7 +622,8 @@ class CaseRedactor:
                     failed = exc
                     trace.output(_trace_body(run, why, made, **_failure(exc)))
                     raise tracing.Failed(_failure_type(exc)) from None
-                trace.output(_trace_body(run, why, made, counts=out.report.counts, suspected=len(out.report.suspected)))
+                r = out.report
+                trace.output(_trace_body(run, why, made, counts=r.counts, hidden=r.hidden, suspected=len(r.suspected)))
         except tracing.Failed:
             raise failed from None
         if failed is not None:  # tracing was off, so nothing stood in for the error
@@ -625,6 +637,7 @@ class CaseRedactor:
         self._detect(text)
         run.harvest(text)
         output = self._judge_leftovers(text, redact_text(text, run))
+        output, hidden = self._hider.hide(output, self.hide, run.why)
         problems = read_back(output, run)
         if problems:
             raise RedactionRefused(source, dict(problems))
@@ -632,7 +645,7 @@ class CaseRedactor:
         if suspected and self.strict:
             raise RedactionRefused(source, {"suspected_name": sum(suspected.values())})
         counts = {k: n - before.get(k, 0) for k, n in run.counts.items() if n - before.get(k, 0)}
-        return Redacted(output, Report(source=source, counts=counts, suspected=suspected))
+        return Redacted(output, Report(source=source, counts=counts, suspected=suspected, hidden=dict(hidden)))
 
     def preview(self, text: str) -> Result:
         """What `redact` would release, with the detail the /redact page shows: every replacement with its original,
@@ -644,10 +657,11 @@ class CaseRedactor:
         run.harvest(text)
         start = len(run.trace)
         output = self._judge_leftovers(text, redact_text(text, run))
+        output, hidden = self._hider.hide(output, self.hide, run.why)
         candidates = residual_candidates(output, run)
         return Result(
             output=output,
-            counts={k: v for k, v in Counter(c for c, _, _ in run.trace[start:]).items() if v},
+            counts={k: v for k, v in (Counter(c for c, _, _ in run.trace[start:]) + hidden).items() if v},
             replaced=[{"category": c, "original": o, "token": t} for c, o, t in run.trace[start:]],
             # a team or department word alone ("Finance" in a kept job title) isn't worth asking about
             candidates=[
