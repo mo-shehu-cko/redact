@@ -584,6 +584,7 @@ SPELLED_PHONE_RE = re.compile(rf"(?i)\b{_DIGIT_WORD}(?:[\s,\-]+{_DIGIT_WORD}){{6
 # a bare domain with a path, as in "linkedin.com/in/tunde-adeyemi-123": the path can carry a name
 PATH_URL_RE = re.compile(rf"(?i)\b(?:[a-z0-9\-]+\.)+(?:{TLDS})/[^\s<>\"')\]]+")
 TITLE_NAME_RE = re.compile(r"\b(?:Mr|Mrs|Ms|Miss|Dr)\.?\s+([A-Z][a-z'’\-]+)")
+TITLE_ACRONYM_RE = re.compile(r"\b(?:Mr|Mrs|Ms|Miss|Dr)\.?[ \t]+([A-Z]{2,5})\b")
 CASEREF_RE = re.compile(r"\b0\d{7}\b")
 LONGNUM_RE = re.compile(r"(?<!\d\.)\b\d{7,}\b")  # not the fraction of a decimal
 AMOUNT_CUE_RE = re.compile(r"(?:[$€£¥]|\b(?:USD|EUR|GBP|AED|SGD|HKD|AUD|CAD|CHF|JPY|ILS)\b)\s*$", re.I)
@@ -1354,6 +1355,10 @@ class Run:
                 self.person("name:" + name.lower(), [name])
         for m in TITLE_NAME_RE.finditer(text):
             self.person("name:" + m.group(1).lower(), [m.group(1)], strong=True)
+        # a body's acronym after a title is someone's name ("Ms MAS", "Dr PRA"), so the title goes with it
+        for m in TITLE_ACRONYM_RE.finditer(text):
+            if m.group(1).lower() in _ACRONYM_BODIES:
+                self.person("name:" + m.group(0).lower(), [m.group(0)], strong=True)
         for m in LABEL_PERSON_RE.finditer(text):
             value = m.group(1).strip()
             if 1 <= len(value.split()) <= 4 and all(w[:1].isupper() for w in value.split()):

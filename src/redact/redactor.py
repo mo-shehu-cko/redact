@@ -474,6 +474,16 @@ class CaseRedactor:
                     continue  # "80331 München", "09,Abu Dhabi": a place, which stays readable
                 run.addresses.add(_with_postcode(text, value, span.start))
                 continue
+            # a name stops at an opening bracket ("Kemi Okafor (MAS) signed"); what's in the brackets is another
+            # spelling of the same person unless it's kept ("Kemi Okafor (Ada)" hides both, "(MAS)" stays)
+            aside = ""
+            if "(" in value:
+                head, _, tail = value.partition("(")
+                inner = tail.split(")")[0].strip(" ,.;:_/")
+                if len(head.strip(" ,.;:_/")) >= 2:
+                    value = head.strip(" ,.;:_/")
+                    if inner[:1].isupper() and not kept_word(inner, run.keep):
+                        aside = inner
             # keep the words that read as a name: capitalised in the text, written in another script, or coined
             # words this pass capitalised; drop the rest ("mlro" in "the mlro is tunde adeyemi")
             base = text.index(value, span.start)
@@ -533,7 +543,7 @@ class CaseRedactor:
             try:
                 run.person(
                     "name:" + whole.lower(),
-                    [value if len(words) == len(value.split()) else whole],
+                    [value if len(words) == len(value.split()) else whole] + ([aside] if aside else []),
                     strong=span.score >= STRONG_MODEL_SCORE,
                 )
             finally:

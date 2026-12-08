@@ -2,6 +2,7 @@
 
 ## 8 Dec 2026
 
+- A public body's acronym after a title is a person's name and is hidden with the title ("Ms MAS", "Dr PRA"). A name the model runs into brackets stops at the opening bracket: "Kemi Okafor (MAS)" gives "[PERSON-1] (MAS)", and a capitalised name in the brackets is the same person ("[PERSON-1] ([PERSON-1])").
 - A job title the name model takes into a name stays readable ("The Account Manager [PERSON-1]"); a title word that's also a first name stays part of the name ("Grace Partner Okafor" is hidden whole). Every organisation or company word at the end of a model name stays ("[PERSON-1] Holdings Group"), and a capitalised phrase ending in a plural company word (Holdings, Technologies, Solutions, Systems, Ventures, Partners, Labs, Enterprises, Industries, Payments) is a company, as one ending in Group already was, so an unknown one stays readable.
 - MAS (Monetary Authority of Singapore) stays readable when written in capitals. "Mas" in a name or as an ordinary word is treated like any other word.
 - The labelling page, the scoring script, and the reviewer zip are in `tools/recall`, importing `redact`.

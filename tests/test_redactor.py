@@ -810,6 +810,40 @@ def test_a_body_acronym_in_capitals_stays():
     assert out == "The PRA and the ICO wrote to us."
 
 
+@pytest.mark.parametrize("text", ["Ms MAS signed.", "Dr PRA signed.", "Mr. ICO signed.", "Signed by Miss MAS today."])
+@pytest.mark.parametrize("tagged", [False, True])
+def test_a_body_acronym_after_a_title_is_a_person(text, tagged):
+    case = Redactor(name_model="off", vocabulary=common_words()).case()
+    if tagged:
+        case._model = _TagsPattern(r"\b(?:MAS|PRA|ICO)\b")
+    out = str(case.redact(text))
+    assert "[PERSON-1]" in out and not re.search(r"\b(?:MAS|PRA|ICO)\b", out), (text, out)
+
+
+def test_a_body_acronym_after_a_title_word_that_isnt_a_title_stays():
+    case = Redactor(name_model="off", vocabulary=common_words()).case()
+    for text in ["Forms MAS sent.", "Reported to MAS. Dr Okafor signed."]:
+        out = str(case.redact(text))
+        assert "MAS" in out, (text, out)
+
+
+@pytest.mark.parametrize(
+    ("span", "text", "expected"),
+    [
+        (r"Kemi Okafor \(MAS", "Kemi Okafor (MAS) signed.", "[PERSON-1] (MAS) signed."),
+        (r"Kemi Okafor \(MAS\)", "Kemi Okafor (MAS) signed.", "[PERSON-1] (MAS) signed."),
+        (r"Kemi Okafor \(Ada\)", "Kemi Okafor (Ada) signed.", "[PERSON-1] ([PERSON-1]) signed."),
+        (r"Kemi Okafor \(ada\)", "Kemi Okafor (ada) signed.", "[PERSON-1] (ada) signed."),
+        (r"\(Kemi Okafor\)", "Signed (Kemi Okafor) today.", "Signed ([PERSON-1]) today."),
+    ],
+)
+def test_a_name_the_model_runs_into_brackets_stops_at_the_bracket(span, text, expected):
+    case = Redactor(name_model="off", vocabulary=common_words()).case()
+    case._model = _TagsPattern(span)
+    out = str(case.redact(text))
+    assert out == expected, (span, out)
+
+
 def test_mas_in_capitals_stays_even_when_the_model_tags_it():
     case = Redactor(name_model="off", vocabulary=common_words()).case()
     case._model = _TagsPattern(r"\bMAS\b")
