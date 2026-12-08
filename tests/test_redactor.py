@@ -1231,3 +1231,31 @@ def test_only_the_cases_own_merchant_gives_the_words_a_company_is_taken_for_it_b
     redactor = Redactor(name_model="off", vocabulary=common_words(), names="merchant: Harbour Freight Services")
     case = redactor.case(merchant="Tembo Heron Payments Ltd")
     assert case._run.merchant_words == {"tembo", "heron"}
+
+
+@pytest.mark.parametrize(
+    "text, gone",
+    [
+        ("See heronpay.ee and heronpay.co.uk.", ("heronpay",)),
+        ("Site: saar-ehitus.ee, owner Aino Saar", ("saar", "ehitus")),
+        ("Ask Lukas Varnas at varnas-prekyba.lt today", ("varnas",)),
+        ("Paid via chiamaka-obi.ng, see CHIAMAKA-OBI.NG", ("chiamaka", "CHIAMAKA")),
+        ("Profile at oduya.ng/in/chidi-oduya-21", ("oduya", "chidi")),
+    ],
+)
+def test_a_bare_domain_on_any_country_ending_is_redacted_whole(text, gone):
+    case = Redactor(name_model="off", vocabulary=common_words()).case(people="Aino Saar\nLukas Varnas")
+    out = case.redact(text)
+    for part in gone:
+        assert part not in out
+
+
+def test_a_two_letter_ending_in_mixed_case_is_not_a_domain():
+    # a missing space after a full stop, or an abbreviation, isn't a website
+    text = "That was the end.So we went, e.g. on foot, under U.S. rules."
+    assert Redactor(name_model="off", vocabulary=common_words()).case().redact(text) == text
+
+
+def test_a_path_on_a_country_ending_stops_at_its_query():
+    out = Redactor(name_model="off", vocabulary=common_words()).case().redact("Chat: wa.me/4915112345678?text=hello")
+    assert "4915112345678" not in out and out.endswith("?text=hello")

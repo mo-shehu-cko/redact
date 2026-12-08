@@ -513,7 +513,12 @@ HANDLE_RE = re.compile(
 )
 URL_RE = re.compile(r"(?:https?://|www\.)[^\s<>\"')\]]+", re.I)
 TLDS = "com|net|org|io|co|uk|eu|de|fr|nl|ie|info|biz|app|dev|ae|sa|us|ca|au|in|sg|hk|ch|es|it|pl|se|no|dk|fi|pt|be|at"
-DOMAIN_RE = re.compile(rf"\b(?:[a-z0-9\-]+\.)+(?:{TLDS})\b", re.I)
+# a bare domain: one ending in a generic TLD above, or in any two-letter one, as every country's is ("wrenpay.ee",
+# "tamm-ehitus.ee", "shop.ng"). A two-letter ending counts only in one case throughout, so a missing space after a
+# full stop ("the end.So we") isn't a domain.
+DOMAIN_RE = re.compile(
+    rf"\b(?:(?i:(?:[a-z0-9\-]+\.)+(?:{TLDS}))|(?:[a-z0-9\-]+\.)+[a-z]{{2}}|(?:[A-Z0-9\-]+\.)+[A-Z]{{2}})\b"
+)
 IBAN_RE = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b")
 SWIFT_RE = re.compile(r"(?i)\b(swift|bic)\b([\s:#\-]*)([A-Z0-9]{8,11})\b")
 CARD_RE = re.compile(r"\b\d(?:[ \-]?\d){12,18}\b")
@@ -593,8 +598,11 @@ SPELLED_EMAIL_RE = re.compile(
 )
 _DIGIT_WORD = r"(?:zero|oh|nought|one|two|three|four|five|six|seven|eight|nine|double|triple)"
 SPELLED_PHONE_RE = re.compile(rf"(?i)\b{_DIGIT_WORD}(?:[\s,\-]+{_DIGIT_WORD}){{6,}}\b")
-# a bare domain with a path, as in "linkedin.com/in/tunde-adeyemi-123": the path can carry a name
-PATH_URL_RE = re.compile(rf"(?i)\b(?:[a-z0-9\-]+\.)+(?:{TLDS})/[^\s<>\"')\]]+")
+# a bare domain with a path ("linkedin.com/in/tunde-adeyemi-123", "shop.ng/p/ada-obi"): its path can carry a name.
+# On another two-letter ending it stops at a query ("wa.me/<number>?text=hello"), which the other passes still read.
+PATH_URL_RE = re.compile(
+    rf"(?i)\b(?:(?:[a-z0-9\-]+\.)+(?:{TLDS})/[^\s<>\"')\]]+|(?:[a-z0-9\-]+\.)+[a-z]{{2}}/[^\s<>\"')\]?]+)"
+)
 TITLE_NAME_RE = re.compile(r"\b(?:Mr|Mrs|Ms|Miss|Dr)\.?\s+([A-Z][a-z'’\-]+)")
 TITLE_ACRONYM_RE = re.compile(r"\b(?:Mr|Mrs|Ms|Miss|Dr|MR|MRS|MS|MISS|DR)\.?[ \t]+([A-Z]{2,5})\b")
 CASEREF_RE = re.compile(r"\b0\d{7}\b")
