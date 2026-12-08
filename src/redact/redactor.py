@@ -492,6 +492,13 @@ class CaseRedactor:
                 run.model_tags[(word, span.kind)] += 1
         for span in spans:
             run.why[f"model.span.{span.kind}"] += 1
+        # an organisation with one of the merchant's words in it is the merchant, at the start of a sentence too,
+        # where a merchant word that's also an ordinary word is otherwise left ("Kestrel Wren Payments sent it.")
+        for span in spans:
+            value = text[span.start : span.end].strip(" ,.;:()_/")
+            if span.kind == "org" and run._holds_merchant_word(value) and value not in run.merchant_terms:
+                run.why["model.org_to_merchant"] += 1
+                run.add_merchant(value)
         people_before = sum(sp.kind == "person" for sp in spans)
         spans = _names_tagged_as_orgs(spans, text, run.keep, vocabulary)
         spans = _split_at_sentence_ends(spans, text)

@@ -1187,3 +1187,17 @@ def test_a_company_with_no_merchant_word_stays_readable():
     case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Tembo Heron Payments Ltd")
     case._model = _TagsCompanies()
     assert str(case.redact("Zorvane Payments sent the pack.")) == "Zorvane Payments sent the pack."
+
+
+class _TagsOrgs:
+    """A stand-in model that tags each run of capitalised words before "sent" as an organisation."""
+
+    def spans(self, text, orgs=False):
+        return [ner.Span(m.start(), m.end(), "org", 0.99) for m in re.finditer(r"(?:[A-Z]\w+ ?)+(?= sent)", text)]
+
+
+@pytest.mark.parametrize("text", ["Heron Tembo Payments sent it.", "Heron Logistics sent it."])
+def test_an_organisation_with_a_merchant_word_is_the_merchant_at_the_start_of_a_sentence(text):
+    case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Tembo Heron Payments Ltd")
+    case._model = _TagsOrgs()
+    assert str(case.redact(text)) == "[MERCHANT] sent it."
