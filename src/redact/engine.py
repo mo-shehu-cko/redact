@@ -514,11 +514,9 @@ HANDLE_RE = re.compile(
 URL_RE = re.compile(r"(?:https?://|www\.)[^\s<>\"')\]]+", re.I)
 TLDS = "com|net|org|io|co|uk|eu|de|fr|nl|ie|info|biz|app|dev|ae|sa|us|ca|au|in|sg|hk|ch|es|it|pl|se|no|dk|fi|pt|be|at"
 # a bare domain: one ending in a generic TLD above, or in any two-letter one, as every country's is ("wrenpay.ee",
-# "tamm-ehitus.ee", "shop.ng"). A two-letter ending counts only in one case throughout, so a missing space after a
-# full stop ("the end.So we") isn't a domain.
-DOMAIN_RE = re.compile(
-    rf"\b(?:(?i:(?:[a-z0-9\-]+\.)+(?:{TLDS}))|(?:[a-z0-9\-]+\.)+[a-z]{{2}}|(?:[A-Z0-9\-]+\.)+[A-Z]{{2}})\b"
-)
+# "Tamm-Ehitus.ee", "SHOP.NG"). Its labels take any case, but a two-letter ending only all lower or all upper, so a
+# missing space after a full stop ("the end.So we") isn't a domain.
+DOMAIN_RE = re.compile(rf"\b(?:(?i:(?:[a-z0-9\-]+\.)+(?:{TLDS}))|(?:[A-Za-z0-9\-]+\.)+(?:[a-z]{{2}}|[A-Z]{{2}}))\b")
 IBAN_RE = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b")
 SWIFT_RE = re.compile(r"(?i)\b(swift|bic)\b([\s:#\-]*)([A-Z0-9]{8,11})\b")
 CARD_RE = re.compile(r"\b\d(?:[ \-]?\d){12,18}\b")

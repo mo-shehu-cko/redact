@@ -1241,6 +1241,8 @@ def test_only_the_cases_own_merchant_gives_the_words_a_company_is_taken_for_it_b
         ("Ask Lukas Varnas at varnas-prekyba.lt today", ("varnas",)),
         ("Paid via chiamaka-obi.ng, see CHIAMAKA-OBI.NG", ("chiamaka", "CHIAMAKA")),
         ("Profile at oduya.ng/in/chidi-oduya-21", ("oduya", "chidi")),
+        ("See Tembopay.ng and TemboPay.ng for terms.", ("Tembo",)),
+        ("Tembopay.ng is live, and so is Saar-Ehitus.ee", ("Tembo", "Saar", "Ehitus")),
     ],
 )
 def test_a_bare_domain_on_any_country_ending_is_redacted_whole(text, gone):
