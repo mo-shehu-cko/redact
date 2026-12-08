@@ -130,3 +130,13 @@ def test_strands_decider_tells_a_bank_from_a_person():
         assert kind == "person" and confidence >= 0.8
     finally:
         judge.close()
+
+
+def test_the_judge_is_asked_about_the_phrase_in_its_sentence():
+    from redact import strands_worker as w
+
+    before, after = "First line.\nWe settle with ", " every week. Then more."
+    assert w.sentence(before, "Zorbalek Quintavelle", after) == "We settle with Zorbalek Quintavelle every week."
+    text = w.state(before, "Zorbalek [Q]", after)
+    assert text.startswith("Sentence: We settle with Zorbalek [Q] every week.\nPhrase: Zorbalek [Q]\nWider text: ")
+    assert text.endswith("⟦Zorbalek [Q]⟧ every week. Then more.") and w.SENTENCE_INSTRUCTIONS.startswith("Within")

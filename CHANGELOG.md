@@ -2,6 +2,7 @@
 
 ## 8 Dec 2026
 
+- Strands Decider is asked about a phrase within its sentence: the sentence first, then the wider text with the phrase marked, as scored on Mo's labels (regulators kept 732 of 1,055, against 597 with the old question).
 - The labelling page finds currencies and tokens not labelled yet, the way it finds web addresses, and labels them all at once after a review. Each place it finds, currency or web address, shows its spot in the page when clicked, and has a button that opens the original file.
 - Redaction levels: a bank named after its bank word is hidden ("Bank Negara Malaysia", "Bank Leumi"), and a legal form stays part of the name ("Banco do Brasil S.A."). A bank word or a body's ending with only ordinary words or a country before it stays readable ("Food Bank", "UK Bank Holiday", "Please Contact Your Bank", "the West Bank", "Sales Commission", "Travel Agency"), and so does a name that starts inside a word ("iGaming Authority"). "Student Council and Parent Council" is two names. A currency code that's also a word or an acronym ("SAR", "PHP", "CAD", "TRY") and an ambiguous currency name count only right next to an amount, and "Euro 2024" stays. An ordinary-word provider inside a heading stays ("Customer Persona Overview"). A listed body keeps the "The" before it, and Checkout's subdomains are [CHECKOUT] ("api.checkout.com"). The date level hides the date in an ISO timestamp and both dates of a range, never a version number.
 - A date with its hour ("2026-11-03 09:30:00") is no longer taken for a phone number.

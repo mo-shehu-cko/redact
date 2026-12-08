@@ -2,13 +2,15 @@
 
 Reads one JSON object a line, {"phrase", "before", "after"}, and writes {"choice", "confidence"} for each. Writes
 {"ready": true} once the model is loaded. Imports nothing from redact, so it runs in the Decider's own
-environment. The types and wording match the question scored on Mo's labels (`label_strands.py`, `defs`): the
-merchant's name isn't given, as it pulled single first names ("Grace", "Will") towards merchant."""
+environment. The types and wording match the question scored on Mo's labels (`label_strands.py`, `sentence`): the
+phrase's own sentence comes first, then the wider text with the phrase marked. The merchant's name isn't given, as it
+pulled single first names ("Grace", "Will") towards merchant."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 
 TYPES = {
@@ -34,10 +36,23 @@ INSTRUCTIONS = (
     "The text is from a document a merchant sent to a payments company. Which type is the phrase marked between "
     "⟦ and ⟧?"
 )
+SENTENCE_INSTRUCTIONS = "Within the context of the sentence, which type is the phrase? " + INSTRUCTIONS
 
 
 def clean(text: str) -> str:
     return text.replace("⟦", "[").replace("⟧", "]")
+
+
+def sentence(before: str, phrase: str, after: str) -> str:
+    """The sentence the phrase is in: back to the last sentence end or line break, on to the next."""
+    return re.split(r"(?<=[.!?\n])\s", before)[-1] + phrase + re.split(r"(?<=[.!?])\s|\n", after)[0]
+
+
+def state(before: str, phrase: str, after: str) -> str:
+    return (
+        f"Sentence: {clean(sentence(before, phrase, after))}\nPhrase: {clean(phrase)}\n"
+        "Wider text: " + clean(before) + "⟦" + clean(phrase) + "⟧" + clean(after)
+    )
 
 
 def main() -> int:
@@ -49,14 +64,13 @@ def main() -> int:
     from strands_decider.schema import ChoiceQuestion
 
     engine = load_engine(args.checkpoint, device=args.device)
-    question = ChoiceQuestion(instructions=INSTRUCTIONS, criteria=dict(TYPES))
+    question = ChoiceQuestion(instructions=SENTENCE_INSTRUCTIONS, criteria=dict(TYPES))
     print(json.dumps({"ready": True}), flush=True)
     for line in sys.stdin:
         if not line.strip():
             continue
         q = json.loads(line)
-        state = "Text: " + clean(q["before"]) + "⟦" + clean(q["phrase"]) + "⟧" + clean(q["after"])
-        ans = engine.ask(state, {"q": question}).answers["q"]
+        ans = engine.ask(state(q["before"], q["phrase"], q["after"]), {"q": question}).answers["q"]
         print(json.dumps({"choice": ans.choice, "confidence": round(float(ans.confidence), 4)}), flush=True)
     return 0
 
