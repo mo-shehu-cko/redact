@@ -1205,6 +1205,17 @@ def test_a_made_up_object_number_is_left_out_of_the_rebuilt_pdf():
         ("14 03 85", date(1985, 3, 14)),
         ("31/02/1985", None),
         ("Account 4417", None),
+        ("29/02/2024", date(2024, 2, 29)),
+        ("29/02/2023", None),
+        ("29/02/1900", None),
+        ("31/04/2024", None),
+        ("2024-13-01", None),
+        ("2024-00-10", None),
+        ("00/03/2024", None),
+        ("1900-01-01", date(1900, 1, 1)),
+        ("1899-12-31", None),
+        ("2099-12-31", date(2099, 12, 31)),
+        ("2100-01-01", None),
     ],
 )
 def test_parse_date_reads_the_usual_forms(text, expected):
@@ -1217,6 +1228,8 @@ def test_parse_date_reads_an_excel_serial_only_when_asked():
     from redact.engine import parse_date
 
     assert parse_date("31120", serial=True) == date(1985, 3, 14) and parse_date("31120") is None
+    assert parse_date("1", serial=True) is None and parse_date("73051", serial=True) is None  # 1899 and 2100
+    assert parse_date("2", serial=True) == date(1900, 1, 1)
 
 
 def test_a_pdf_cut_inside_an_appended_update_reads_the_last_whole_copy():

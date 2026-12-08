@@ -2047,7 +2047,17 @@ def _month(word):
 
 def parse_date(text, serial=False):
     """The date a cell or phrase writes, in the forms `_ANY_DATE_RE` reads, or None. Day before month when both
-    could be either. With `serial`, a whole number is an Excel date serial ("31120" is 14 March 1985)."""
+    could be either. With `serial`, a whole number is an Excel date serial ("31120" is 14 March 1985). Only a date
+    that exists counts: a year from 1900 to 2099, a month from 1 to 12, and a day in that month (29 February only in
+    a leap year)."""
+    when = _parse_date(text, serial)
+    return when if when is not None and DATE_YEARS[0] <= when.year <= DATE_YEARS[1] else None
+
+
+DATE_YEARS = (1900, 2099)
+
+
+def _parse_date(text, serial):
     t = _WEEKDAY_RE.sub("", text.strip())
     t = re.sub(r"(?<=\d)(?:st|nd|rd|th)\b|\bof\b|,", " ", t)
     parts = t.replace("/", " ").replace(".", " ").replace("-", " ").split()
@@ -2096,6 +2106,15 @@ def date_spellings(d):
 _PERSON_CELL_RE = re.compile(r"\[(?:EMAIL|EXTERNAL|PERSON|PHONE)(?:-\d+)?\]|@")
 
 
+def _cued_dob(m, run):
+    """[DOB] after a date-of-birth cue. A date that exists is hidden wherever else the case writes it; a value after
+    a cue that isn't one ("31/02/1985") is still [DOB] where it's written."""
+    when = parse_date(m.group(2))
+    if when is not None:
+        run.dob_values.add(when)
+    return f"{m.group(1)} [DOB]"
+
+
 def _birth_year(cell):
     years = [int(y) for y in re.findall(r"(?<!\d)(19\d{2}|20\d{2})(?!\d)", cell)]
     return bool(years) and 1900 <= years[0] <= date.today().year - 16
@@ -2118,7 +2137,7 @@ def dob_columns(text, run):
             if len(cells) < 3 or any(DOB_HEADER_RE.match(c) for c in cells):
                 continue
             person = any(_PERSON_CELL_RE.search(c) or _phone_like(c.strip()) for c in cells)
-            dated = [k for k, c in enumerate(cells) if _ANY_DATE_RE.match(c) and _birth_year(c)]
+            dated = [k for k, c in enumerate(cells) if _ANY_DATE_RE.match(c) and parse_date(c) and _birth_year(c)]
             if person and dated:
                 for k in dated:
                     cells[k] = _as_dob(cells[k])
@@ -2189,7 +2208,7 @@ def redact_text(text, run):
     text = sub_count(SSN_RE, "[ID]", text, run, "national_id")
     text = sub_count(SWIFT_RE, lambda m: f"{m.group(1)}{m.group(2)}[BIC]", text, run, "bic")
     text = sub_count(EIN_RE, "[EIN]", text, run, "ein")
-    text = sub_count(DOB_RE, lambda m: f"{m.group(1)} [DOB]", text, run, "dob")
+    text = sub_count(DOB_RE, lambda m: _cued_dob(m, run), text, run, "dob")
     if run.dob_values:
         spellings = set()
         for value in run.dob_values:

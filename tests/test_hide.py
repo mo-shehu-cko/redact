@@ -114,7 +114,7 @@ def test_a_case_can_set_its_own_level():
 
 
 def test_hide_types_reads_all_a_type_or_several_and_refuses_others():
-    assert hide_types("all") == {"regulator", "institution", "provider", "currency", "checkout"}
+    assert hide_types("all") == {"regulator", "institution", "provider", "currency", "checkout", "date"}
     assert hide_types(["currency", "checkout"]) == {"currency", "checkout"} and hide_types(()) == set()
     with pytest.raises(ValueError):
         hide_types("bank")
@@ -176,3 +176,42 @@ def test_a_checkout_persons_placeholder_is_left_alone():
 
 def test_a_short_acronym_body_written_as_a_name_stays():
     assert str(_case("all").redact("Ana Mas.")) == "Ana Mas."
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2024-03-14",
+        "2024/3/14",
+        "14/03/2024",
+        "14/03/24",
+        "3/14/2024",
+        "14.03.2024",
+        "14-03-2024",
+        "14 03 2024",
+        "14 March 2024",
+        "14th of March 2024",
+        "14-Mar-2024",
+        "March 14th, 2024",
+        "Mar. 14 2024",
+        "29/02/2024",
+    ],
+)
+def test_date_hides_every_date_that_exists_in_any_format(text):
+    assert str(_case("date").redact(f"Signed on {text}, then filed.")) == "Signed on [DATE], then filed."
+
+
+@pytest.mark.parametrize("text", ["31/02/2024", "29/02/2023", "2024-13-01", "1899-12-31", "2100-01-01", "3/4"])
+def test_date_leaves_what_is_not_a_date_that_exists(text):
+    assert str(_case("date").redact(f"Signed on {text}, then filed.")) == f"Signed on {text}, then filed."
+
+
+def test_a_date_of_birth_stays_dob_and_its_other_spellings_too():
+    out = str(_case("all").redact("Date of birth: 14/03/1985. Met on 14 March 1985 and 02/01/2024."))
+    assert out == "Date of birth [DOB]. Met on [DOB] and [DATE]."
+
+
+def test_dates_are_left_alone_by_default_and_counted_when_hidden():
+    assert str(_case().redact("Filed 02/01/2024.")) == "Filed 02/01/2024."
+    out = _case("all").redact("Filed 02/01/2024 and 2024-01-03.")
+    assert str(out) == "Filed [DATE] and [DATE]." and out.report.hidden == {"date": 2}

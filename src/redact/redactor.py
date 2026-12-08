@@ -32,6 +32,7 @@ from redact.engine import (
     COUNTRIES,
     DOB_HEADER_RE,
     DOB_LABEL_RE,
+    DOB_RE,
     GENERIC_COMPANY_WORDS,
     JOB_TITLE_RE,
     LEGAL_ONLY,
@@ -770,6 +771,10 @@ class CaseRedactor:
         for i, seg in enumerate(doc.segments):
             self.name_field(seg.label, seg.text)
             self.dob_field(seg.label, seg.text, i in date_cells)
+            for m in DOB_RE.finditer(seg.text):
+                when = parse_date(m.group(2))
+                if when is not None:
+                    self._run.dob_values.add(when)
             cell = _CELL_RE.search(seg.location)
             if cell is None:
                 continue

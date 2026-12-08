@@ -1129,3 +1129,20 @@ def test_a_date_of_birth_in_one_file_is_hidden_in_files_redacted_before_it(tmp_p
     case.prepare_documents(paths)
     note = next(case.document(p) for p in paths if p.suffix == ".txt").segments[0][1]
     assert note == "[PERSON-1], [DOB], joined 09/01/2024. Also [DOB] and [DOB]."
+
+
+def test_a_date_of_birth_after_a_cue_is_hidden_wherever_the_case_writes_it(tmp_path):
+    (tmp_path / "a.txt").write_text("Seen on 1985-03-14 and 31/02/1985.")
+    (tmp_path / "b.txt").write_text("Tunde Adeyemi, DOB: 14/03/1985. DOB: 31/02/1985.")
+    paths = [tmp_path / "a.txt", tmp_path / "b.txt"]
+    case = Redactor(name_model="off", vocabulary=common_words()).case(people="Tunde Adeyemi")
+    case.prepare_documents(paths)
+    a, b = (case.document(p).segments[0][1] for p in paths)
+    # a value after a cue is [DOB] even when it isn't a date that exists, but only a date that exists spreads
+    assert a == "Seen on [DOB] and 31/02/1985." and b == "[PERSON-1], DOB [DOB]. DOB [DOB]."
+
+
+def test_a_csv_date_with_no_header_needs_a_date_that_exists():
+    case = Redactor(name_model="off", vocabulary=common_words()).case(people="Tunde Adeyemi")
+    out = str(case.redact('"Tunde Adeyemi", tunde@x.example, 31/02/1985, x\n'))
+    assert out.rstrip() == '"[PERSON-1]", [EXTERNAL-1], 31/02/1985, x'

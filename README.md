@@ -51,7 +51,7 @@ PACT sets TraceAct up in `pact.tracing`, so the engine's traces nest under PACT'
 
 ## Redaction levels
 
-By default, regulators, banks, card schemes, payment providers, currencies, and Checkout itself stay readable. `Redactor(hide=...)` hides them too, each type with its own placeholder. `hide` takes a type, a set of types, or `"all"`. `case(hide=...)` sets the level for one case.
+By default, regulators, banks, card schemes, payment providers, currencies, Checkout itself, and dates other than dates of birth stay readable. `Redactor(hide=...)` hides them too, each type with its own placeholder. `hide` takes a type, a set of types, or `"all"`. `case(hide=...)` sets the level for one case.
 
 | Type | Hides | Placeholder |
 |---|---|---|
@@ -60,9 +60,11 @@ By default, regulators, banks, card schemes, payment providers, currencies, and 
 | `provider` | Payments, fraud, and screening companies: "Stripe", "Sumsub", "onfido.com" | `[PROVIDER-1]` |
 | `currency` | Currency codes in capitals, currency names, and major cryptocurrencies: "EUR", "pound sterling", "BTC" | `[CURRENCY-1]` |
 | `checkout` | Checkout.com | `[CHECKOUT]` |
+| `date` | Every date that exists, in any format: "2024-03-14", "14/03/24", "14 March 2024", "March 14th, 2024". A date of birth stays `[DOB]`. | `[DATE]` |
 
 - Standards and laws ("PCI DSS", "KYC", "AML", "Bank Secrecy Act"), countries, and currency symbols stay readable at every level.
 - The same name gets the same placeholder in every text of a case.
+- A date counts when it exists: a year from 1900 to 2099, a month from 1 to 12, and a day in that month, with 29 February only in a leap year. "31/02/2024" stays readable.
 - A phrase the judge keeps as one of these types is hidden as that type.
 - `out.report.hidden` counts what was hidden, by type. Traces count `hide.<type>` too.
 - `python tools/recall/score.py ... --hide all` scores with everything hidden: a label of a hidden type counts as one to find.

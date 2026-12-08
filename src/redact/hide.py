@@ -11,6 +11,8 @@
 - "currency": currency codes in capitals ("EUR"), currency names ("pound sterling"), and major cryptocurrencies
   ("Bitcoin", "USDT"), as [CURRENCY-n]. Symbols (€, $, £) stay.
 - "checkout": Checkout.com itself, as [CHECKOUT].
+- "date": every date that exists, in any format ("2024-03-14", "14/03/24", "14 March 2024", "March 14th, 2024",
+  "20240314"), as [DATE]. A date of birth stays [DOB].
 
 Standards and laws (PCI DSS, KYC, AML, the Bank Secrecy Act) and countries stay readable at every level. A phrase the
 judge kept as one of these types is hidden as that type too. Numbers count per case, as people's do: the same name
@@ -21,15 +23,17 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-from redact.engine import PUBLIC_BODIES, VENDOR_DOMAINS, common_words, written_as_acronym
+from redact.engine import _MONTH, PUBLIC_BODIES, VENDOR_DOMAINS, common_words, parse_date, written_as_acronym
 
-TYPES = ("regulator", "institution", "provider", "currency", "checkout")
+TYPES = ("regulator", "institution", "provider", "currency", "checkout", "date")
+_FIXED = {"checkout": "[CHECKOUT]", "date": "[DATE]"}  # one placeholder for every name of these types
 PLACEHOLDERS = {
     "regulator": "REGULATOR",
     "institution": "INSTITUTION",
     "provider": "PROVIDER",
     "currency": "CURRENCY",
     "checkout": "CHECKOUT",
+    "date": "DATE",
 }
 
 
@@ -170,6 +174,18 @@ _CURRENCY_RE = re.compile(
     + "|".join(_CURRENCY_NAMES)
     + r"))(?![\w\-])"
 )
+# a date in running text, in the forms people and spreadsheets write; `Hider._date` keeps only one that exists
+_ORDINAL = r"(?:st|nd|rd|th)?"
+_DATE_RE = re.compile(
+    r"(?i)(?<![\w.\-/:])(?:"
+    r"\d{4}([/.\-])\d{1,2}\1\d{1,2}"
+    r"|\d{1,2}([/.\-])\d{1,2}\2(?:\d{4}|\d{2})"
+    r"|\d{1,2}[ \t]\d{1,2}[ \t]\d{4}"
+    r"|\d{8}"
+    rf"|\d{{1,2}}{_ORDINAL}(?:[ \t]+of)?[ \t\-]+{_MONTH},?[ \t\-]+\d{{4}}"
+    rf"|{_MONTH}[ \t]+\d{{1,2}}{_ORDINAL},?[ \t]+\d{{4}}"
+    r")(?![\w/\-]|[.:]\d)"
+)
 # a placeholder already in the text: never looked into
 _TOKEN_RE = re.compile(r"\[[A-Z][A-Z ]*(?:-\d+)?\]")
 _LEAD_RE = re.compile(r"^(?:(?:The|This|That|These|Our|Your|Their|A|An|Each|Every|Any|Its|Local)[ \t]+)+")
@@ -194,8 +210,8 @@ class Hider:
         self._kind = ""  # the type being hidden now
 
     def token(self, kind: str, phrase: str) -> str:
-        if kind == "checkout":
-            return "[CHECKOUT]"
+        if kind in _FIXED:
+            return _FIXED[kind]
         key = (kind, _key(kind, phrase))
         if key not in self.tokens:
             self.numbers[kind] += 1
@@ -208,6 +224,7 @@ class Hider:
         if not types:
             return text, counts
         passes = [
+            ("date", _DATE_RE, self._date),
             ("regulator", _REGULATOR_LIST_RE, self._listed_body),
             ("regulator", _REGULATOR_NAME_RE, self._body_name),
             ("institution", _SCHEME_DOMAIN_RE, None),
@@ -278,6 +295,10 @@ class Hider:
         if _ordinary(word) and _sentence_start(text, m.start()) and not known:
             return None  # "Discover more", "Swift action" at the start of a sentence
         return m.start(), m.end()
+
+    @staticmethod
+    def _date(text, m):
+        return (m.start(), m.end()) if parse_date(m.group(0)) else None  # "31/02/2024" and "99999999" stay
 
     @staticmethod
     def _currency(text, m):
