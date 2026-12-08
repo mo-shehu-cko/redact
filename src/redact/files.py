@@ -408,29 +408,32 @@ def _pdf(name: str, data: bytes, budget: _ZipBudget) -> Document:
     from pypdf import PdfReader
 
     doc = Document(name, "pdf")
-    try:
-        reader = PdfReader(io.BytesIO(data))
-        pages, total = _pdf_pages(data), None
-    except Exception as failed:
-        # a PDF cut short (a broken upload or download) has lost its cross-reference table, so neither reader opens
-        # it. It's rebuilt from the objects that survived and read up to the first page that's missing. When that
-        # fails too, the first error is the one reported.
-        fixed = None if b"%%EOF" in data[-1024:] or b"/Encrypt" in data else _repaired_pdf(data)
-        if fixed is None:
-            raise
+    # a PDF cut short (a broken upload or download, or one cut inside an update appended to it) has lost its last
+    # cross-reference table, so the readers can't open it or read an older copy of what the cut changed. It's
+    # rebuilt from the last complete copy of each object and read up to the first page that's missing.
+    cut = _cut_short(data)
+    if cut and _PDF_ENCRYPTED_RE.search(data):
+        doc.skipped = "couldn't be read: it's encrypted, and the file ends early"
+        return doc
+    fixed = _repaired_pdf(data) if cut else None
+    pages, total = [], None
+    if fixed is not None:
         try:
             reader = PdfReader(io.BytesIO(fixed))
             pages, total = _pdf_pages(fixed, up_to_damage=True)
+            data = fixed
         except Exception:
-            raise failed from None
-        data = fixed
+            fixed = None
+    if fixed is None:
+        reader = PdfReader(io.BytesIO(data))
+        pages = _pdf_pages(data)
     if reader.metadata:
         meta = " ".join(str(v) for v in reader.metadata.values() if isinstance(v, str))
         if meta.strip():
             doc.segments.append(Segment("metadata", meta))
     if total is not None:
-        if pages and not pages[-1].strip():
-            pages.pop()  # the last page before the cut, loaded with its content stream lost
+        while pages and not pages[-1].strip():
+            pages.pop()  # the pages before the cut that loaded with their content lost
         if len(pages) < total:
             where = f"p. {len(pages) + 1}" + (f" to {total}" if total > len(pages) + 1 else "")
             end = f"after p. {len(pages)}" if pages else "before p. 1"
@@ -690,6 +693,17 @@ def _pdf_pages(data: bytes, up_to_damage: bool = False):
         return (pages, len(pdf)) if up_to_damage else pages
     finally:
         pdf.close()
+
+
+# an encryption dictionary, which a cut can keep when it takes the trailer that points to it
+_PDF_ENCRYPTED_RE = re.compile(rb"/Encrypt\b|/Filter\s*/Standard\b")
+
+
+def _cut_short(data: bytes) -> bool:
+    """The file ends early: there's no end-of-file marker, or an object starts after the last one (an appended
+    update cut short)."""
+    end = data.rfind(b"%%EOF")
+    return end < 0 or bool(_PDF_OBJ_RE.search(data, end))
 
 
 _PDF_OBJ_RE = re.compile(rb"(?<![0-9])(\d{1,10})[ \t\r\n]+(\d{1,5})[ \t\r\n]+obj\b")

@@ -178,6 +178,8 @@ def score(cases: list[tuple[str, Path, list[Path]]], label_paths: list[Path], fa
             cr = factory(case_folder)
             if hide:
                 cr.hide = hide
+            if hasattr(cr, "prepare_documents"):
+                cr.prepare_documents([path for _, path in items])
         except Exception as exc:  # noqa: BLE001
             kind = type(exc).__name__
             out["failed_files"][kind] = out["failed_files"].get(kind, 0) + len(items)

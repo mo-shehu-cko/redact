@@ -1152,3 +1152,31 @@ def test_parse_date_reads_an_excel_serial_only_when_asked():
     from redact.engine import parse_date
 
     assert parse_date("31120", serial=True) == date(1985, 3, 14) and parse_date("31120") is None
+
+
+def test_a_pdf_cut_inside_an_appended_update_reads_the_last_whole_copy():
+    data, _ = _pages_pdf(PAGES)
+    stream = b"BT /F1 12 Tf 72 720 Td (Replaced second page) Tj ET"
+    update = b"7 0 obj\n<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream\nendobj\n"
+    doc = files.read_bytes("cut.pdf", data + update[:40])
+    assert _texts(doc) == PAGES
+    assert doc.skipped_parts == [("end of file", "missing: the file ends early, but all 3 pages were read")]
+
+
+def test_a_pdf_cut_before_any_page_text_names_every_page():
+    data, starts = _pages_pdf(PAGES, packed=True)
+    doc = files.read_bytes("cut.pdf", data[: starts[0]])
+    assert doc.segments == []
+    assert doc.skipped_parts == [("p. 1 to 3", "not read: the file ends early, before p. 1")]
+
+
+def test_an_encrypted_pdf_cut_short_says_it_is_encrypted():
+    pypdf = pytest.importorskip("pypdf")
+    data, _ = _pages_pdf(PAGES)
+    writer = pypdf.PdfWriter(clone_from=pypdf.PdfReader(io.BytesIO(data)))
+    writer.encrypt("", "owner-secret", algorithm="AES-128")
+    out = io.BytesIO()
+    writer.write(out)
+    whole = out.getvalue()
+    doc = files.read_bytes("cut.pdf", whole[: int(len(whole) * 0.7)])
+    assert doc.segments == [] and doc.skipped == "couldn't be read: it's encrypted, and the file ends early"

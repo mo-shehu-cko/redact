@@ -405,6 +405,7 @@ class CaseRedactor:
         self._model = None
         self._read: set[int] = set()  # hashes of texts `_detect` has read, so `prepare` then `redact` reads once
         self._in_document = False  # inside `document`, whose one trace covers every text it redacts
+        self._prepared: dict = {}  # path -> the reading `prepare_documents` made, until `document` redacts it
         if name_model == "required":
             from redact.ner import NameModel
 
@@ -716,7 +717,7 @@ class CaseRedactor:
                     size = None
                 self._in_document = True
                 try:
-                    doc = read(path)
+                    doc = self._prepared.pop(str(Path(path)), None) or read(path)
                     trace.input({"kind": tracing.kind(doc.kind), "bytes": size, "segments": len(doc.segments)})
                     result = self._document(doc)
                 except Exception as exc:  # noqa: BLE001 - recorded by type only, then raised below
@@ -741,7 +742,29 @@ class CaseRedactor:
             raise failed
         return result
 
+    def prepare_documents(self, paths) -> None:
+        """Read every file of a case before any is redacted, as `prepare` does for texts: a person in a name field or
+        a date of birth in a spreadsheet is then also hidden in the files redacted before it, in any of its forms."""
+        from redact.files import read
+
+        for path in paths:
+            doc = read(Path(path))
+            self._scan(doc)
+            self._prepared[str(Path(path))] = doc  # `document` redacts this reading, so a file is read once
+
     def _document(self, doc) -> RedactedDocument:
+        self._scan(doc)
+        name = str(self.redact(doc.name, source=f"{doc.name} name")) if doc.name else ""
+        segments, reports = [], []
+        for seg in doc.segments:
+            where = str(self.redact(seg.location, source="location")) if seg.location else ""
+            out = self.redact(seg.text, source=f"{name} {where}".strip())
+            segments.append((where, str(out)))
+            reports.append(out.report)
+        return RedactedDocument(name=name, kind=doc.kind, segments=segments, reports=reports, skipped=doc.skipped)
+
+    def _scan(self, doc) -> None:
+        """A document's name fields, date-of-birth cells and columns, and texts, read before any is redacted."""
         dob_columns: set[tuple[str, str]] = set()  # (sheet, column) under a date-of-birth header
         date_cells = set(getattr(doc, "dates_as_text", ()))
         for i, seg in enumerate(doc.segments):
@@ -756,14 +779,6 @@ class CaseRedactor:
             elif column in dob_columns:
                 self._dob(seg.text, i in date_cells)
         self.prepare([doc.name, *(t for seg in doc.segments for t in (seg.location, seg.text))])
-        name = str(self.redact(doc.name, source=f"{doc.name} name")) if doc.name else ""
-        segments, reports = [], []
-        for seg in doc.segments:
-            where = str(self.redact(seg.location, source="location")) if seg.location else ""
-            out = self.redact(seg.text, source=f"{name} {where}".strip())
-            segments.append((where, str(out)))
-            reports.append(out.report)
-        return RedactedDocument(name=name, kind=doc.kind, segments=segments, reports=reports, skipped=doc.skipped)
 
 
 Redactor.case_class = CaseRedactor

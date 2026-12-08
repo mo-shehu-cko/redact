@@ -1116,3 +1116,16 @@ def test_a_date_of_birth_in_a_csv_keeps_the_space_before_it():
     case = Redactor(name_model="off", vocabulary=common_words()).case(people="Tunde Adeyemi")
     out = str(case.redact('"Tunde Adeyemi", tunde@x.example, 14/03/1985, x\n'))
     assert out.rstrip() == '"[PERSON-1]", [EXTERNAL-1], [DOB], x'
+
+
+@pytest.mark.parametrize("sheet_first", [True, False])
+def test_a_date_of_birth_in_one_file_is_hidden_in_files_redacted_before_it(tmp_path, sheet_first):
+    _birth_workbook(tmp_path / "form.xlsx")
+    note = "Tunde Adeyemi, 14/03/1985, joined 09/01/2024. Also 1985-03-14 and 14 March 1985."
+    (tmp_path / "note.txt").write_text(note)
+    paths = [tmp_path / "form.xlsx", tmp_path / "note.txt"]
+    paths = paths if sheet_first else paths[::-1]
+    case = Redactor(name_model="off", vocabulary=common_words()).case(people="Tunde Adeyemi")
+    case.prepare_documents(paths)
+    note = next(case.document(p) for p in paths if p.suffix == ".txt").segments[0][1]
+    assert note == "[PERSON-1], [DOB], joined 09/01/2024. Also [DOB] and [DOB]."
