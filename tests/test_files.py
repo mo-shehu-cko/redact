@@ -309,7 +309,8 @@ def test_zip_limits_stop_a_crafted_zip(monkeypatch):
     monkeypatch.setattr(files, "FILE_MAX_BYTES", 100_000_000)
     monkeypatch.setattr(files, "ZIP_MAX_FILES", 1)
     doc = files.read_bytes("many.zip", _zip_bytes([("a.txt", b"A", False), ("b.txt", b"B", False)]))
-    assert [s.text for s in doc.segments] == ["A"] and doc.skipped_parts == [("b.txt", "more than 1 files in the zip")]
+    assert [s.text for s in doc.segments] == ["A"]
+    assert doc.skipped_parts == [("1 more file", "not opened: more than 1 files in the zip")]
     monkeypatch.setattr(files, "ZIP_MAX_FILES", 500)
     nested = _zip_bytes([("c.txt", b"C", False)])
     for _ in range(3):
@@ -486,7 +487,8 @@ def test_nested_zips_share_one_budget(monkeypatch):
     monkeypatch.setattr(files, "ZIP_MAX_FILES", 12)
     doc = files.read_bytes("bomb.zip", _zip_bytes([(f"{n}.zip", inner, False) for n in range(10)]))
     # 0.zip and its 4, 1.zip and its 4, 2.zip and 1 of its files: 12
-    assert len(doc.segments) == 9 and ("9.zip", "more than 12 files in the zip") in doc.skipped_parts
+    assert len(doc.segments) == 9 and ("7 more files", "not opened: more than 12 files in the zip") in doc.skipped_parts
+    assert ("2.zip 3 more files", "not opened: more than 12 files in the zip") in doc.skipped_parts
 
 
 def test_a_damaged_file_in_a_zip_loses_only_itself():
@@ -1276,3 +1278,48 @@ def test_an_encrypted_pdf_cut_short_says_it_is_encrypted():
 )
 def test_a_marked_hyphen_joins_a_word_only_inside_a_paragraph(raw, expected):
     assert files._pdf_text(raw) == expected
+
+
+def _docx_bytes(body: str) -> bytes:
+    xml = (
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r>'
+        f"<w:t>{body}</w:t></w:r></w:p></w:body></w:document>"
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("word/document.xml", xml)
+    return buf.getvalue()
+
+
+def test_an_office_file_that_unpacks_too_large_is_skipped(monkeypatch):
+    openpyxl = pytest.importorskip("openpyxl")
+    small = _docx_bytes("Hello")
+    big = _docx_bytes("a" * 5_000)  # packs small, unpacks past the limit set below
+    assert files.read_bytes("memo.docx", small).segments[0].text == "Hello"
+    monkeypatch.setattr(files, "OFFICE_MAX_UNPACKED_BYTES", 4_000)
+    assert len(big) < 4_000
+    assert files.read_bytes("memo.docx", big).skipped == "too large to read: unpacks to over 0.004 MB"
+    wb = openpyxl.Workbook()
+    wb.active["A1"] = "x" * 5_000
+    buf = io.BytesIO()
+    wb.save(buf)
+    assert files.read_bytes("book.xlsx", buf.getvalue()).skipped.startswith("too large to read: unpacks to")
+    doc = files.read_bytes("pack.zip", _zip_bytes([("memo.docx", big, False), ("ok.txt", b"Hi", False)]))
+    assert doc.skipped_parts == [("memo.docx", "too large to read: unpacks to over 0.004 MB")]
+
+
+def test_an_office_file_draws_on_the_budget_of_the_zip_it_is_in(monkeypatch):
+    big = _docx_bytes("a" * 5_000)
+    monkeypatch.setattr(files, "ZIP_MAX_TOTAL_BYTES", 6_000)
+    doc = files.read_bytes("pack.zip", _zip_bytes([("a.docx", big, False), ("b.docx", big, False)]))
+    assert [s.text for s in doc.segments] == ["a" * 5_000]
+    assert [p for p, _ in doc.skipped_parts] == ["b.docx"]
+
+
+def test_a_zip_whose_last_record_undercounts_its_entries_is_not_opened(monkeypatch):
+    zipped = bytearray(_zip_bytes([(f"{n}.txt", b"x", False) for n in range(3)]))
+    end = zipped.rfind(b"PK\x05\x06")
+    zipped[end + 8 : end + 12] = b"\x01\x00\x01\x00"  # says 1 entry
+    assert files._zip_entries(bytes(zipped)) == 3
+    monkeypatch.setattr(files, "ZIP_MAX_ENTRIES", 2)
+    assert files.read_bytes("many.zip", bytes(zipped)).skipped == "not opened: it lists 3 entries, more than 2"

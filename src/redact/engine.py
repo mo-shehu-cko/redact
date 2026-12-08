@@ -2016,7 +2016,12 @@ def _phone_token(m):
     s = m.group(0)
     if not _phone_like(s):
         return s
+    if _DATETIME_RE.fullmatch(s) and re.match(r":\d{2}", m.string[m.end() :]):
+        return s  # a date and its hour, "2026-11-03 09:30:00", not a number
     return "([PHONE]" if s.startswith("(") and s.count("(") > s.count(")") else "[PHONE]"
+
+
+_DATETIME_RE = re.compile(r"(?:\d{4}([\-.])\d{1,2}\1\d{1,2}|\d{1,2}([\-.])\d{1,2}\2\d{4})[ \t]+\d{1,2}")
 
 
 def _phone_like(s):

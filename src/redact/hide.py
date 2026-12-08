@@ -23,7 +23,15 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-from redact.engine import _MONTH, PUBLIC_BODIES, VENDOR_DOMAINS, common_words, parse_date, written_as_acronym
+from redact.engine import (
+    _MONTH,
+    COUNTRIES,
+    PUBLIC_BODIES,
+    VENDOR_DOMAINS,
+    common_words,
+    parse_date,
+    written_as_acronym,
+)
 
 TYPES = ("regulator", "institution", "provider", "currency", "checkout", "date")
 _FIXED = {"checkout": "[CHECKOUT]", "date": "[DATE]"}  # one placeholder for every name of these types
@@ -93,11 +101,16 @@ _SCHEME_DOMAINS = {"visa.com", "mastercard.com"}
 _PROVIDER_DOMAINS = sorted(VENDOR_DOMAINS - _SCHEME_DOMAINS, key=lambda d: (-len(d), d))
 
 _CAP = r"[A-Z][\w'’&\-]*"
+# a capitalised word that isn't one of the words a name ends on, so "Student Council and Parent Council" is two names
+_ENDS = r"Authority|Authorities|Commission|Regulator|Ministry|Agency|Council|Treasury|FIU|Ombudsman|Supervisor"
+_LEAD_CAP = rf"(?!(?:{_ENDS})\b){_CAP}"
+# a capitalised word before a legal form, never its first letter: "Banco do Brasil S.A."
+_NAME_CAP = r"[A-Z][\w'’&\-]*+(?!\.[A-Za-z])"
 _REGULATOR_LIST_RE = re.compile(r"(?i)(?<![\w.\-])(?:" + "|".join(re.escape(b) for b in _REGULATORS) + r")(?![\w\-])")
 # "Malta Gaming Authority", "Kent Council", "Ministry of Finance", "Central Bank of Ireland"
-_ENDINGS = r"Authority|Authorities|Commission|Regulator|Ministry|Agency|Council|Treasury|FIU|Ombudsman|Supervisor"
+_ENDINGS = _ENDS
 _REGULATOR_NAME_RE = re.compile(
-    rf"(?:{_CAP}[ \t]+(?:(?:of|for|and|on|de|des|du|di)[ \t]+(?:the[ \t]+)?)?){{1,5}}(?:{_ENDINGS})\b"
+    rf"(?<![\w\-])(?:{_LEAD_CAP}[ \t]+(?:(?:of|for|and|on|de|des|du|di)[ \t]+(?:the[ \t]+)?)?){{1,5}}(?:{_ENDINGS})\b"
     rf"|\b(?:Ministry|Department)[ \t]+(?:of|for)[ \t]+(?:the[ \t]+)?{_CAP}(?:[ \t]+(?:and[ \t]+)?{_CAP}){{0,3}}"
     rf"|\bCentral[ \t]+Bank[ \t]+of[ \t]+(?:the[ \t]+)?{_CAP}(?:[ \t]+{_CAP}){{0,2}}"
     rf"|\b{_CAP}[ \t]+Central[ \t]+Bank\b"
@@ -106,11 +119,12 @@ _SCHEME_RE = re.compile(r"(?i)(?<![\w.\-])(?:" + "|".join(re.escape(s) for s in 
 _BANK_WORDS = r"Bank|Banque|Banco|Bancorp|Bankhaus|Sparkasse|Credit[ \t]+Union|Building[ \t]+Society"
 _LEGAL = r"(?:[ \t]+(?:plc|PLC|Ltd\.?|Limited|AG|SA|S\.A\.|N\.A\.|NA|Inc\.?|GmbH))?"
 # a bank: one to four capitalised words before a bank word ("Barclays Bank", "HSBC Bank plc"), or a bank word before
-# "of" and a name ("Bank of Ireland"), or "Banco" and the like before a name ("Banco Santander")
+# "of" and a name ("Bank of Ireland"), or a bank word before a name ("Banco Santander", "Bank Negara Malaysia")
 _BANK_RE = re.compile(
-    rf"(?:{_CAP}[ \t]+){{1,4}}(?:{_BANK_WORDS})\b(?:[ \t]+(?:of|de|do|del|di)[ \t]+(?:the[ \t]+)?{_CAP})?{_LEGAL}"
-    rf"|\b(?:{_BANK_WORDS})[ \t]+(?:of|de|do|del|di)[ \t]+(?:the[ \t]+)?{_CAP}(?:[ \t]+{_CAP}){{0,2}}{_LEGAL}"
-    rf"|\b(?:Banco|Banque|Bankhaus)[ \t]+{_CAP}(?:[ \t]+{_CAP}){{0,2}}{_LEGAL}"
+    rf"(?<![\w\-])(?:{_CAP}[ \t]+){{1,4}}(?:{_BANK_WORDS})\b"
+    rf"(?:[ \t]+(?:of|de|do|del|di)[ \t]+(?:the[ \t]+)?{_NAME_CAP})?{_LEGAL}"
+    rf"|\b(?:{_BANK_WORDS})[ \t]+(?:of|de|do|del|di)[ \t]+(?:the[ \t]+)?{_NAME_CAP}(?:[ \t]+{_NAME_CAP}){{0,2}}{_LEGAL}"
+    rf"|\b(?:Banco|Banque|Bankhaus|Bank)[ \t]+{_NAME_CAP}(?:[ \t]+{_NAME_CAP}){{0,2}}{_LEGAL}"
 )
 _PROVIDER_RE = re.compile(
     r"(?i)(?<![\w.\-@])(?:"
@@ -120,7 +134,9 @@ _PROVIDER_RE = re.compile(
     + r")(?![\w\-]|\.[a-z])"
 )
 _SCHEME_DOMAIN_RE = re.compile(r"(?i)(?<![\w.\-@])(?:visa\.com|mastercard\.com)(?![\w\-])")
-_CHECKOUT_RE = re.compile(r"(?<![\w.\-@])(?:Checkout\.com|checkout\.com|CHECKOUT\.COM|Checkout|CHECKOUT|CKO)(?![\w\-])")
+_CHECKOUT_RE = re.compile(
+    r"(?<![\w.\-@])(?:(?:[a-z0-9\-]+\.)*(?:Checkout\.com|checkout\.com|CHECKOUT\.COM)|Checkout|CHECKOUT|CKO)(?![\w\-])"
+)
 
 _CODES = (
     "USD EUR GBP JPY CHF CAD AUD NZD CNY CNH RMB HKD SGD SEK NOK DKK PLN CZK HUF RON BGN ISK TRY RUB UAH ILS AED SAR "
@@ -177,14 +193,14 @@ _CURRENCY_RE = re.compile(
 # a date in running text, in the forms people and spreadsheets write; `Hider._date` keeps only one that exists
 _ORDINAL = r"(?:st|nd|rd|th)?"
 _DATE_RE = re.compile(
-    r"(?i)(?<![\w.\-/:])(?:"
+    r"(?i)(?<![\w.\-:])(?:(?<!/)|(?<=\d/))(?:"
     r"\d{4}([/.\-])\d{1,2}\1\d{1,2}"
     r"|\d{1,2}([/.\-])\d{1,2}\2(?:\d{4}|\d{2})"
     r"|\d{1,2}[ \t]\d{1,2}[ \t]\d{4}"
     r"|\d{8}"
     rf"|\d{{1,2}}{_ORDINAL}(?:[ \t]+of)?[ \t\-]+{_MONTH},?[ \t\-]+\d{{4}}"
     rf"|{_MONTH}[ \t]+\d{{1,2}}{_ORDINAL},?[ \t]+\d{{4}}"
-    r")(?![\w/\-]|[.:]\d)"
+    r")(?!(?!T\d)\w|/(?!\d{4}-\d)|-|[.:]\d)"  # a timestamp's time ("T10:00") and a range ("/2024-03-20") may follow
 )
 # a placeholder already in the text: never looked into
 _TOKEN_RE = re.compile(r"\[[A-Z][A-Z ]*(?:-\d+)?\]")
@@ -193,6 +209,19 @@ _LEAD_RE = re.compile(r"^(?:(?:The|This|That|These|Our|Your|Their|A|An|Each|Ever
 
 def _ordinary(phrase: str) -> bool:
     return phrase.lower() in common_words()
+
+
+def _ordinary_word(word: str) -> bool:
+    """An ordinary word, one with a plural "s" ("Sales", "Pensions"), or a day or month ("Bank Holiday Monday")."""
+    low = word.lower()
+    return low in common_words() or (low.endswith("s") and low[:-1] in common_words()) or low in _CALENDAR
+
+
+def _in_heading(text, m) -> bool:
+    """A word between capitalised ordinary words, as in a title-case heading."""
+    before = re.search(r"([A-Z][a-z]+)[ \t]+$", text[: m.start()])
+    after = re.match(r"[ \t]+([A-Z][a-z]+)", text[m.end() :])
+    return any(x and _ordinary(x.group(1)) for x in (before, after))
 
 
 def _sentence_start(text: str, at: int) -> bool:
@@ -228,7 +257,7 @@ class Hider:
             ("regulator", _REGULATOR_LIST_RE, self._listed_body),
             ("regulator", _REGULATOR_NAME_RE, self._body_name),
             ("institution", _SCHEME_DOMAIN_RE, None),
-            ("institution", _BANK_RE, self._body_name),
+            ("institution", _BANK_RE, self._bank),
             ("institution", _SCHEME_RE, self._named),
             ("checkout", _CHECKOUT_RE, None),
             ("provider", _PROVIDER_RE, self._named),
@@ -267,6 +296,8 @@ class Hider:
     @staticmethod
     def _listed_body(text, m):
         word = m.group(0)
+        if word.lower().startswith("the "):
+            return m.start() + 4, m.end()  # "The Gambling Commission" keeps its "The"
         # a short acronym body only in capitals: "MAS", never "Mas" or "mas"
         if word.lower() in _SHORT_BODIES and not written_as_acronym(word):
             return None
@@ -281,7 +312,34 @@ class Hider:
         phrase = text[start : m.end()]
         if len(phrase.split()) < 2 and not phrase.isupper():
             return None  # "Authority" or "Bank" on its own
+        words = re.findall(r"[\w'’&\-]+", phrase)
+        if words[-1] in _TRADE_ENDINGS:
+            # an ending with a meaning in trade too counts with a word that isn't an ordinary one, often a place:
+            # "Kent Council", never "Sales Commission" or "Travel Agency"
+            name = [w for w in words if w not in _ENDS_SET and w not in ("of", "for", "and", "the")]
+            if all(_ordinary_word(w) for w in name):
+                return None
         return start, m.end()
+
+    @staticmethod
+    def _bank(text, m):
+        """A bank: a name before or after a bank word that isn't only ordinary words or a country ("Barclays Bank",
+        "Bank Negara Malaysia"), never "Food Bank", "Your Bank", "UK Bank Holiday", or "the West Bank"."""
+        lead = _LEAD_RE.match(m.group(0))
+        start = m.start() + (lead.end() if lead else 0)
+        phrase = text[start : m.end()]
+        if _LEGAL_END_RE.search(phrase):
+            return start, m.end()  # "HSBC Bank plc", "Banco do Brasil S.A."
+        words = re.findall(r"[\w'’&\-]+", phrase)
+        at = next(i for i, w in enumerate(words) if re.fullmatch(_BANK_WORD_RE, w))
+        before = words[:at]
+        after = [w for w in words[at + 1 :] if w.lower() not in _BANK_GLUE and w not in ("Union", "Society")]
+        # a place names a bank after the bank word ("Bank of Ireland"), never before it ("UK Bank Holiday")
+        if any(not _ordinary_word(w) and w.lower() not in COUNTRIES for w in before):
+            return start, m.end()
+        if any(not _ordinary_word(w) or w.lower() in COUNTRIES for w in after):
+            return start, m.end()
+        return None
 
     def _named(self, text, m):
         """A scheme or provider name as a name: a domain, in capitals, or capitalised. A name that's also an ordinary
@@ -294,22 +352,44 @@ class Hider:
         known = (self._kind, _key(self._kind, word)) in self.tokens
         if _ordinary(word) and _sentence_start(text, m.start()) and not known:
             return None  # "Discover more", "Swift action" at the start of a sentence
+        if _ordinary(word) and not known and _in_heading(text, m):
+            return None  # "Customer Persona Overview": a heading of ordinary words
         return m.start(), m.end()
 
     @staticmethod
     def _date(text, m):
+        if re.search(r"(?i)\b(?:version|ver|v|release|build)\.?[ \t]*$", text[max(0, m.start() - 12) : m.start()]):
+            return None  # "Version 1.2.2024"
         return (m.start(), m.end()) if parse_date(m.group(0)) else None  # "31/02/2024" and "99999999" stay
 
     @staticmethod
     def _currency(text, m):
-        # a currency name with another meaning ("a pound of", "sterling work") counts only next to an amount
-        if m.group(0).lower() not in _AMBIGUOUS_CURRENCY:
+        word = m.group(0)
+        # "Euro 2024", the football tournament
+        if word.lower() == "euro" and re.match(r"[ \t]+(?:19|20)\d{2}(?!\d)", text[m.end() :]):
+            return None
+        # a code or name with another meaning ("a SAR", "PHP code", "a pound of", "sterling work") counts only next
+        # to an amount: "SAR 500", "300 pounds", "pounds 30"
+        if word.lower() not in _AMBIGUOUS_CURRENCY and word not in _AMBIGUOUS_CODES:
             return m.start(), m.end()
-        near = text[max(0, m.start() - 20) : m.end() + 20]
-        return (m.start(), m.end()) if re.search(r"\d", near) else None
+        before, after = text[max(0, m.start() - 12) : m.start()], text[m.end() : m.end() + 12]
+        if re.search(r"\d[\d,.]*[kKmM]?[ \t]*$", before) or re.match(r"[ \t]*[\d.,]*\d", after):
+            return m.start(), m.end()
+        return None
 
 
 _AMBIGUOUS_CURRENCY = frozenset({"pound", "pounds", "sterling", "yen", "franc", "francs"})
+# codes that are also words or acronyms in the cases: a suspicious activity report, a language, a drawing, "TRY AGAIN"
+_AMBIGUOUS_CODES = frozenset({"SAR", "PHP", "CAD", "TRY"})
+_ENDS_SET = frozenset(_ENDS.split("|"))
+_TRADE_ENDINGS = frozenset({"Commission", "Agency", "Council"})
+_CALENDAR = frozenset(
+    "monday tuesday wednesday thursday friday saturday sunday january february march april may june july august "
+    "september october november december".split()
+)
+_BANK_WORD_RE = r"Bank|Banque|Banco|Bancorp|Bankhaus|Sparkasse|Credit|Building"
+_BANK_GLUE = frozenset({"of", "de", "do", "del", "di", "the"})
+_LEGAL_END_RE = re.compile(r"[ \t](?:plc|PLC|Ltd\.?|Limited|AG|SA|S\.A\.|N\.A\.|NA|Inc\.?|GmbH)$")
 _SHORT_BODIES = frozenset(b for b in PUBLIC_BODIES if b.isalpha() and len(b) <= 5)
 
 

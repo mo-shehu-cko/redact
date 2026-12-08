@@ -1146,3 +1146,20 @@ def test_a_csv_date_with_no_header_needs_a_date_that_exists():
     case = Redactor(name_model="off", vocabulary=common_words()).case(people="Tunde Adeyemi")
     out = str(case.redact('"Tunde Adeyemi", tunde@x.example, 31/02/1985, x\n'))
     assert out.rstrip() == '"[PERSON-1]", [EXTERNAL-1], 31/02/1985, x'
+
+
+@pytest.mark.parametrize(
+    "text", ["At 2024-03-14 10:30.", "Logged 2026-11-03 09:30:00.", "On 14-03-2024 9:05 we called."]
+)
+def test_a_date_and_its_hour_are_not_a_phone_number(text):
+    case = Redactor(name_model="off", vocabulary=common_words()).case()
+    assert str(case.redact(text)) == text
+
+
+def test_a_file_changed_after_it_was_prepared_is_read_again(tmp_path):
+    path = tmp_path / "note.txt"
+    path.write_text("First note.")
+    case = Redactor(name_model="off", vocabulary=common_words()).case()
+    case.prepare_documents([path])
+    path.write_text("Second note, longer.")
+    assert case.document(path).segments[0][1] == "Second note, longer."

@@ -56,7 +56,7 @@ By default, regulators, banks, card schemes, payment providers, currencies, Chec
 | Type | Hides | Placeholder |
 |---|---|---|
 | `regulator` | Regulators, financial intelligence units, and sanctions bodies: "FCA", "Malta Gaming Authority", "Central Bank of Ireland" | `[REGULATOR-1]` |
-| `institution` | Card schemes, payment networks, and banks: "Visa", "SWIFT", "Barclays Bank plc", "Bank of Ireland" | `[INSTITUTION-1]` |
+| `institution` | Card schemes, payment networks, and banks: "Visa", "SWIFT", "Barclays Bank plc", "Bank of Ireland", "Bank Negara Malaysia" | `[INSTITUTION-1]` |
 | `provider` | Payments, fraud, and screening companies: "Stripe", "Sumsub", "onfido.com" | `[PROVIDER-1]` |
 | `currency` | Currency codes in capitals, currency names, and major cryptocurrencies: "EUR", "pound sterling", "BTC" | `[CURRENCY-1]` |
 | `checkout` | Checkout.com | `[CHECKOUT]` |

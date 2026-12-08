@@ -406,7 +406,7 @@ class CaseRedactor:
         self._model = None
         self._read: set[int] = set()  # hashes of texts `_detect` has read, so `prepare` then `redact` reads once
         self._in_document = False  # inside `document`, whose one trace covers every text it redacts
-        self._prepared: dict = {}  # path -> the reading `prepare_documents` made, until `document` redacts it
+        self._prepared: dict = {}  # path -> (mtime and size, the reading `prepare_documents` made), until `document`
         if name_model == "required":
             from redact.ner import NameModel
 
@@ -718,7 +718,7 @@ class CaseRedactor:
                     size = None
                 self._in_document = True
                 try:
-                    doc = self._prepared.pop(str(Path(path)), None) or read(path)
+                    doc = self._cached_reading(Path(path)) or read(path)
                     trace.input({"kind": tracing.kind(doc.kind), "bytes": size, "segments": len(doc.segments)})
                     result = self._document(doc)
                 except Exception as exc:  # noqa: BLE001 - recorded by type only, then raised below
@@ -751,7 +751,12 @@ class CaseRedactor:
         for path in paths:
             doc = read(Path(path))
             self._scan(doc)
-            self._prepared[str(Path(path))] = doc  # `document` redacts this reading, so a file is read once
+            # `document` redacts this reading, so a file is read once, unless it changed since
+            self._prepared[str(Path(path))] = (_file_stamp(Path(path)), doc)
+
+    def _cached_reading(self, path: Path):
+        stamp, doc = self._prepared.pop(str(path), (None, None))
+        return doc if stamp is not None and stamp == _file_stamp(path) else None
 
     def _document(self, doc) -> RedactedDocument:
         self._scan(doc)
@@ -787,6 +792,15 @@ class CaseRedactor:
 
 
 Redactor.case_class = CaseRedactor
+
+
+def _file_stamp(path: Path):
+    """A file's modification time and size, to tell whether it changed since it was read; None when it's gone."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
 
 
 _ENDINGS = ("s", "es", "ed", "d", "ing", "ly", "er", "ers", "al")

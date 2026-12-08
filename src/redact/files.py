@@ -55,6 +55,8 @@ ZIP_MAX_ENTRIES = 5_000
 ZIP_MAX_FILES = 500
 ZIP_MAX_TOTAL_BYTES = 300_000_000
 ZIP_MAX_DEPTH = 2
+# an Excel or Word file is a zip of XML: the most its parts may unpack to, so a small file can't fill memory
+OFFICE_MAX_UNPACKED_BYTES = 100_000_000
 
 # openpyxl warns when a date-formatted cell holds a number too large for a date; _sheet reads that number instead
 warnings.filterwarnings("ignore", message=r"Cell \S+ is marked as a date but the serial value", module="openpyxl")
@@ -135,6 +137,10 @@ def read_bytes(name: str, data: bytes, _depth: int = 0, _budget: _ZipBudget | No
     if too_large:
         return Document(name, suffix.lstrip(".") or "file", skipped=too_large)
     _budget = _budget or _ZipBudget()
+    if suffix in SHEET_SUFFIXES or suffix == ".docx":
+        too_large = _office_too_large(data, _budget)
+        if too_large:
+            return Document(name, suffix.lstrip("."), skipped=too_large)
     try:
         if suffix in SHEET_SUFFIXES:
             return _sheet(name, data)
@@ -169,9 +175,30 @@ def _max_bytes(name: str) -> int:
 def _too_large(name: str, size: int) -> str:
     """Why a file of `size` bytes isn't read, or "" when it's within its limit."""
     limit = _max_bytes(name)
-    if size <= limit:
+    return "" if size <= limit else f"too large to read: over {_mb(limit)} MB"
+
+
+def _mb(size: int) -> str:
+    return f"{size // 1_000_000 if size % 1_000_000 == 0 else size / 1_000_000:,}"
+
+
+def _office_too_large(data: bytes, budget: _ZipBudget) -> str:
+    """Why an Excel or Word file isn't opened: more parts than a zip may list, or parts that unpack to more than
+    `OFFICE_MAX_UNPACKED_BYTES` (or than a zip it's in has left). "" when it's within both, or isn't a zip at all (its
+    reader then says why it can't be read). zipfile reads no part past the size its header gives."""
+    entries = _zip_entries(data)
+    if entries is not None and entries > ZIP_MAX_ENTRIES:
+        return f"not opened: it lists {entries:,} parts, more than {ZIP_MAX_ENTRIES:,}"
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            unpacked = sum(i.file_size for i in z.infolist())
+    except Exception:
         return ""
-    return f"too large to read: over {limit // 1_000_000 if limit % 1_000_000 == 0 else limit / 1_000_000:,} MB"
+    limit = min(OFFICE_MAX_UNPACKED_BYTES, budget.bytes + len(data))
+    if unpacked > limit:
+        return f"too large to read: unpacks to over {_mb(limit)} MB"
+    budget.bytes -= max(0, unpacked - len(data))  # a zip it's in counted the packed bytes already
+    return ""
 
 
 def _zip_entries(data: bytes) -> int | None:
@@ -181,8 +208,11 @@ def _zip_entries(data: bytes) -> int | None:
     if at < 0 or at + 22 > len(data):
         return None
     count = int.from_bytes(data[at + 10 : at + 12], "little")
+    # the count can lie: the central directory just before this record holds one signature per entry
+    size = int.from_bytes(data[at + 12 : at + 16], "little")
+    listed = data.count(b"PK\x01\x02", max(0, at - size), at)
     if count != 0xFFFF:
-        return count
+        return max(count, listed)
     locator = at - 20
     if locator < 0 or data[locator : locator + 4] != b"PK\x06\x07":
         return count
@@ -191,7 +221,9 @@ def _zip_entries(data: bytes) -> int | None:
         record = data.rfind(b"PK\x06\x06", 0, locator)  # the offset is off when bytes come before the zip
         if record < 0:
             return count
-    return int.from_bytes(data[record + 32 : record + 40], "little")
+    size = int.from_bytes(data[record + 40 : record + 48], "little")
+    listed = data.count(b"PK\x01\x02", max(0, record - size), record)
+    return max(int.from_bytes(data[record + 32 : record + 40], "little"), listed)
 
 
 def _plain_text(data: bytes) -> bool:
@@ -279,9 +311,10 @@ def _zip(name: str, data: bytes, depth: int, budget: _ZipBudget) -> Document:
                 doc.skipped_parts.append((path or m.filename, "a hidden or macOS copy file, not opened"))
             else:
                 members.append((path, m))
+        over = 0
         for path, info in members:
             if budget.files <= 0:
-                doc.skipped_parts.append((path, f"more than {ZIP_MAX_FILES} files in the zip"))
+                over += 1
                 continue
             budget.files -= 1
             if info.flag_bits & 0x1:
@@ -314,6 +347,13 @@ def _zip(name: str, data: bytes, depth: int, budget: _ZipBudget) -> Document:
             doc.skipped_parts += [(f"{path} {p}", why) for p, why in inner.skipped_parts]
             if inner.skipped:
                 doc.skipped_parts.append((path, inner.skipped))
+        if over:  # one line for them all, never one a file
+            doc.skipped_parts.append(
+                (
+                    f"{over:,} more file{'s' if over > 1 else ''}",
+                    f"not opened: more than {ZIP_MAX_FILES} files in the zip",
+                )
+            )
     if not doc.segments:
         doc.skipped = "no file in the zip has text the redactor can read"
     return doc

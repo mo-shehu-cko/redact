@@ -215,3 +215,58 @@ def test_dates_are_left_alone_by_default_and_counted_when_hidden():
     assert str(_case().redact("Filed 02/01/2024.")) == "Filed 02/01/2024."
     out = _case("all").redact("Filed 02/01/2024 and 2024-01-03.")
     assert str(out) == "Filed [DATE] and [DATE]." and out.report.hidden == {"date": 2}
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Bank Negara Malaysia and Bank Leumi.", "[INSTITUTION-1] and [INSTITUTION-2]."),
+        ("Banco do Brasil S.A. pays.", "[INSTITUTION-1] pays."),
+        ("Bank of America and Barclays Bank.", "[INSTITUTION-1] and [INSTITUTION-2]."),
+        ("Paid SAR 500 and 20 CAD.", "Paid [CURRENCY-1] 500 and 20 [CURRENCY-2]."),
+        ("The Gambling Commission wrote.", "The [REGULATOR-1] wrote."),
+        ("See api.checkout.com.", "See [CHECKOUT]."),
+        ("Kent Council and the iGaming Authority.", "[REGULATOR-1] and the iGaming Authority."),
+        ("Kent Council and Lancashire Council.", "[REGULATOR-1] and [REGULATOR-2]."),
+        ("Starling Bank Limited pays.", "[INSTITUTION-1] pays."),
+    ],
+)
+def test_names_hidden_whole_and_only_whole(text, expected):
+    assert str(_case("all").redact(text)) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "We file a SAR. Each SAR is reviewed.",
+        "PHP code, CAD drawings, TRY AGAIN.",
+        "A pound of coffee costs 4.",
+        "Euro 2024 starts.",
+        "Sales Commission and Travel Agency fees.",
+        "Student Council and Parent Council.",
+        "UK Bank Holiday. Business Bank Account Details. Please Contact Your Bank.",
+        "Food Bank, Blood Bank, and the West Bank.",
+        "Bank Holiday Monday.",
+        "Customer Persona Overview.",
+    ],
+)
+def test_ordinary_phrases_shaped_like_names_stay_readable_with_all(text):
+    assert str(_case("all").redact(text)) == text
+
+
+def test_a_name_that_starts_inside_a_word_is_not_hidden():
+    assert str(_case("all").redact("The eCommerce Authority.")) == "The eCommerce Authority."
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Created 2024-03-14T10:00:00Z.", "Created [DATE]T10:00:00Z."),
+        ("the 2024-03-14/2024-03-20 window", "the [DATE]/[DATE] window"),
+        ("Version 1.2.2024 released.", "Version 1.2.2024 released."),
+        ("See logs/2024-03-14 now.", "See logs/2024-03-14 now."),
+        ("Logged 2026-11-03 09:30:00 by ops.", "Logged [DATE] 09:30:00 by ops."),
+    ],
+)
+def test_date_finds_timestamps_and_ranges(text, expected):
+    assert str(_case("date").redact(text)) == expected
