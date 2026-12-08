@@ -45,10 +45,15 @@ OCR_DOC_SECONDS = (
 )
 OCR_MAX_MEMORY = 3_000_000_000  # Tesseract's address space, where the system enforces it (Linux; macOS ignores it)
 OCR_MAX_PIXELS = 50_000_000  # a larger page is drawn smaller; a larger image isn't read
-# limits for a zip, so a crafted one can't fill memory: files read, size of one file, size of all, zips inside zips
+# the largest file read, on disk, uploaded, or inside a zip: an Excel file, a zip itself, and any other file
+SHEET_MAX_BYTES = 50_000_000
+ZIP_MAX_BYTES = 300_000_000
+FILE_MAX_BYTES = 100_000_000
+# limits for a zip, so a crafted one can't fill memory: entries listed, files read, size of all it unpacks to, and
+# zips inside zips. The entry count is read from the zip's last record before its list is.
+ZIP_MAX_ENTRIES = 5_000
 ZIP_MAX_FILES = 500
-ZIP_MAX_FILE_BYTES = 50_000_000
-ZIP_MAX_TOTAL_BYTES = 200_000_000
+ZIP_MAX_TOTAL_BYTES = 300_000_000
 ZIP_MAX_DEPTH = 2
 
 # openpyxl warns when a date-formatted cell holds a number too large for a date; _sheet reads that number instead
@@ -100,6 +105,9 @@ def read(path: Path) -> Document:
     if suffix not in known and not sniff:
         # skipped before it's opened, so a large image or video is never read into memory
         return Document(path.name, suffix.lstrip(".") or "file", skipped="no text reader for this kind of file")
+    too_large = _too_large(path.name, path.stat().st_size)
+    if too_large:  # skipped before it's opened
+        return Document(path.name, suffix.lstrip(".") or "file", skipped=too_large)
     try:
         data = path.read_bytes()
     except Exception as exc:  # a file that can't be opened is a skip with its reason, never a crash mid-case
@@ -123,6 +131,9 @@ def read_bytes(name: str, data: bytes, _depth: int = 0, _budget: _ZipBudget | No
     """The same as `read`, for a file held in memory (an upload): nothing is written to disk. `name` picks the reader
     by its suffix and names the document."""
     suffix = Path(name).suffix.lower()
+    too_large = _too_large(name, len(data))
+    if too_large:
+        return Document(name, suffix.lstrip(".") or "file", skipped=too_large)
     _budget = _budget or _ZipBudget()
     try:
         if suffix in SHEET_SUFFIXES:
@@ -148,6 +159,39 @@ def read_bytes(name: str, data: bytes, _depth: int = 0, _budget: _ZipBudget | No
     except Exception as exc:  # a broken file is a skip with its reason, never a crash in the middle of a case
         return Document(name, suffix.lstrip("."), skipped=f"couldn't be read ({type(exc).__name__})")
     return Document(name, suffix.lstrip(".") or "file", skipped="no text reader for this kind of file")
+
+
+def _max_bytes(name: str) -> int:
+    suffix = Path(name).suffix.lower()
+    return SHEET_MAX_BYTES if suffix in SHEET_SUFFIXES else ZIP_MAX_BYTES if suffix in ZIP_SUFFIXES else FILE_MAX_BYTES
+
+
+def _too_large(name: str, size: int) -> str:
+    """Why a file of `size` bytes isn't read, or "" when it's within its limit."""
+    limit = _max_bytes(name)
+    if size <= limit:
+        return ""
+    return f"too large to read: over {limit // 1_000_000 if limit % 1_000_000 == 0 else limit / 1_000_000:,} MB"
+
+
+def _zip_entries(data: bytes) -> int | None:
+    """How many entries a zip lists, from its end-of-central-directory record (and its ZIP64 record when the count
+    is too large for the first), without reading the list. None when there's no such record."""
+    at = data.rfind(b"PK\x05\x06", max(0, len(data) - 22 - 65_535))
+    if at < 0 or at + 22 > len(data):
+        return None
+    count = int.from_bytes(data[at + 10 : at + 12], "little")
+    if count != 0xFFFF:
+        return count
+    locator = at - 20
+    if locator < 0 or data[locator : locator + 4] != b"PK\x06\x07":
+        return count
+    record = int.from_bytes(data[locator + 8 : locator + 16], "little")
+    if data[record : record + 4] != b"PK\x06\x06":
+        record = data.rfind(b"PK\x06\x06", 0, locator)  # the offset is off when bytes come before the zip
+        if record < 0:
+            return count
+    return int.from_bytes(data[record + 32 : record + 40], "little")
 
 
 def _plain_text(data: bytes) -> bool:
@@ -221,6 +265,10 @@ def _zip(name: str, data: bytes, depth: int, budget: _ZipBudget) -> Document:
     if depth >= ZIP_MAX_DEPTH:
         doc.skipped = "a zip inside a zip inside a zip, which isn't opened"
         return doc
+    entries = _zip_entries(data)
+    if entries is not None and entries > ZIP_MAX_ENTRIES:
+        doc.skipped = f"not opened: it lists {entries:,} entries, more than {ZIP_MAX_ENTRIES:,}"
+        return doc
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         members = []
         for m in z.infolist():
@@ -239,7 +287,11 @@ def _zip(name: str, data: bytes, depth: int, budget: _ZipBudget) -> Document:
             if info.flag_bits & 0x1:
                 doc.skipped_parts.append((path, "encrypted"))
                 continue
-            cap = min(ZIP_MAX_FILE_BYTES, budget.bytes)
+            too_large = _too_large(path, info.file_size)
+            if too_large:
+                doc.skipped_parts.append((path, too_large))
+                continue
+            cap = min(_max_bytes(path), budget.bytes)
             if info.file_size > cap:
                 doc.skipped_parts.append((path, "too large to open"))
                 continue

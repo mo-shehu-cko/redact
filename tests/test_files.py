@@ -302,10 +302,11 @@ def test_a_zip_with_no_text_is_skipped_with_its_reason():
 
 
 def test_zip_limits_stop_a_crafted_zip(monkeypatch):
-    monkeypatch.setattr(files, "ZIP_MAX_FILE_BYTES", 10)
+    monkeypatch.setattr(files, "FILE_MAX_BYTES", 10)
     doc = files.read_bytes("big.zip", _zip_bytes([("big.txt", b"x" * 11, False), ("ok.txt", b"Hello", False)]))
-    assert dict(doc.skipped_parts) == {"big.txt": "too large to open"} and [s.text for s in doc.segments] == ["Hello"]
-    monkeypatch.setattr(files, "ZIP_MAX_FILE_BYTES", 50_000_000)
+    assert dict(doc.skipped_parts) == {"big.txt": "too large to read: over 1e-05 MB"}
+    assert [s.text for s in doc.segments] == ["Hello"]
+    monkeypatch.setattr(files, "FILE_MAX_BYTES", 100_000_000)
     monkeypatch.setattr(files, "ZIP_MAX_FILES", 1)
     doc = files.read_bytes("many.zip", _zip_bytes([("a.txt", b"A", False), ("b.txt", b"B", False)]))
     assert [s.text for s in doc.segments] == ["A"] and doc.skipped_parts == [("b.txt", "more than 1 files in the zip")]
@@ -391,11 +392,11 @@ def _zip_lying_size(name: str, body: bytes, size: int) -> bytes:
 
 
 def test_zip_size_limits_hold_for_each_file_and_for_all(monkeypatch):
-    monkeypatch.setattr(files, "ZIP_MAX_FILE_BYTES", 300)
+    monkeypatch.setattr(files, "FILE_MAX_BYTES", 300)
     monkeypatch.setattr(files, "ZIP_MAX_TOTAL_BYTES", 1000)
     doc = files.read_bytes("sum.zip", _zip_bytes([(f"{n}.txt", b"a" * 400, False) for n in range(3)]))
-    assert dict(doc.skipped_parts) == {f"{n}.txt": "too large to open" for n in range(3)}
-    monkeypatch.setattr(files, "ZIP_MAX_FILE_BYTES", 500)
+    assert dict(doc.skipped_parts) == {f"{n}.txt": "too large to read: over 0.0003 MB" for n in range(3)}
+    monkeypatch.setattr(files, "FILE_MAX_BYTES", 500)
     doc = files.read_bytes("sum.zip", _zip_bytes([(f"{n}.txt", b"a" * 400, False) for n in range(3)]))
     assert len(doc.segments) == 2 and doc.skipped_parts == [("2.txt", "too large to open")]
     # a header that gives a small size can't get a large body read
@@ -410,9 +411,73 @@ def test_zip_size_limits_hold_for_each_file_and_for_all(monkeypatch):
     assert doc.segments == [] and doc.skipped_parts == [("big.txt", "too large to open")]
 
 
+def test_the_size_limits_are_as_set():
+    assert (files.FILE_MAX_BYTES, files.SHEET_MAX_BYTES, files.ZIP_MAX_BYTES) == (100_000_000, 50_000_000, 300_000_000)
+    assert (files.ZIP_MAX_TOTAL_BYTES, files.ZIP_MAX_ENTRIES, files.ZIP_MAX_FILES) == (300_000_000, 5_000, 500)
+
+
+def test_a_file_over_its_limit_is_skipped_before_it_is_read(tmp_path, monkeypatch):
+    monkeypatch.setattr(files, "FILE_MAX_BYTES", 100)
+    monkeypatch.setattr(files, "SHEET_MAX_BYTES", 50)
+    monkeypatch.setattr(files, "ZIP_MAX_BYTES", 300)
+    for name, size in (("note.txt", 101), ("scan.pdf", 101), ("book.xlsx", 51), ("pack.zip", 301)):
+        (tmp_path / name).write_bytes(b"a" * size)
+    real = Path.read_bytes
+    opened = []
+    monkeypatch.setattr(Path, "read_bytes", lambda self: opened.append(self.name) or real(self))
+    assert files.read(tmp_path / "note.txt").skipped == "too large to read: over 0.0001 MB"
+    assert files.read(tmp_path / "scan.pdf").skipped == "too large to read: over 0.0001 MB"
+    assert files.read(tmp_path / "book.xlsx").skipped == "too large to read: over 5e-05 MB"
+    assert files.read(tmp_path / "pack.zip").skipped == "too large to read: over 0.0003 MB"
+    assert opened == []
+    (tmp_path / "ok.txt").write_bytes(b"a" * 100)
+    assert files.read(tmp_path / "ok.txt").segments[0].text == "a" * 100 and opened == ["ok.txt"]
+
+
+def test_an_upload_over_its_limit_is_skipped(monkeypatch):
+    monkeypatch.setattr(files, "FILE_MAX_BYTES", 100)
+    monkeypatch.setattr(files, "SHEET_MAX_BYTES", 50)
+    monkeypatch.setattr(files, "ZIP_MAX_BYTES", 300)
+    assert files.read_bytes("note.txt", b"a" * 101).skipped.startswith("too large to read")
+    assert files.read_bytes("book.xlsx", b"a" * 51).skipped.startswith("too large to read")
+    zipped = _zip_bytes([("a.txt", b"A" * 90, False)])
+    assert len(zipped) > 100 and files.read_bytes("pack.zip", zipped).segments[0].text == "A" * 90
+    monkeypatch.setattr(files, "ZIP_MAX_BYTES", len(zipped) - 1)
+    assert files.read_bytes("pack.zip", zipped).skipped.startswith("too large to read")
+
+
+def test_an_excel_file_in_a_zip_has_the_excel_limit(monkeypatch):
+    monkeypatch.setattr(files, "SHEET_MAX_BYTES", 50)
+    doc = files.read_bytes("pack.zip", _zip_bytes([("book.xlsx", b"a" * 51, False), ("ok.txt", b"Hi", False)]))
+    assert doc.skipped_parts == [("book.xlsx", "too large to read: over 5e-05 MB")]
+
+
+def test_a_zip_listing_too_many_entries_is_not_opened(monkeypatch):
+    zipped = _zip_bytes([(f"{n}.txt", b"x", False) for n in range(3)])
+    assert files._zip_entries(zipped) == 3
+    monkeypatch.setattr(files, "ZIP_MAX_ENTRIES", 2)
+    monkeypatch.setattr(zipfile, "ZipFile", lambda *a, **k: pytest.fail("the list was parsed"))
+    doc = files.read_bytes("many.zip", zipped)
+    assert doc.segments == [] and doc.skipped == "not opened: it lists 3 entries, more than 2"
+
+
+def test_a_zip64_entry_count_is_read_from_its_zip64_record():
+    import struct
+
+    zipped = bytearray(_zip_bytes([("a.txt", b"x", False)]))
+    end = zipped.rfind(b"PK\x05\x06")
+    zipped[end + 8 : end + 12] = b"\xff\xff\xff\xff"  # both counts say "see the ZIP64 record"
+    record = struct.pack("<4sQHHIIQQQQ", b"PK\x06\x06", 44, 45, 45, 0, 0, 9_000, 9_000, 0, 0)
+    locator = struct.pack("<4sIQI", b"PK\x06\x07", 0, end, 1)
+    data = bytes(zipped[:end]) + record + locator + bytes(zipped[end:])
+    assert files._zip_entries(data) == 9_000
+    assert files._zip_entries(b"stub" * 10 + data) == 9_000  # bytes before the zip move every offset
+    assert files._zip_entries(b"PK" + bytes(10)) is None
+
+
 def test_nested_zips_share_one_budget(monkeypatch):
     # 10 inner zips of 4 files each: every level draws on the same total, so nesting can't multiply it
-    monkeypatch.setattr(files, "ZIP_MAX_FILE_BYTES", 2000)
+    monkeypatch.setattr(files, "FILE_MAX_BYTES", 2000)
     monkeypatch.setattr(files, "ZIP_MAX_TOTAL_BYTES", 2000)
     inner = _zip_bytes([(f"{n}.txt", b"a" * 250, False) for n in range(4)])
     doc = files.read_bytes("bomb.zip", _zip_bytes([(f"{n}.zip", inner, False) for n in range(10)]))
