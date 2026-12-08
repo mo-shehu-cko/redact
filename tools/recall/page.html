@@ -714,7 +714,9 @@ async function openFileNow(id) {
     doc.firstChild.textContent = `Couldn't open the file: ${e.message}. Check the terminal is still running, then try again.`;
     return;
   }
-  if (current !== id) resetWeb();
+  // a list for this file only is out of date in another file; one for a case or all cases stays, to work down it
+  const scopeNow = document.getElementById("lscope").value, caseOf = i => (files.find(f => f.id === i) || {}).case;
+  if (current !== id && (scopeNow === "file" || (scopeNow === "case" && caseOf(current) !== caseOf(id)))) resetWeb();
   current = id; segments = data.segments; labels = data.labels; done = data.done; rev = data.rev;
   say(data.stale || ""); renderFiles(); renderDoc(); renderLabels(); queueFind();
   const f = files.find(x => x.id === id);
