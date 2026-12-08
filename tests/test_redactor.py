@@ -1434,3 +1434,100 @@ def test_a_listed_lone_word_name_keeps_its_case():
         .redact("Long summers. Summers signed.")
     )
     assert out == "Long summers. [PERSON-1] signed.", out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Northwind Pay Zed Quillfeather approved it.",
+        "Sent by Northwind Pay Ama Owusu today.",
+        "Northwind Pay Owusu signed.",
+    ],
+)
+def test_a_name_after_a_given_provider_of_two_words_is_hidden(text):
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case(providers=["Northwind Pay"]).redact(text))
+    assert not any(w in out for w in ("Zed", "Quillfeather", "Ama", "Owusu")), out
+    assert "Northwind Pay [PERSON-1]" in out, out
+
+
+def test_a_kept_lead_stops_at_a_bodys_acronym_and_leaves_the_last_word():
+    from redact.engine import kept_lead
+
+    assert kept_lead("PRA Okafor", {"pra"}) == ("", "PRA Okafor")
+    assert kept_lead("Visa Stripe", {"visa", "stripe"}) == ("Visa", "Stripe")
+    assert kept_lead("Northwind Pay Owusu", {"northwind pay"}) == ("Northwind Pay", "Owusu")
+    assert kept_lead("Northwind Pay", {"northwind pay"}) == ("", "Northwind Pay")
+
+
+@pytest.mark.parametrize(
+    "text", ["Paid with Northwind  Pay Zed Quillfeather today.", "Paid with Northwind\nPay Zed Quillfeather today."]
+)
+def test_a_kept_lead_split_by_extra_spaces_or_a_line_break_is_found(text):
+    case = Redactor(name_model="off", vocabulary=common_words()).case(providers=["Northwind Pay"])
+    case._model = _TagsAllOrgs(text[10 : text.index(" today")])
+    out = str(case.redact(text))
+    assert out.startswith("Paid with Northwind") and out.endswith(" today."), out
+    if "\n" not in text:
+        assert "Quillfeather" not in out, out
+
+
+def test_one_word_the_model_tags_as_an_organisation_is_no_one_without_a_kept_lead():
+    case = Redactor(name_model="off", vocabulary=common_words()).case()
+    case._model = _TagsAllOrgs("Kessit")
+    assert str(case.redact("The parcel went with Kessit today.")) == "The parcel went with Kessit today."
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "On Monday Ama Owusu approved the account.",
+        "In March Zed Quillfeather sent the file.",
+        "Since January Tobias Lindqvist has owned it.",
+    ],
+)
+def test_a_name_after_a_day_or_a_month_is_hidden(text):
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text))
+    assert not any(w in out for w in ("Ama", "Owusu", "Zed", "Quillfeather", "Tobias", "Lindqvist")), out
+    assert re.search(r"(?:Monday|March|January) \[PERSON-1\]", out), out
+
+
+def test_a_day_or_a_month_leaves_a_one_word_rest_as_part_of_the_name():
+    from redact.engine import kept_lead
+
+    assert kept_lead("Monday Ama Owusu") == ("Monday", "Ama Owusu")
+    assert kept_lead("June Carter") == ("", "June Carter")
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact("On Monday the team met in March."))
+    assert out == "On Monday the team met in March.", out
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["ZED QUILLFEATHER paid.", "Paid by ZED QUILLFEATHER today.", "VISA ZED QUILLFEATHER paid.", "Signed: AMA OWUSU"],
+)
+def test_a_name_in_capitals_is_hidden(text):
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text))
+    assert not any(w in out for w in ("ZED", "QUILLFEATHER", "AMA", "OWUSU")) and "[PERSON-1]" in out, out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ANNUAL AML POLICY\nZED QUILLFEATHER",
+        "We host on AWS EKS in the EU.",
+        "Use the GBP EUR USD accounts.",
+        "WE WILL PAY THE INVOICE NEXT WEEK.",
+        "Ref: QUILLFEATHER ABC DEF GHI JKL sent",
+    ],
+)
+def test_capitals_in_a_heading_an_acronym_or_a_long_run_stay(text):
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text))
+    assert out == text, out
+
+
+def test_a_name_in_capitals_is_suspected_as_written_and_ordinary_words_in_capitals_are_not():
+    from redact.engine import residual_candidates
+
+    run = Redactor(name_model="off", vocabulary=common_words()).case()._run
+    assert dict(residual_candidates("Paid by ZED QUILLFEATHER today.", run)) == {"ZED QUILLFEATHER": 1}
+    for text in ["Please READ CAREFULLY now.", "The ANNUAL BUDGET is attached.", "We SHIPPED ORDERS today."]:
+        assert not residual_candidates(text, run), text

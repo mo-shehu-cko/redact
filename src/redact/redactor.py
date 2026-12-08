@@ -43,6 +43,7 @@ from redact.engine import (
     TOKEN_RE,
     Result,
     Run,
+    after_kept_lead,
     ascii_fold,
     common_words,
     kept_lead,
@@ -229,7 +230,9 @@ def _names_tagged_as_orgs(spans, text, keep, vocabulary):
         # a kept word in front ("Visa Ifeoma Adeyemi-Clarke") is split off, and the rest is judged as a name alone
         lead = kept_lead(text[o.start : o.end], keep)[0]
         if lead and len(text[o.start : o.end].split()) >= 2:
-            o = replace(o, start=text.index(lead, o.start) + len(lead) + 1)
+            # found with any spaces or line break between its words ("Visa  Direct", "Visa\nDirect")
+            at = re.compile(r"\s+".join(map(re.escape, lead.split())) + r"\s+").match(text, o.start)
+            o = replace(o, start=at.end()) if at else o
         words = text[o.start : o.end].split()
         # every word could be part of a name, a particle allowed between two that are ("de" in "Maria de Souza"); a
         # particle also lets an ordinary word in ("Ana dos Santos")
@@ -476,7 +479,8 @@ class CaseRedactor:
                     w.lower() in kept or known_word(w, self.vocabulary) or (i > 0 and w.lower() in name_words())
                     for i, w in enumerate(words)
                 ]
-                if len(words) >= 2 and not all(ok):
+                # one word counts after a kept lead ("Northwind Pay Owusu"), never alone
+                if (len(words) >= 2 or after_kept_lead(phrase, text, run.keep)) and not all(ok):
                     # a double-barrelled surname goes with the name ("Ifeoma Adeyemi-Clarke")
                     barrel = re.search(rf"(?<![^\W\d_]){re.escape(phrase)}(?:-[A-Z][a-z]{{2,}})+(?![^\W\d_])", text)
                     phrase = barrel.group(0) if barrel else phrase

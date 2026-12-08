@@ -718,6 +718,7 @@ GREETING_RE = re.compile(
     r"^\s*(?i:hi|hello|dear|hey)\s+(?:(?i:mr|mrs|ms|dr|miss)\.?\s+)?([A-Z][a-z'’\-]+(?:\s[A-Z][a-z'’\-]+)?)", re.M
 )
 TITLE_SEQ_RE = re.compile(r"\b[A-Z][a-z]{2,}(?:[ \t]+[A-Z][a-z]{2,})+\b")
+_CAPS_RUN_RE = re.compile(r"\b[A-Z]{2,}(?:[ \t]+[A-Z]{2,})+\b")
 CITIES = {
     "abu dhabi",
     "abuja",
@@ -1920,18 +1921,45 @@ _ROLE_WORDS = {
 }
 
 
+# the days and months the date reader knows, written out
+_CALENDAR_WORDS = frozenset(
+    "monday tuesday wednesday thursday friday saturday sunday january february march april may june july august "
+    "september october november december".split()
+)
+
+
 def kept_lead(value, keep=()):
     """The words a phrase starts with that are kept as they are ("Visa", "Stripe", a given provider), split from the
     rest: ("Visa", "Zed Quillfeather") for "Visa Zed Quillfeather", ("", phrase) when none lead."""
     words = value.split()
+    low = [w.lower().strip(".,'’") for w in words]
     k = 0
     while k < len(words) - 1:
-        w = words[k].lower().strip(".,'’")
         # a body's acronym is part of the name ("PRA Okafor")
-        if w in _ACRONYM_BODIES or w not in keep:
+        if low[k] in _ACRONYM_BODIES:
             break
-        k += 1
+        # a day or month in front ("On Monday Ama Owusu"), with a name of two words or more after it: one word
+        # after it may be the rest of a name ("June Carter")
+        if low[k] in _CALENDAR_WORDS and len(words) - k > 2:
+            k += 1
+            continue
+        # the longest kept phrase from here, a given provider of more than one word too ("Northwind Pay")
+        j = next((j for j in range(len(words) - 1, k, -1) if " ".join(low[k:j]) in keep), k)
+        if j == k:
+            break
+        k = j
     return " ".join(words[:k]), " ".join(words[k:])
+
+
+def after_kept_lead(word, text, keep=()) -> bool:
+    """True when `word` follows a kept word or given name in a capitalised run, alone ("Stripe Owusu", "Northwind Pay
+    Owusu")."""
+    for m in TITLE_SEQ_RE.finditer(text):
+        if word in m.group(0).split():
+            # a run is two words or more, so the rest is one word only when a kept lead was split off
+            if kept_lead(m.group(0), keep)[1] == word:
+                return True
+    return False
 
 
 def not_person(value, keep=()):
@@ -2557,11 +2585,35 @@ def residual_candidates(text, run):
     """Title-case phrases that no layer explained and the keep list does not cover."""
     found = Counter()
     clean = TOKEN_RE.sub(" ", text)
-    for m in TITLE_SEQ_RE.finditer(clean):
+    # a name in capitals in a line that isn't all capitals ("ZED QUILLFEATHER paid.") is read as title case; a
+    # heading or a document in capitals is left
+    runs = [(m.group(0), m.group(0)) for m in TITLE_SEQ_RE.finditer(clean)]
+    for m in _CAPS_RUN_RE.finditer(clean):
+        line = clean[clean.rfind("\n", 0, m.start()) + 1 : (clean.find("\n", m.end()) + 1 or len(clean) + 1) - 1]
+        words = m.group(0).split()
+        # with a word of 5 letters or more in no word list, so codes and acronyms ("AWS EKS", "GBP EUR") stay
+        long_word = any(len(w) >= 5 and not known_word(w, run.vocabulary or None) for w in words)
+        if 2 <= len(words) <= 4 and long_word and re.search(r"[a-z]", line):
+            runs.append((m.group(0), " ".join(w.capitalize() for w in m.group(0).split())))
+    for written, value in runs:
         # a kept word in front ("Visa Zed Quillfeather") is split off, and the rest is checked alone
-        phrase = kept_lead(m.group(0), run.keep)[1]
+        run_words = value.split()
+        # an ordinary word before a day or month at the start of a sentence goes with it ("Since January Ama Owusu")
+        if (
+            len(run_words) >= 4
+            and run_words[1].lower() in _CALENDAR_WORDS
+            and known_word(run_words[0], run.vocabulary or None)
+        ):
+            run_words = run_words[1:]
+        phrase = kept_lead(" ".join(run_words), run.keep)[1]
         words = [w.lower() for w in phrase.split()]
-        if len(words) < len(m.group(0).split()) and len(words) < 2:
+        # one word after a kept lead is a surname ("Stripe Owusu") unless it's an ordinary word, a kept company's
+        # product ("Visa Direct", "Okta Verify")
+        if (
+            len(words) < len(value.split())
+            and len(words) < 2
+            and (not words or known_word(words[0], run.vocabulary or None))
+        ):
             continue
         if phrase.lower() in CITIES or phrase.lower() in COUNTRIES:
             continue  # a place, left readable on purpose (Run.places)
@@ -2569,7 +2621,7 @@ def residual_candidates(text, run):
             continue
         if all(w in run.keep for w in words):
             continue
-        found[phrase] += 1
+        found[" ".join(written.split()[-len(words) :])] += 1
     # a single capitalised word in the middle of a sentence may be a first name or a nickname
     kept_words = {w for phrase in run.keep for w in phrase.split()}
     # the words of a place written in more than one word ("Czech Republic", "Åland Islands") aren't names alone
