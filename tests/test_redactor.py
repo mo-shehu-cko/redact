@@ -1163,3 +1163,27 @@ def test_a_file_changed_after_it_was_prepared_is_read_again(tmp_path):
     case.prepare_documents([path])
     path.write_text("Second note, longer.")
     assert case.document(path).segments[0][1] == "Second note, longer."
+
+
+class _TagsCompanies:
+    """A stand-in model that tags each company-shaped phrase ending in Payments as an organisation."""
+
+    def spans(self, text, orgs=False):
+        return [ner.Span(m.start(), m.end(), "org", 0.99) for m in re.finditer(r"(?:[A-Z]\w+ )+Payments", text)]
+
+
+@pytest.mark.parametrize(
+    ("text", "words"),
+    [("Heron Tembo Payments sent the pack.", ["Heron"]), ("Temmbo Heron Payments sent the docs.", ["Temmbo", "Heron"])],
+)
+def test_a_company_with_a_merchant_word_is_the_merchant_whatever_its_order_or_spelling(text, words):
+    case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Tembo Heron Payments Ltd")
+    case._model = _TagsCompanies()
+    out = str(case.redact(text))
+    assert "[MERCHANT]" in out and not any(w in out for w in words), out
+
+
+def test_a_company_with_no_merchant_word_stays_readable():
+    case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Tembo Heron Payments Ltd")
+    case._model = _TagsCompanies()
+    assert str(case.redact("Zorvane Payments sent the pack.")) == "Zorvane Payments sent the pack."

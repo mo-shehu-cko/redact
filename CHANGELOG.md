@@ -2,6 +2,7 @@
 
 ## 8 Dec 2026
 
+- A company-shaped phrase with a distinctive word of any of the merchant's terms is the merchant, whatever its word order or spelling around that word: "Wren Quokka Payments" and "Quoka Wren Payments" are [MERCHANT] for Quokka Wren Payments Ltd, with no word left. Since names ending in a company word stopped being people, these were left partly readable.
 - Labelling page: tick boxes on found currencies and web addresses; the label button labels only the ticked ones.
 - A section number before a currency code ("1.2.5. SAR") no longer counts as an amount.
 - A case can name its own banks, providers, and regulators: `case(institutions=[...], providers=[...], regulators=[...])`, like `merchant=` and `people=`, or `case.give_names(...)`. Each name is hidden as its type when the level hides that type, matched in any case and across a line break, and stays readable otherwise; it's never taken for a person, and the judge isn't asked about it. A given name that is, or shares a word with, the case's merchant or one of its people is left out, so it stays [MERCHANT] or [PERSON-n]. `score.py --case-names <file>` gives each case its names from a JSON file outside the repo.

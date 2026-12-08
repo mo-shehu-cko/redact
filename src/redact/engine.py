@@ -1230,6 +1230,13 @@ class Run:
             self.why["person.skip.never_a_lone_name"] += 1
             return None  # "Re", "Be", "Pay": not a person's whole name, even when listed
         if key.startswith("name:") and not explicit and not_person(next((n for n in names if n), key[5:]), self.keep):
+            # a company with one of the merchant's own words in it is the merchant, whatever their order or spelling
+            # around it ("Wren Quokka Payments", "Quoka Wren Payments"), so no word of it is left
+            phrase = next((n for n in names if n), key[5:]).strip()
+            if self._holds_merchant_word(phrase):
+                self.why["person.to_merchant"] += 1
+                self.add_merchant(phrase)
+                return None
             self.why["person.skip.not_person"] += 1
             return None
         if (
@@ -1327,15 +1334,29 @@ class Run:
                 return True
         return False
 
-    def company_names(self, text):
-        """A company name with a legal ending that contains one of the merchant's distinctive words, or whose first
-        word starts a glued merchant term, is the merchant too, written in full: "Northstar Bicycle Works Ltd" once
-        "Northstar" or "northstarcycles" is known, so no part of it is left."""
-        words = {
+    def _merchant_words(self):
+        """The merchant's distinctive one-word terms: four letters or more, and no generic company word."""
+        return {
             t.lower()
             for t in self.merchant_terms
             if " " not in t and len(t) >= 4 and t.lower() not in GENERIC_COMPANY_WORDS
         }
+
+    def _holds_merchant_word(self, phrase):
+        """Whether `phrase` has a distinctive word of any of the merchant's terms ("Wren" of "Wren Payments")."""
+        words = {
+            w.lower()
+            for t in self.merchant_terms
+            for w in re.findall(r"[^\W_]+", t)
+            if len(w) >= 4 and w.lower() not in GENERIC_COMPANY_WORDS
+        }
+        return bool(words) and any(w.lower() in words for w in re.findall(r"[^\W_]+", phrase))
+
+    def company_names(self, text):
+        """A company name with a legal ending that contains one of the merchant's distinctive words, or whose first
+        word starts a glued merchant term, is the merchant too, written in full: "Northstar Bicycle Works Ltd" once
+        "Northstar" or "northstarcycles" is known, so no part of it is left."""
+        words = self._merchant_words()
         if not words:
             return
         # a name whose words run together make a glued merchant term: "Tidewater Kites" for tidewaterkites.example
