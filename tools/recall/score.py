@@ -103,9 +103,12 @@ def folder_cases(folder: Path) -> list[tuple[str, Path, list[Path]]]:
 map_cases = common.map_cases
 
 
-def score(cases: list[tuple[str, Path, list[Path]]], label_paths: list[Path], factory, hide=()) -> dict:
+def score(
+    cases: list[tuple[str, Path, list[Path]]], label_paths: list[Path], factory, hide=(), case_names=None
+) -> dict:
     """With `hide` (`redact.hide`), each case hides those types too, and a label of a hidden keep type counts as one
-    to find, not one to keep."""
+    to find, not one to keep. `case_names` maps a case's label to the names it knows by type
+    ({"Case 03": {"institution": [...]}}), given to the case before any file is read."""
     import redact
     from redact.engine import normalise
     from redact.hide import hide_types
@@ -179,6 +182,8 @@ def score(cases: list[tuple[str, Path, list[Path]]], label_paths: list[Path], fa
             cr = factory(case_folder)
             if hide:
                 cr.hide = hide
+            if case_names and case in case_names:
+                cr.give_names(**case_names[case])
             if hasattr(cr, "prepare_documents"):
                 cr.prepare_documents([path for _, path in items])
         except Exception as exc:  # noqa: BLE001
@@ -325,6 +330,10 @@ def main(argv=None):
         default=(),
         help="also hide these types: regulator, institution, provider, currency, checkout, date, or all",
     )
+    parser.add_argument(
+        "--case-names",
+        help='a JSON file, kept outside the repo, of names each case knows: {"Case 03": {"institution": [...]}}',
+    )
     parser.add_argument("--json", action="store_true", help="print JSON only")
     args = parser.parse_args(argv)
     folder = Path(args.folder).expanduser()
@@ -333,7 +342,10 @@ def main(argv=None):
         if args.map
         else folder_cases(folder)
     )
-    result = score(cases, [Path(p).expanduser() for p in args.labels], load_factory(args.redactor), args.hide)
+    case_names = json.loads(Path(args.case_names).expanduser().read_text()) if args.case_names else None
+    result = score(
+        cases, [Path(p).expanduser() for p in args.labels], load_factory(args.redactor), args.hide, case_names
+    )
     if args.json:
         print(json.dumps(result, indent=1))
         return

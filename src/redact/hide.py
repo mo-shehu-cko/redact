@@ -30,6 +30,7 @@ from redact.engine import (
     PUBLIC_BODIES,
     VENDOR_DOMAINS,
     common_words,
+    name_regex,
     parse_date,
     written_as_acronym,
 )
@@ -245,6 +246,7 @@ class Hider:
         self.tokens: dict[tuple[str, str], str] = {}
         self.numbers: Counter = Counter()
         self.judged = {} if judged is None else judged  # phrase -> keep type the judge gave it
+        self.listed: dict[str, list[str]] = {}  # type -> names the case gave as that type
         self._kind = ""  # the type being hidden now
 
     def token(self, kind: str, phrase: str) -> str:
@@ -261,8 +263,11 @@ class Hider:
         counts: Counter = Counter()
         if not types:
             return text, counts
+        # names the case gave, longest first, before the patterns, so each is hidden whole as its type
+        given = sorted(((n, k) for k, names in self.listed.items() for n in names), key=lambda x: (-len(x[0]), x[0]))
         passes = [
             ("date", _DATE_RE, self._date),
+            *((kind, name_regex(name), None) for name, kind in given),
             ("checkout", _CHECKOUT_RE, None),  # before bodies, so "Checkout Frames and the X Board" isn't one body
             ("regulator", _REGULATOR_LIST_RE, self._listed_body),
             ("regulator", _REGULATOR_NAME_RE, self._body_name),

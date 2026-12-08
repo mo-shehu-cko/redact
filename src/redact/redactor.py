@@ -352,13 +352,23 @@ class Redactor:
         self.judge = make_judge(judge)  # one judge for every case, so its model loads once
         self.hide = hide_types(hide)
 
-    def case(self, *, merchant: str = "", people: str = "", hide=None) -> CaseRedactor:
+    def case(
+        self,
+        *,
+        merchant: str = "",
+        people: str = "",
+        hide=None,
+        institutions=(),
+        providers=(),
+        regulators=(),
+    ) -> CaseRedactor:
         """A fresh token map for one case, on these shared settings. `merchant` is the case's own merchant, as the
         case record names it (Salesforce account, folder), so it's always redacted. `people` adds names the record
-        holds. `hide`, when given, replaces the shared level for this case. Tokens never carry from one case to
-        another."""
+        holds. `institutions`, `providers`, and `regulators` are names the case knows to be of that type: hidden as
+        it when the level hides it, readable otherwise, and never taken for a person. `hide`, when given, replaces
+        the shared level for this case. Tokens never carry from one case to another."""
         names = "\n".join(x for x in (self.names, f"merchant: {merchant}" if merchant else "", people) if x)
-        return self.case_class(
+        case = self.case_class(
             names=names,
             keep=self.keep,
             strict=self.strict,
@@ -369,7 +379,12 @@ class Redactor:
             judge=self.judge,
             hide=self.hide if hide is None else hide,
         )
+        case.give_names(institution=institutions, provider=providers, regulator=regulators)
+        return case
 
+
+# the types a case can name for itself, as `case(institutions=..., providers=..., regulators=...)`
+GIVEN_TYPES = frozenset({"institution", "provider", "regulator"})
 
 # a spreadsheet cell's location, "'Sheet'!B3": the sheet, then the column letters
 _CELL_RE = re.compile(r"('[^']*'!)([A-Z]{1,3})\d+$")
@@ -615,8 +630,23 @@ class CaseRedactor:
                 run.judge_kept[phrase] = verdict[0]
                 run.why[f"judge.hide.{verdict[0]}"] += 1
 
+    def give_names(self, **names) -> None:
+        """Names the case knows by type (`institution=[...]`, `provider=[...]`, `regulator=[...]`): hidden as that
+        type when the level hides it, matched in any case and across a line break, readable otherwise, and never
+        taken for a person."""
+        unknown = set(names) - GIVEN_TYPES
+        if unknown:
+            raise ValueError(
+                f"names can be given as {', '.join(sorted(GIVEN_TYPES))}, not {', '.join(sorted(unknown))}"
+            )
+        for kind, given in names.items():
+            given = [n.strip() for n in ([given] if isinstance(given, str) else given) if n and n.strip()]
+            if given:
+                self._hider.listed.setdefault(kind, []).extend(given)
+                self._run.keep |= {" ".join(n.lower().split()) for n in given}
+
     def _known_name(self, phrase: str) -> bool:
-        """A phrase the case has already placed: its merchant, a kept name, or a person."""
+        """A phrase the case has already placed: its merchant, a kept or given name, or a person."""
         run, low = self._run, phrase.lower()
         if low in run.keep or run._merchant_named([phrase]):
             return True

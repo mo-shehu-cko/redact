@@ -174,6 +174,10 @@ def test_score_counts_a_hidden_keep_label_as_found(tmp_path, monkeypatch):
     asked = score.score(cases, [tmp_path / "labels"], judged, hide=["provider"])["judge_asked"]
     assert asked["cases"] == 1 and asked["median"] == asked["max"] >= 1
 
+    names = {"folder 1": {"provider": ["the FCA"]}}
+    given = score.score(cases, [tmp_path / "labels"], factory, hide="all", case_names=names)
+    assert given["hidden"] == {"provider": 2}
+
 
 def test_a_checkout_persons_placeholder_is_left_alone():
     out = str(_case("all").redact("Write to tunde.adeyemi@checkout.com about Checkout.com."))
@@ -358,3 +362,40 @@ def test_a_case_asks_the_judge_about_at_most_so_many_names(monkeypatch):
     case, asked = _judged_case({})
     case.redact("Zorvane, Quillmark, Tavrosa, and Brindlecote met.")
     assert len(asked) == 2 and case._run.why["judge.capped"] >= 2
+
+
+def _named_case(hide="all", **kw):
+    class TagsPerson:
+        def spans(self, text, orgs=False):
+            return [ner.Span(m.start(), m.end(), "person", 0.99) for m in re.finditer(r"Velmora\s+Trust", text)]
+
+    case = Redactor(name_model="off", vocabulary=common_words(), hide=hide).case(
+        institutions=["Velmora Trust"], providers=["Quillpay"], regulators=["Office of Tarnby Gaming"], **kw
+    )
+    case._model = TagsPerson()
+    return case
+
+
+def test_names_a_case_gives_are_hidden_as_their_type():
+    out = _named_case().redact("Funds sit at VELMORA\nTrust, paid by quillpay, and the Office of Tarnby Gaming wrote.")
+    assert str(out) == "Funds sit at [INSTITUTION-1], paid by [PROVIDER-1], and the [REGULATOR-1] wrote."
+    assert out.report.hidden == {"institution": 1, "provider": 1, "regulator": 1}
+
+
+def test_names_a_case_gives_stay_readable_by_default_and_are_never_people():
+    text = "Funds sit at Velmora Trust, paid by Quillpay."
+    assert str(_named_case(hide=()).redact(text)) == text
+    assert str(_named_case(hide="provider").redact(text)) == "Funds sit at Velmora Trust, paid by [PROVIDER-1]."
+
+
+def test_the_judge_is_not_asked_about_names_a_case_gives():
+    asked = []
+    case = Redactor(
+        name_model="off", vocabulary=common_words(), judge=lambda p, c: asked.append(p) or ("none", 0.1), hide="all"
+    ).case(institutions=["Velmora"])
+    assert str(case.redact("Velmora pays Zorvane.")) == "[INSTITUTION-1] pays Zorvane." and asked == ["Zorvane"]
+
+
+def test_a_case_names_only_the_types_it_can_give():
+    with pytest.raises(ValueError):
+        _named_case().give_names(currency=["Zorvane Coin"])

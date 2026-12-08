@@ -66,8 +66,10 @@ By default, regulators, banks, card schemes, payment providers, currencies, Chec
 - The same name gets the same placeholder in every text of a case.
 - A date counts when it exists: a year from 1900 to 2099, a month from 1 to 12, and a day in that month, with 29 February only in a leap year. "31/02/2024" stays readable.
 - A phrase the judge keeps as one of these types is hidden as that type.
+- A case can name its own banks, providers, and regulators: `redactor.case(institutions=["Velmora Trust"], providers=[...], regulators=[...])`, or `case.give_names(institution=[...])` later. Each is hidden as its type when that type is hidden, in any case and across a line break, stays readable otherwise, and is never taken for a person.
 - `out.report.hidden` counts what was hidden, by type. Traces count `hide.<type>` too.
 - `python tools/recall/score.py ... --hide all` scores with everything hidden: a label of a hidden type counts as one to find.
+- `--case-names names.json` gives each case its names, from a file kept outside the repo: `{"Case 03": {"institution": ["..."]}}`.
 
 ## Second opinion on person names
 
