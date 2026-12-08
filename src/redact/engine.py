@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from redact.judge import KEEP_AT, KEEP_TYPES
+from redact.judge import KEEP_AT, KEEP_AT_STRONG, KEEP_TYPES
 from redact.names import NameIndex, _legal_free, variants
 
 DATA = Path(__file__).resolve().parent / "data"
@@ -1242,7 +1242,7 @@ class Run:
         # asked before a phrase joins a person by a shared word too: "Sift Science" isn't "Kemi Science"
         if key not in self.people and key.startswith("name:") and not explicit and self.judge is not None:
             verdict = self.ask_judge(names[0] if names and names[0] else key[5:])
-            if verdict and verdict[0] in KEEP_TYPES and verdict[1] >= KEEP_AT:
+            if verdict and verdict[0] in KEEP_TYPES and verdict[1] >= (KEEP_AT_STRONG if strong else KEEP_AT):
                 self.why[f"judge.keep.{verdict[0]}"] += 1
                 phrase = names[0] if names and names[0] else key[5:]
                 self.judge_kept[phrase] = verdict[0]

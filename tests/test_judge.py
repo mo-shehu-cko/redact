@@ -41,6 +41,16 @@ def test_a_person_stays_redacted_unless_the_judge_names_a_keep_type_with_confide
     assert str(out) == "The loan came from [PERSON-1]."
 
 
+@pytest.mark.parametrize(
+    ("strong", "confidence", "kept"),
+    [(False, 0.49, False), (False, 0.5, True), (True, 0.79, False), (True, 0.8, True)],
+)
+def test_a_keep_type_needs_more_confidence_when_the_name_model_was_sure(strong, confidence, kept):
+    c = case(Judge({"Zorbalek Quintavelle": ("institution", confidence)}))
+    token = c._run.person("name:zorbalek quintavelle", ["Zorbalek Quintavelle"], strong=strong)
+    assert (token is None) == kept and c._run.why["judge.keep.institution"] == int(kept)
+
+
 def test_a_phrase_joining_a_person_by_a_shared_word_is_still_put_to_the_judge():
     c = case(Judge({"Zorbalek Quintavelle": ("provider", 0.9), "Kemi Zorbalek": ("person", 0.9)}))
     c._run.person("name:kemi zorbalek", ["Kemi Zorbalek"])

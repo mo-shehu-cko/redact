@@ -2,7 +2,8 @@
 which type it is (person, merchant, regulator, institution, provider, and others) with a confidence.
 
 The engine asks it twice. Before a detected phrase becomes a new person, a keep type (regulator, institution,
-provider, currency) at `KEEP_AT` or above leaves it readable: "Goldman Sachs settles our funds". After a text is
+provider, currency) at `KEEP_AT` or above leaves it readable: "Goldman Sachs settles our funds". When the cue was
+strong (a confident name-model hit or a title), the keep type needs `KEEP_AT_STRONG`. After a text is
 redacted, a leftover name-like phrase it calls a person at `PERSON_AT` or above is redacted as one: a name no other
 rule found. A listed person is never asked about.
 
@@ -22,6 +23,8 @@ KEEP_TYPES = frozenset({"regulator", "institution", "provider", "currency"})
 # On Mo's 3,768 labelled spans no person got a keep type at any confidence, and a keep type at 0.5 or above leaves
 # 56 of the 99 keep names the engine took for people readable
 KEEP_AT = 0.5
+# a phrase the name model was sure of, or one after a title, needs more to be kept: the veto then overrules two cues
+KEEP_AT_STRONG = 0.8
 # Wrong "person" answers on those labels reached 0.64; on an invented set, a firm named after people
 # ("Moore Kingston Smith") reached 0.94. 0.8 adds names the rules missed without guessing at most of those.
 PERSON_AT = 0.8

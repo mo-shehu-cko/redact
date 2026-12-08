@@ -314,7 +314,7 @@ def main(argv=None):
         "--hide",
         nargs="+",
         default=(),
-        help="also hide these types: regulator, institution, provider, currency, checkout, or all",
+        help="also hide these types: regulator, institution, provider, currency, checkout, date, or all",
     )
     parser.add_argument("--json", action="store_true", help="print JSON only")
     args = parser.parse_args(argv)

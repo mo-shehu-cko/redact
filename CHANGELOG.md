@@ -2,6 +2,7 @@
 
 ## 8 Dec 2026
 
+- The judge's keep veto needs 0.8 (`KEEP_AT_STRONG`) when the cue for a person was strong (a name-model hit at 0.9 or above, or a title), and 0.5 (`KEEP_AT`) otherwise.
 - Dates: a redaction level `date` (in "all") hides every date that exists, in any format, as [DATE]; a date of birth stays [DOB]. A date exists when its year is 1900 to 2099, its month 1 to 12, and its day in that month (29 February only in a leap year); `parse_date` reads no other. A value after a date-of-birth cue is still [DOB] whether or not it's a date that exists, and a date of birth after a cue is now hidden wherever else the case writes it, in its other spellings too. A date in comma-separated text with no header counts as a date of birth only when it exists.
 - Size limits: a file over 100 MB, an Excel file over 50 MB, or a zip over 300 MB is skipped with its reason before it's read, on disk, uploaded, or inside a zip. A zip may unpack to 300 MB in all (was 200 MB). A zip listing more than 5,000 entries is skipped before its list is read, by the count in its last record (its ZIP64 record for a larger count). At most 500 files in a zip are opened, as before.
 - A hyphen pdfium marks at a line end joins the word across the break only when one line break follows it, both sides are lower-case letters, and the next line goes on with the paragraph. Before a blank line, a bullet, or a list number, and between other characters ("UK-" before "origin"), it stays as "-" with its line breaks, so two paragraphs never run together.

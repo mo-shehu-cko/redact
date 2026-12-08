@@ -75,7 +75,7 @@ By default, regulators, banks, card schemes, payment providers, currencies, Chec
 
 | When | What the judge says | What happens |
 |---|---|---|
-| A detected phrase is about to become a new person | Regulator, institution, provider, or currency, at 0.5 or above | It stays readable |
+| A detected phrase is about to become a new person | Regulator, institution, provider, or currency, at 0.5 or above (0.8 or above when the name model was sure or a title came before it) | It stays readable |
 | A name-like phrase is left after redaction | Person, at 0.8 or above | It's redacted as a person |
 | A person the caller listed | Not asked | Always redacted |
 
