@@ -770,14 +770,25 @@ def test_a_public_body_is_never_a_person(body):
 def test_the_public_names_are_exported():
     import redact
 
-    assert {"gambling commission", "tracfin", "mga", "visa", "checkout.com"} <= redact.PUBLIC_NAMES
-    assert not {"sec", "mas", "fos"} & redact.PUBLIC_NAMES
+    assert {"gambling commission", "tracfin", "mga", "mas", "visa", "checkout.com"} <= redact.PUBLIC_NAMES
+    assert not {"sec", "fos"} & redact.PUBLIC_NAMES
     assert "fiu" in redact.PUBLIC_ENDINGS
 
 
 @pytest.mark.parametrize(
     "name",
-    ["Pra Okafor", "Kemi Un", "Eu Okafor", "Ico Brandt", "Mga Tembo", "Dnb Lauder", "Grace Eba", "PRA OKAFOR"],
+    [
+        "Pra Okafor",
+        "Kemi Un",
+        "Eu Okafor",
+        "Ico Brandt",
+        "Mga Tembo",
+        "Dnb Lauder",
+        "Grace Eba",
+        "PRA OKAFOR",
+        "Kemi Mas",
+        "KEMI MAS",
+    ],
 )
 def test_a_body_acronym_inside_a_persons_name_is_hidden(name):
     case = Redactor(name_model="off", vocabulary=common_words()).case()
@@ -797,6 +808,27 @@ def test_a_body_acronym_in_title_case_after_a_cue_is_a_person(text):
 def test_a_body_acronym_in_capitals_stays():
     out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact("The PRA and the ICO wrote to us."))
     assert out == "The PRA and the ICO wrote to us."
+
+
+def test_mas_in_capitals_stays_even_when_the_model_tags_it():
+    case = Redactor(name_model="off", vocabulary=common_words()).case()
+    case._model = _TagsPattern(r"\bMAS\b")
+    out = str(case.redact("Reported to MAS."))
+    assert out == "Reported to MAS.", out
+
+
+@pytest.mark.parametrize(("word", "kept"), [("MAS", True), ("Mas", False), ("mas", False), ("mas.", False)])
+def test_mas_is_a_body_only_in_capitals(word, kept):
+    from redact.engine import PUBLIC_NAMES, kept_word
+
+    assert kept_word(word, PUBLIC_NAMES) is kept, word
+
+
+def test_mas_as_an_ordinary_word_stays_and_isnt_a_name_break():
+    case = Redactor(name_model="off", vocabulary=common_words()).case()
+    case._model = _TagsPattern(r"Kemi Okafor")
+    out = str(case.redact("Hay mas tiempo para Kemi Okafor."))
+    assert out == "Hay mas tiempo para [PERSON-1].", out
 
 
 @pytest.mark.parametrize(

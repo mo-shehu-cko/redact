@@ -100,8 +100,9 @@ DEFAULT_KEEP = {
 PUBLIC_BODIES = {
     # regulators, financial intelligence units, sanctions bodies, and standard setters: public bodies an analyst needs
     # to read, which the name model sometimes tags as people ("FINTRAC", "HMT", "FinCEN"). Keeping one can only leave a
-    # public body's name readable, never a person's. Acronyms that are also names or ordinary words ("MAS", "SEC",
-    # "ESMA", "IRS") are listed only by their long names. All are kept too, so they're never redacted as anything.
+    # public body's name readable, never a person's. A short acronym is kept only as written in capitals
+    # (`_ACRONYM_BODIES`), so "MAS" stays and "Kemi Mas" doesn't. "SEC", "ESMA", and "IRS" are listed only by their
+    # long names. All are kept too, so they're never redacted as anything.
     "hmt",
     "his majesty's treasury",
     "her majesty's treasury",
@@ -130,6 +131,7 @@ PUBLIC_BODIES = {
     "cssf",
     "uae fiu",
     "monetary authority of singapore",
+    "mas",
     "securities and exchange commission",
     "european banking authority",
     "goaml",
