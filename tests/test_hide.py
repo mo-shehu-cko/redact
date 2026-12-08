@@ -411,3 +411,12 @@ def test_the_judge_is_not_asked_about_names_a_case_gives():
 def test_a_case_names_only_the_types_it_can_give():
     with pytest.raises(ValueError):
         _named_case().give_names(currency=["Zorvane Coin"])
+
+
+@pytest.mark.parametrize("hide", [(), "all"])
+def test_a_given_name_that_is_the_merchant_or_a_person_stays_redacted_as_that(hide):
+    redactor = Redactor(name_model="off", vocabulary=common_words(), hide=hide)
+    case = redactor.case(merchant="Tembo Systems Ltd", institutions=["Tembo Systems"])
+    assert str(case.redact("We signed for Tembo Systems.")) == "We signed for [MERCHANT]."
+    case = redactor.case(people="Kemi Okafor", providers=["Kemi Okafor"])
+    assert str(case.redact("Kemi Okafor signed.")) == "[PERSON-1] signed."

@@ -633,7 +633,8 @@ class CaseRedactor:
     def give_names(self, **names) -> None:
         """Names the case knows by type (`institution=[...]`, `provider=[...]`, `regulator=[...]`): hidden as that
         type when the level hides it, matched in any case and across a line break, readable otherwise, and never
-        taken for a person."""
+        taken for a person. A name that is, or shares a word with, the case's merchant or one of its people is left
+        out."""
         unknown = set(names) - GIVEN_TYPES
         if unknown:
             raise ValueError(
@@ -641,14 +642,20 @@ class CaseRedactor:
             )
         for kind, given in names.items():
             given = [n.strip() for n in ([given] if isinstance(given, str) else given) if n and n.strip()]
+            # the case's merchant or one of its people stays redacted as that, never readable or a second placeholder
+            given = [n for n in given if not self._redacted_name(n)]
             if given:
                 self._hider.listed.setdefault(kind, []).extend(given)
                 self._run.keep |= {" ".join(n.lower().split()) for n in given}
 
     def _known_name(self, phrase: str) -> bool:
         """A phrase the case has already placed: its merchant, a kept or given name, or a person."""
+        return phrase.lower() in self._run.keep or self._redacted_name(phrase)
+
+    def _redacted_name(self, phrase: str) -> bool:
+        """A phrase that names the case's merchant or one of its people, or shares a word with either."""
         run, low = self._run, phrase.lower()
-        if low in run.keep or run._merchant_named([phrase]):
+        if run._merchant_named([phrase]):
             return True
         merchant = {t.lower() for t in run.merchant_terms} | {w.lower() for w in run.listed_words}
         people = {n.lower() for names in run.person_names.values() for n in names}
