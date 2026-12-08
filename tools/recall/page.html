@@ -68,6 +68,9 @@
   .weblist { margin: 0; padding: 0 0 0 18px; max-height: 240px; overflow: auto; font-size: 13px; }
   .weblist li { overflow-wrap: anywhere; margin: 2px 0; }
   .weblist .loc { display: block; color: var(--muted); }
+  .weblist li { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: start; }
+  .weblist .webtick { margin-top: 7px; width: 18px; height: 18px; }
+  .weblist .webopen { grid-column: 2; }
   .weblist .webitem { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: none;
     border: 0; padding: 4px 0; cursor: pointer; }
   .weblist .webitem:hover, .weblist .webitem:focus-visible { text-decoration: underline; }
@@ -455,9 +458,17 @@ document.getElementById("btype").addEventListener("input", () => { findMatches.t
 let webKind = "url";
 const WEB_WORDS = {url: ["web address", "web addresses", "Website or handle"],
   currency: ["currency", "currencies", "Currency or token"]};
-function webScope() {
-  return {[webKind === "currency" ? "currencies" : "urls"]: true, scope: document.getElementById("lscope").value,
+function webScope(ticked) {
+  const b = {[webKind === "currency" ? "currencies" : "urls"]: true, scope: document.getElementById("lscope").value,
     file: current, replace: document.getElementById("webreplace").checked};
+  if (ticked) b.only = [...document.querySelectorAll("#weblist input.webtick:checked")].map(x => JSON.parse(x.value));
+  return b;
+}
+// the button says how many are ticked, so unticking a wrong one shows at once
+function webCount() {
+  const go = document.getElementById("webgo"), n = document.querySelectorAll("#weblist input.webtick:checked").length;
+  go.hidden = !document.querySelectorAll("#weblist input.webtick").length;
+  go.disabled = !n; go.textContent = `Label ${n} ticked as ${WEB_WORDS[webKind][2]}`;
 }
 async function findWeb() {
   const [one, many, typeName] = WEB_WORDS[webKind];
@@ -479,14 +490,17 @@ async function findWeb() {
   list.innerHTML = "";
   for (const it of r.items.filter(it => b.replace || !it.overlapping)) {
     const li = document.createElement("li"), go = document.createElement("button"), loc = document.createElement("span");
-    const open = document.createElement("button");
+    const open = document.createElement("button"), tick = document.createElement("input");
+    tick.type = "checkbox"; tick.className = "webtick"; tick.checked = true;
+    tick.value = JSON.stringify([it.file, it.segment, it.start]);
+    tick.setAttribute("aria-label", `Label ${it.text}`); tick.addEventListener("input", webCount);
     go.type = "button"; go.className = "webitem"; go.title = "Show it in this page";
     loc.className = "loc"; loc.textContent = `${byFile[it.file] ? byFile[it.file].name : ""} · ${it.location}`;
     go.append(it.text, loc); go.addEventListener("click", () => showPlace(it));
     open.type = "button"; open.className = "webopen"; open.textContent = "Open the file";
     open.title = "Open the original file in its Mac app, to check the page";
     open.addEventListener("click", () => openOriginal(it.file));
-    li.append(go, open); list.appendChild(li);
+    li.append(tick, go, open); list.appendChild(li);
   }
   if (r.items.length < r.matches + r.overlapping) {
     const li = document.createElement("li"); li.textContent = `and ${r.matches + r.overlapping - r.items.length} more`;
@@ -496,7 +510,7 @@ async function findWeb() {
   document.getElementById("webreplacebox").hidden = !r.overlapping;
   document.getElementById("webreplacetext").textContent =
     `Also label ${r.overlapping} that overlap a label already there, replacing it`;
-  go.hidden = !total; go.textContent = `Label ${total} as ${typeName}`;
+  webCount();
 }
 // a list found for one scope or file is cleared when either changes, so nothing is labelled from an old list
 function resetWeb() {
@@ -514,7 +528,7 @@ document.getElementById("webgo").addEventListener("click", async () => {
   busy = true;
   await flush();
   try {
-    const r = await api("/api/labelall", {method: "POST", body: JSON.stringify(webScope())});
+    const r = await api("/api/labelall", {method: "POST", body: JSON.stringify(webScope(true))});
     lastBulk = r;
     document.getElementById("bulkundo").hidden = !r.added.length;
     document.getElementById("webreplace").checked = false;

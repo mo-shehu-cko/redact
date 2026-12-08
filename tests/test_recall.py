@@ -1430,6 +1430,25 @@ def test_currencies_are_found_for_review_and_labelled_as_currencies(home):
         server.shutdown()
 
 
+def test_only_the_ticked_currencies_are_labelled(home):
+    tmp, case = home
+    (case / "money.txt").write_text("1.2.5. SAR filed.\nPaid 40 EUR and 0.1 BTC.")
+    state = label.State(tmp / "cases", "Ada Reviewer")
+    i = state.names.index("case-a/money.txt")
+    server, base = _serve(state)
+    try:
+        ask = {"currencies": True, "scope": "file", "file": i}
+        found = json.loads(_call(base, state, "/api/find", json.dumps(ask).encode()))["items"]
+        assert [x["text"] for x in found] == ["EUR", "BTC"]  # a section number isn't an amount
+        only = [[x["file"], x["segment"], x["start"]] for x in found if x["text"] == "BTC"]
+        out = json.loads(_call(base, state, "/api/labelall", json.dumps({**ask, "only": only}).encode()))
+        assert [x["type"] for x in out["added"]] == ["currency"] and len(out["added"]) == 1
+        left = json.loads(_call(base, state, "/api/find", json.dumps(ask).encode()))["items"]
+        assert [x["text"] for x in left] == ["EUR"]
+    finally:
+        server.shutdown()
+
+
 def test_a_long_run_of_dots_after_a_web_address_is_quick(home):
     tmp, case = home
     (case / "dots.txt").write_text("https://a.example" + "." * 32000 + " end")

@@ -382,7 +382,8 @@ class Hider:
         if word.lower() not in _AMBIGUOUS_CURRENCY and word not in _AMBIGUOUS_CODES:
             return m.start(), m.end()
         before, after = text[max(0, m.start() - 12) : m.start()], text[m.end() : m.end() + 12]
-        if re.search(r"\d[\d,.]*[kKmM]?[ \t]*$", before) or re.match(r"[ \t]*[\d.,]*\d", after):
+        # an amount ends in a digit, so a section number ("1.2.5. SAR following") isn't one
+        if re.search(r"\d(?:[\d,.]*\d)?[kKmM]?[ \t]*$", before) or re.match(r"[ \t]*[\d.,]*\d", after):
             return m.start(), m.end()
         return None
 

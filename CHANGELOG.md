@@ -2,6 +2,8 @@
 
 ## 8 Dec 2026
 
+- Labelling page: tick boxes on found currencies and web addresses; the label button labels only the ticked ones.
+- A section number before a currency code ("1.2.5. SAR") no longer counts as an amount.
 - The judge is asked about at most 500 phrases a case (`JUDGE_MAX`); past that a new phrase stays as the rules left it, and the trace counts `judge.capped`. At a redaction level, a phrase the case already knows (its merchant, a kept name, a person) or that a hiding pattern covers ("Checkout Frames", "Malta Gaming Board") isn't asked about. Checkout is hidden before bodies, so "Checkout Frames and the Malta Gaming Board" is two names. `score.py` reports the judge's calls per case (`judge_asked`: median and most) and how many cases hit the cap.
 - At a level that hides regulators, institutions, providers, or currencies, the judge is asked about each capitalised name no rule placed (one word that isn't ordinary will do, in capitals too), and one it gives a hidden type at 0.5 or above is hidden as that type in every text of the case. Every text of a case is read for names before any is hidden, so a name at the start of a sentence ("Stripe refunded it.") is hidden whatever order the texts come in.
 - [CHECKOUT] is Checkout.com, its subdomains, CKO, and "Checkout" as a company ("Checkout Ltd") or before one of its products ("Checkout Frames"). A merchant's own "Checkout page" or "Checkout flow" stays readable. A body named with a word that has a lower-case letter before its capital is hidden whole ("the iGaming Authority of Curacao"), and a board needs a word that isn't ordinary or a country ("Curacao Gaming Control Board", never "the Advisory Board"). An Office file that unpacks to more than a zip has left says so.

@@ -579,11 +579,18 @@ def make_handler(state: State):
                     urls = data.get("urls") is True or money  # both are listed for review the same way
                     kind = "currency" if money else "url" if urls else str(data.get("type", ""))
 
+                    # "only": the places the reviewer left ticked, as [file, segment, start]; the rest aren't labelled
+                    only = data.get("only")
+                    keep = None
+                    if urls and isinstance(only, list):
+                        keep = {tuple(x) for x in only if isinstance(x, list) and len(x) == 3}
+
                     def find(ids):
-                        if money:
-                            return state.currencies(ids)
                         if urls:
-                            return state.web_addresses(ids)
+                            found = state.currencies(ids) if money else state.web_addresses(ids)
+                            if keep is not None:
+                                found = [f for f in found if (f["file"], f["segment"], f["start"]) in keep]
+                            return found
                         return state.matches(str(data.get("q", ""))[:200], ids, kind)
 
                     # the phrase comes in the body, never the address, so it isn't in browser history

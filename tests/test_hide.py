@@ -259,6 +259,7 @@ def test_names_hidden_whole_and_only_whole(text, expected):
     "text",
     [
         "We file a SAR. Each SAR is reviewed.",
+        "1.2.5. SAR following a decision to end the relationship.",
         "PHP code, CAD drawings, TRY AGAIN.",
         "A pound of coffee costs 4.",
         "Euro 2024 starts.",
