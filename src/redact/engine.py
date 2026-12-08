@@ -531,11 +531,19 @@ PHONE_RE = re.compile(r"(?<![\w.])(?<![A-Za-z]-)\(?\+?\d[\d \t().\-]{7,}\d(?!\w)
 VAT_RE = re.compile(r"\b[A-Z]{2}\d{8,12}\b")
 SORT_RE = re.compile(r"\b\d{2}-\d{2}-\d{2}\b")
 _MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?"
+# a date written as eight digits, YYYYMMDD or DDMMYYYY, with a month and day that can be; only ever read after a
+# date-of-birth cue, never on its own
+_EIGHT_DIGIT_DATE = (
+    r"(?:(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|1[0-2])(?:19|20)\d{2})"
+    r"(?!\d)"
+)
 DOB_RE = re.compile(
     r"(?i)\b(born(?:\s+on)?|dob|d\.o\.b\.?|date\s+of\s+birth|birth\s*date|geburtsdatum|date\s+de\s+naissance"
     r"|fecha\s+de\s+nacimiento)(?![a-z])[\s:.\-]*("
     r"\d{4}[/.\-]\d{1,2}[/.\-]\d{1,2}"
     r"|\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}"
+    r"|\d{1,2}[ \t]\d{1,2}[ \t]\d{4}(?!\d)"
+    rf"|{_EIGHT_DIGIT_DATE}"
     rf"|\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?{_MONTH},?\s+\d{{2,4}}"
     rf"|{_MONTH}\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+\d{{2,4}})"
 )
@@ -1099,6 +1107,7 @@ class Run:
         # needs to read where a merchant operates. Street addresses and postcodes are always redacted.
         self.places = places
         self.addresses = set()  # street addresses found by the name model (redact.ner), replaced as [ADDRESS]
+        self.dob_values = set()  # dates given as the answer to a date-of-birth label, replaced as [DOB]
         self.case_ids = {}
         self._explicit = (-1, None)
         self.private_terms = set()  # everything the read-back must not find
@@ -2009,9 +2018,18 @@ def _phone_like(s):
 
 
 DOB_HEADER_RE = re.compile(r"(?i)^\s*(?:dob|d\.o\.b\.?|date[ _]of[ _]birth|birth[ _]?date|birthday|geburtsdatum)\s*$")
+# a whole cell that is a date: the forms a spreadsheet writes its date cells in (redact.files.date_text) and the
+# forms people type. Eight digits count only here and after a cue, where the column or label says it's a date.
 _ANY_DATE_RE = re.compile(
     rf"(?i)^\s*(?:\d{{4}}[/.\-]\d{{1,2}}[/.\-]\d{{1,2}}|\d{{1,2}}[/.\-]\d{{1,2}}[/.\-]\d{{2,4}}|"
-    rf"\d{{1,2}}\s+{_MONTH}\s+\d{{4}})\s*$"
+    rf"\d{{1,2}}[ \t]\d{{1,2}}[ \t]\d{{4}}|{_EIGHT_DIGIT_DATE}|"
+    rf"\d{{1,2}}(?:st|nd|rd|th)?[\s\-]+(?:of\s+)?{_MONTH}[\s\-]+\d{{4}}|"
+    rf"{_MONTH}\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+\d{{4}})\s*$"
+)
+# a field label that asks for a date of birth, as the cell before a spreadsheet's answer reads
+DOB_LABEL_RE = re.compile(
+    r"(?i)(?:\bdob|\bd\.o\.b\.?|\bdate[ _]of[ _]birth|\bbirth[ _]?date|\bbirthday|\bgeburtsdatum"
+    r"|\bdate\s+de\s+naissance|\bfecha\s+de\s+nacimiento)[\s:.\-]*$"
 )
 
 
@@ -2106,6 +2124,8 @@ def redact_text(text, run):
     text = sub_count(SWIFT_RE, lambda m: f"{m.group(1)}{m.group(2)}[BIC]", text, run, "bic")
     text = sub_count(EIN_RE, "[EIN]", text, run, "ein")
     text = sub_count(DOB_RE, lambda m: f"{m.group(1)} [DOB]", text, run, "dob")
+    for value in sorted(run.dob_values, key=lambda v: (-len(v), v)):
+        text = sub_count(re.compile(rf"(?<![\w/.\-]){re.escape(value)}(?![\w/\-]|\.\d)"), "[DOB]", text, run, "dob")
     text = dob_columns(text, run)
     text = sub_count(SORT_RE, "[SORTCODE]", text, run, "sort_code")
     text = sub_count(VAT_RE, "[VAT]", text, run, "vat")

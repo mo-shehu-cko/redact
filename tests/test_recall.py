@@ -478,7 +478,7 @@ def _date_workbook(path):
 def test_a_number_too_large_for_a_date_is_read_as_the_number(tmp_path):
     _date_workbook(tmp_path / "form.xlsx")
     ft = common.read_file(tmp_path / "form.xlsx")
-    assert [t for _, t in ft.segments] == ["Phone", "35799726775", "#VALUE!", "Account", "4417"]
+    assert [t for _, t in ft.segments] == ["Phone", "35799726775", "2026-11-03", "#VALUE!", "Account", "4417"]
     assert ft.changed == {1}
     assert ft.earlier_sha == common.text_hash(["Phone", "#VALUE!", "#VALUE!", "Account", "4417"])
 
@@ -509,7 +509,7 @@ def test_labels_made_before_the_date_fallback_still_count(tmp_path):
             {"segment": 4, "start": 0, "end": 4, "type": "number"},
         ],
     }
-    assert common.usable_labels(earlier, ft) == [{"segment": 4, "start": 0, "end": 4, "type": "number"}]
+    assert common.usable_labels(earlier, ft) == [{"segment": 5, "start": 0, "end": 4, "type": "number"}]
     assert common.usable_labels({**earlier, "text_sha256": ft.text_sha}, ft) == earlier["labels"]
     assert common.usable_labels({**earlier, "text_sha256": "other"}, ft) is None
 

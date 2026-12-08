@@ -107,11 +107,12 @@ def test_text_reads_as_read_text_does(folder):
 def test_a_number_too_large_for_a_date_is_read_as_the_number(folder):
     doc = files.read(folder / "form.xlsx")
     texts = [s.text for s in doc.segments]
-    assert texts == ["Phone", "35799726775", "#VALUE!", "Account", "4417"]
-    assert doc.numbers_from_dates == [1]
+    assert texts == ["Phone", "35799726775", "2026-11-03", "#VALUE!", "Account", "4417"]
+    assert doc.numbers_from_dates == [1] and doc.dates_as_text == [2]
     ft = labels.read_for_labels("form.xlsx", (folder / "form.xlsx").read_bytes())
-    assert ft.changed == {1} and ft.text_sha == labels.text_hash(texts)
+    assert ft.changed == {1} and ft.dates == (2,) and ft.text_sha == labels.text_hash(texts)
     assert ft.earlier_sha == labels.text_hash(["Phone", "#VALUE!", "#VALUE!", "Account", "4417"])
+    assert ft.before_dates_sha == labels.text_hash(["Phone", "35799726775", "#VALUE!", "Account", "4417"])
 
 
 def test_the_date_fallback_prints_no_warning(folder):
@@ -167,7 +168,12 @@ def test_usable_labels_keep_earlier_labels_except_on_changed_cells(folder):
             {"segment": 4, "start": 0, "end": 4, "type": "number"},
         ],
     }
-    assert labels.usable_labels(earlier, ft) == [{"segment": 4, "start": 0, "end": 4, "type": "number"}]
+    assert labels.usable_labels(earlier, ft) == [{"segment": 5, "start": 0, "end": 4, "type": "number"}]
+    before_dates = {**earlier, "text_sha256": ft.before_dates_sha}
+    assert labels.usable_labels(before_dates, ft) == [
+        {"segment": 1, "start": 0, "end": 7, "type": "phone"},
+        {"segment": 5, "start": 0, "end": 4, "type": "number"},
+    ]
     assert labels.usable_labels({**earlier, "text_sha256": ft.text_sha}, ft) == earlier["labels"]
     assert labels.usable_labels({**earlier, "text_sha256": "other"}, ft) is None
 
@@ -959,3 +965,46 @@ def test_a_sniffed_text_file_loses_its_bom_and_control_bytes_fail_it():
 
     assert files.read_bytes("note", "\ufeffKemi Arvelo".encode()).segments[0].text == "Kemi Arvelo"
     assert files.read_bytes("del", b"abc\x7f").skipped and files.read_bytes("c1", "abc\x85".encode()).skipped
+
+
+def test_a_date_cell_is_read_in_its_own_format(tmp_path):
+    openpyxl = pytest.importorskip("openpyxl")
+    from datetime import datetime
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    formats = ["dd/mm/yyyy", "d mmmm yyyy", "yyyymmdd", "mm-dd-yyyy", "dd mm yyyy", "mmm d, yyyy"]
+    formats.append("[$-409]yyyy-mm-dd;@")
+    for row, fmt in enumerate(formats, 1):
+        ws.cell(row, 1, date(1985, 3, 14)).number_format = fmt
+    ws.cell(len(formats) + 1, 1, datetime(2026, 11, 3, 9, 30))
+    wb.save(tmp_path / "dates.xlsx")
+    doc = files.read(tmp_path / "dates.xlsx")
+    assert [s.text for s in doc.segments] == [
+        "14/03/1985",
+        "14 March 1985",
+        "19850314",
+        "03-14-1985",
+        "14 03 1985",
+        "Mar 14, 1985",
+        "1985-03-14",
+        "2026-11-03 9:30:00",
+    ]
+    assert doc.dates_as_text == list(range(8))
+
+
+def test_a_date_with_the_general_format_is_read_as_its_number(tmp_path):
+    openpyxl = pytest.importorskip("openpyxl")
+    wb = openpyxl.Workbook()
+    wb.active["A1"] = date(1985, 3, 14)
+    wb.active["A1"].number_format = "General"
+    wb.save(tmp_path / "dates.xlsx")
+    doc = files.read(tmp_path / "dates.xlsx")
+    assert [s.text for s in doc.segments] == ["31120"] and doc.dates_as_text == []
+
+
+def test_date_text_writes_quoted_text_and_times():
+    from datetime import datetime
+
+    assert files.date_text(datetime(1985, 3, 14, 17, 5), 'dd"."mm"."yyyy hh:mm AM/PM') == "14.03.1985 05:05 PM"
+    assert files.date_text(date(1985, 3, 14), "[$-809]dddd d mmm yy") == "Thursday 14 Mar 85"

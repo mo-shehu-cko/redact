@@ -972,3 +972,80 @@ def test_a_name_across_a_tab_keeps_its_cells():
     case = Redactor(name_model="off").case()
     case._model = _TagsPattern("Kemi Okafor")
     assert str(case.redact("Kemi Okafor signed.\nKemi\tOkafor")) == "[PERSON-1] signed.\n[PERSON-1]\t[PERSON-1]"
+
+
+def _birth_workbook(path):
+    openpyxl = pytest.importorskip("openpyxl")
+    from datetime import date
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    rows = [
+        ("Date of birth", date(1985, 3, 14), "dd/mm/yyyy"),
+        ("DOB:", date(1979, 11, 2), "yyyymmdd"),
+        ("Birth date", date(1990, 7, 9), "d mmmm yyyy"),
+        ("Geburtsdatum", date(1968, 1, 30), "dd mm yyyy"),
+        ("Date signed", date(2026, 11, 3), "dd/mm/yyyy"),
+    ]
+    for i, (label, value, fmt) in enumerate(rows, 1):
+        ws.cell(i, 1, label)
+        ws.cell(i, 2, value).number_format = fmt
+    wb.save(path)
+
+
+def test_a_date_cell_labelled_date_of_birth_is_hidden(tmp_path):
+    _birth_workbook(tmp_path / "form.xlsx")
+    case = Redactor(name_model="off", vocabulary=common_words()).case(people="Tunde Adeyemi")
+    out = case.document(tmp_path / "form.xlsx")
+    texts = [t for _, t in out.segments]
+    assert texts == ["Date of birth", "[DOB]", "DOB:", "[DOB]", "Birth date", "[DOB]", "Geburtsdatum", "[DOB]"] + [
+        "Date signed",
+        "03/11/2026",
+    ]
+    assert sum(r.counts.get("dob", 0) for r in out.reports) == 4
+
+
+def test_the_same_date_of_birth_is_hidden_elsewhere_in_the_case(tmp_path):
+    _birth_workbook(tmp_path / "form.xlsx")
+    case = Redactor(name_model="off", vocabulary=common_words()).case(people="Tunde Adeyemi")
+    case.document(tmp_path / "form.xlsx")
+    out = str(case.redact("Seen 14/03/1985 at the branch; ref 14/03/19850 and 1/14/03/1985."))
+    assert out == "Seen [DOB] at the branch; ref 14/03/19850 and 1/14/03/1985."
+
+
+@pytest.mark.parametrize(
+    ("text", "hidden"),
+    [
+        ("DOB 19850314", True),
+        ("Date of birth: 14031985", True),
+        ("DOB 14 03 1985", True),
+        ("Date of birth 19851314", False),
+        ("Reference 19850314", False),
+        ("Account 14031985", False),
+    ],
+)
+def test_eight_digit_dates_count_only_after_a_date_of_birth_cue(text, hidden):
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case(people="Tunde Adeyemi").redact(text))
+    assert ("[DOB]" in out) is hidden
+
+
+def test_a_date_under_a_date_of_birth_column_is_hidden(tmp_path):
+    openpyxl = pytest.importorskip("openpyxl")
+    from datetime import date
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["Name", "Date of birth (DD/MM/YYYY)", "Joined"])
+    ws.append(["Tunde Adeyemi", date(1985, 3, 14), date(2021, 6, 1)])
+    ws.append(["Grace Mensah", date(1979, 11, 2), date(2022, 1, 5)])
+    for row in (2, 3):
+        for col in (2, 3):
+            ws.cell(row, col).number_format = "dd/mm/yyyy"
+    other = wb.create_sheet("Other")
+    other["B1"] = date(1985, 3, 15)
+    other["B1"].number_format = "dd/mm/yyyy"
+    wb.save(tmp_path / "staff.xlsx")
+    case = Redactor(name_model="off", vocabulary=common_words()).case(people="Tunde Adeyemi\nGrace Mensah")
+    texts = [t for _, t in case.document(tmp_path / "staff.xlsx").segments]
+    assert texts[4] == texts[7] == "[DOB]"
+    assert texts[5] == "01/06/2021" and texts[8] == "05/01/2022" and texts[9] == "15/03/1985"

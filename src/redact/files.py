@@ -80,6 +80,7 @@ class Document:
     segments: list[Segment] = field(default_factory=list)
     skipped: str = ""  # why this file produced no text, when it didn't
     numbers_from_dates: list[int] = field(default_factory=list)  # segments read as a number, not "#VALUE!"
+    dates_as_text: list[int] = field(default_factory=list)  # date cells, written in their own format (8 Dec 2026)
     # segments from a sheet the workbook hides; they're read and redacted like any other, this only says where they are
     hidden_sheet: list[int] = field(default_factory=list)
     skipped_parts: list[tuple[str, str]] = field(default_factory=list)  # (file in a zip, why it gave no text)
@@ -256,6 +257,7 @@ def _zip(name: str, data: bytes, depth: int, budget: _ZipBudget) -> Document:
             start = len(doc.segments)
             doc.segments += [Segment(f"{path} {s.location}".strip(), s.text, s.label) for s in inner.segments]
             doc.numbers_from_dates += [start + i for i in inner.numbers_from_dates]
+            doc.dates_as_text += [start + i for i in inner.dates_as_text]
             doc.hidden_sheet += [start + i for i in inner.hidden_sheet]
             doc.skipped_parts += [(f"{path} {p}", why) for p, why in inner.skipped_parts]
             if inner.skipped:
@@ -278,9 +280,9 @@ def _hidden(path: str) -> bool:
     return not path or any(part.startswith(".") or part == "__MACOSX" for part in path.split("/"))
 
 
-def _sheet_cells(data: bytes, dates: bool) -> list[tuple[str, list[tuple[str, object, str]], bool]]:
-    """(sheet title, [(coordinate, value, data type)], whether the sheet is hidden) per row, in order. With `dates`
-    off, openpyxl leaves every date-formatted number as the number."""
+def _sheet_cells(data: bytes, dates: bool) -> list[tuple[str, list[tuple[str, object, str, str]], bool]]:
+    """(sheet title, [(coordinate, value, data type, number format of a date)], whether the sheet is hidden) per row,
+    in order. With `dates` off, openpyxl leaves every date-formatted number as the number."""
     import openpyxl
 
     wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
@@ -295,11 +297,82 @@ def _sheet_cells(data: bytes, dates: bool) -> list[tuple[str, list[tuple[str, ob
                     if cell.value is None:
                         continue
                     coord = getattr(cell, "coordinate", None) or f"R{cell.row}C{cell.column}"
-                    cells.append((coord, cell.value, getattr(cell, "data_type", "")))
+                    fmt = getattr(cell, "number_format", "") if hasattr(cell.value, "year") else ""
+                    cells.append((coord, cell.value, getattr(cell, "data_type", ""), fmt))
                 rows.append((ws.title, cells, getattr(ws, "sheet_state", "visible") != "visible"))
     finally:
         wb.close()
     return rows
+
+
+_MONTHS = ("January February March April May June July August September October November December").split()
+_DAYS = "Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split()
+# one piece of an Excel number format: a quoted or escaped literal, a run of one date or time letter, AM/PM, or any
+# other character, which is written as it is
+_FORMAT_PART_RE = re.compile(r'"[^"]*"|\\.|(?i:am/pm|a/p)|([ymdhs])\1*', re.I)
+
+
+def date_text(value, fmt: str) -> str:
+    """A date cell as Excel shows it, from its number format ("dd/mm/yyyy" gives "14/03/1985"). A format with no
+    date parts ("General", "@"), or one Excel's codes don't cover, gives the ISO form ("1985-03-14", with the time
+    when it isn't midnight)."""
+    fmt = re.sub(r"\[[^\]]*\]", "", (fmt or "").split(";")[0])  # a colour, locale or elapsed-time code
+    hour = getattr(value, "hour", 0)
+    if not re.search(r"(?i)[ymd]", re.sub(r'"[^"]*"|\\.', "", fmt)):
+        iso = value.date().isoformat() if hasattr(value, "date") else value.isoformat()
+        return iso if not (hour or getattr(value, "minute", 0) or getattr(value, "second", 0)) else value.isoformat(" ")
+    parts = list(_FORMAT_PART_RE.finditer(fmt))
+    twelve = any(m.group(0).lower() in ("am/pm", "a/p") for m in parts)
+    out, pos, last = [], 0, ""
+    for k, m in enumerate(parts):
+        out.append(fmt[pos : m.start()])
+        pos = m.end()
+        tok, low = m.group(0), m.group(0).lower()
+        if tok.startswith('"'):
+            out.append(tok[1:-1])
+        elif tok.startswith("\\"):
+            out.append(tok[1:])
+        elif low in ("am/pm", "a/p"):
+            pm = hour >= 12
+            text = ("PM" if pm else "AM") if low == "am/pm" else ("P" if pm else "A")
+            out.append(text if tok[0].isupper() else text.lower())
+        else:
+            ch, n = low[0], len(low)
+            # "m" after an hour or before a second is minutes, as in Excel
+            after = next((p.group(0).lower()[0] for p in parts[k + 1 :] if p.group(0).lower()[0] in "ymdhs"), "")
+            if ch == "m" and (last == "h" or after == "s"):
+                out.append(f"{getattr(value, 'minute', 0):0{min(n, 2)}d}")
+            elif ch == "y":
+                out.append(f"{value.year % 100:02d}" if n <= 2 else f"{value.year:04d}")
+            elif ch == "m":
+                out.append(
+                    str(value.month)
+                    if n == 1
+                    else f"{value.month:02d}"
+                    if n == 2
+                    else _MONTHS[value.month - 1][:3]
+                    if n == 3
+                    else _MONTHS[value.month - 1]
+                )
+            elif ch == "d":
+                out.append(
+                    str(value.day)
+                    if n == 1
+                    else f"{value.day:02d}"
+                    if n == 2
+                    else _DAYS[value.weekday()][:3]
+                    if n == 3
+                    else _DAYS[value.weekday()]
+                )
+            elif ch == "h":
+                h = hour % 12 or 12 if twelve else hour
+                out.append(str(h) if n == 1 else f"{h:02d}")
+            elif ch == "s":
+                sec = getattr(value, "second", 0)
+                out.append(str(sec) if n == 1 else f"{sec:02d}")
+            last = ch
+    out.append(fmt[pos:])
+    return "".join(out).strip()
 
 
 def _sheet(name: str, data: bytes) -> Document:
@@ -308,18 +381,20 @@ def _sheet(name: str, data: bytes) -> Document:
     # phone or account number, so it's read again without dates and kept as the number. A cell that holds the error
     # itself stays "#VALUE!".
     raw = {}
-    if any(v == "#VALUE!" and t == "e" for _, cells, _ in rows for _, v, t in cells):
-        raw = {(title, c): v for title, cells, _ in _sheet_cells(data, dates=False) for c, v, _ in cells}
+    if any(v == "#VALUE!" and t == "e" for _, cells, _ in rows for _, v, t, _ in cells):
+        raw = {(title, c): v for title, cells, _ in _sheet_cells(data, dates=False) for c, v, _, _ in cells}
     doc = Document(name, "spreadsheet")
     for title, cells, hidden in rows:
         before: list[str] = []
-        for coord, v, t in cells:
+        for coord, v, t, fmt in cells:
             if v == "#VALUE!" and t == "e" and isinstance(raw.get((title, coord)), (int, float)):
                 v = raw[(title, coord)]
                 doc.numbers_from_dates.append(len(doc.segments))
             if hasattr(v, "year"):
-                continue
-            text = str(int(v)) if isinstance(v, float) and v.is_integer() else str(v)
+                text = date_text(v, fmt)
+                doc.dates_as_text.append(len(doc.segments))
+            else:
+                text = str(int(v)) if isinstance(v, float) and v.is_integer() else str(v)
             if not text.strip():
                 continue
             if hidden:

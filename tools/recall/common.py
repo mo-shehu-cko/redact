@@ -214,7 +214,7 @@ def label_path(reviewer: str, file_sha: str) -> Path:
 
 def on_old_pdf_reading(record: dict, ft: FileText, path: Path) -> bool:
     """Whether the record was made on the old pypdf reading of the PDF at `path` (see `redact.labels`)."""
-    if not record.get("text_sha256") or record["text_sha256"] in (ft.text_sha, ft.earlier_sha):
+    if not record.get("text_sha256") or record["text_sha256"] in _labels.known_text_hashes(ft):
         return False  # decided without reading the file again
     return _labels.on_old_pdf_reading(record, ft, path.name, path.read_bytes(), reader=reader())
 

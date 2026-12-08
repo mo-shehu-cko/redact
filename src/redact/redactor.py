@@ -25,10 +25,12 @@ from pathlib import Path
 from redact import tracing
 from redact.engine import (
     _ACRONYM_BODIES,
+    _ANY_DATE_RE,
     CITIES,
     CITY_EXONYMS,
     COMPANY_ENDINGS,
     COUNTRIES,
+    DOB_LABEL_RE,
     GENERIC_COMPANY_WORDS,
     JOB_TITLE_RE,
     LEGAL_ONLY,
@@ -358,6 +360,10 @@ class Redactor:
         )
 
 
+# a spreadsheet cell's location, "'Sheet'!B3": the sheet, then the column letters
+_CELL_RE = re.compile(r"('[^']*'!)([A-Z]{1,3})\d+$")
+
+
 class CaseRedactor:
     """One case's token map. Get one from `Redactor.case()`; building one directly is for tests."""
 
@@ -654,6 +660,13 @@ class CaseRedactor:
                 finally:
                     self._run.rule = "pattern"
 
+    def dob_field(self, label: str, value: str) -> None:
+        """A date given as the answer to a date-of-birth label (a spreadsheet's "Date of birth" cell, then the date
+        cell) is a date of birth wherever it's written in the case."""
+        value = value.strip()
+        if label and DOB_LABEL_RE.search(label[-160:]) and _ANY_DATE_RE.match(value):
+            self._run.dob_values.add(value)
+
     def document(self, path: Path) -> RedactedDocument:
         """Any file, read by `redact.files` and redacted segment by segment, with this case's token map.
         Raises `RedactionRefused` if any segment fails; a file with no text comes back with `skipped` set."""
@@ -695,8 +708,18 @@ class CaseRedactor:
         return result
 
     def _document(self, doc) -> RedactedDocument:
+        dob_columns: set[tuple[str, str]] = set()  # (sheet, column) under a date-of-birth header
         for seg in doc.segments:
             self.name_field(seg.label, seg.text)
+            self.dob_field(seg.label, seg.text)
+            cell = _CELL_RE.search(seg.location)
+            if cell is None:
+                continue
+            column = (seg.location[: cell.start()] + cell.group(1), cell.group(2))
+            if len(seg.text) <= 60 and DOB_LABEL_RE.search(re.sub(r"\s*\([^)]*\)\s*$", "", seg.text)):
+                dob_columns.add(column)
+            elif column in dob_columns and _ANY_DATE_RE.match(seg.text):
+                self._run.dob_values.add(seg.text.strip())
         self.prepare([doc.name, *(t for seg in doc.segments for t in (seg.location, seg.text))])
         name = str(self.redact(doc.name, source=f"{doc.name} name")) if doc.name else ""
         segments, reports = [], []
