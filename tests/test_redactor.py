@@ -1363,3 +1363,39 @@ def test_a_brand_with_a_plain_ending_is_a_word_but_one_that_only_drops_ly_is_a_b
     assert domain_brand("mail.wrenly.co.uk") == "wrenly" and domain_brand("wrenly.ee") == "wrenly"
     assert plain_word("screened") and plain_word("payments") and not plain_word("wrenly")
     assert usable_brand("wrenly") and not usable_brand("gmail") and not usable_brand("pay")
+
+
+@pytest.mark.parametrize(
+    "text, providers",
+    [
+        ("Visa Zed Quillfeather paid.", ()),
+        ("Stripe Ama Owusu refunded it.", ()),
+        ("Okta Zed Quillfeather approves.", ("Okta",)),
+        ("Salesforce Zed Quillfeather owns it.", ("Salesforce",)),
+        ("Visa Ifeoma Adeyemi-Clarke paid.", ()),
+        ("Ifeoma Adeyemi-Clarke paid, and Ifeoma Adeyemi-Clarke left.", ()),
+    ],
+)
+def test_a_name_after_a_kept_word_is_still_a_name(text, providers):
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case(providers=providers).redact(text))
+    for part in ("Quillfeather", "Owusu", "Adeyemi", "Clarke", "Ifeoma", "Zed", "Ama"):
+        assert part not in out, out
+    assert "[PERSON-1]" in out and "[PERSON-2]" not in out, out
+
+
+def test_a_name_the_model_tags_with_a_kept_word_in_front_is_split_from_it():
+    for text, phrase in (
+        ("Paid via Stripe Owusu today.", "Stripe Owusu"),
+        ("Paid via Visa Ifeoma Adeyemi-Clarke today.", "Visa Ifeoma Adeyemi-Clarke"),
+    ):
+        case = Redactor(name_model="off", vocabulary=common_words()).case()
+        case._model = _TagsAllOrgs(phrase)
+        out = str(case.redact(text))
+        assert out.startswith("Paid via ") and out.endswith(" [PERSON-1] today."), out
+
+
+def test_a_kept_company_with_its_product_or_a_kind_word_stays_readable():
+    text = "We pay out with Visa Direct and Stripe Radar, and Bank Negara Malaysia supervises it."
+    case = Redactor(name_model="off", vocabulary=common_words()).case(providers=["Okta"])
+    out = str(case.redact(text + " Okta Verify signs in."))
+    assert "Visa Direct" in out and "Stripe Radar" in out and "Okta Verify" in out and "[PERSON" not in out, out

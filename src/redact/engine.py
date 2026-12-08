@@ -1913,6 +1913,20 @@ _ROLE_WORDS = {
 }
 
 
+def kept_lead(value, keep=()):
+    """The words a phrase starts with that are kept as they are ("Visa", "Stripe", a given provider), split from the
+    rest: ("Visa", "Zed Quillfeather") for "Visa Zed Quillfeather", ("", phrase) when none lead."""
+    words = value.split()
+    k = 0
+    while k < len(words) - 1:
+        w = words[k].lower().strip(".,'’")
+        # a body's acronym is part of the name ("PRA Okafor")
+        if w in _ACRONYM_BODIES or w not in keep:
+            break
+        k += 1
+    return " ".join(words[:k]), " ".join(words[k:])
+
+
 def not_person(value, keep=()):
     """True for a phrase that names a team, a place or a kept company: "Payments Team", "Compliance",
     "United Kingdom", "Lagos State", "Amazon Web Services", "Visa Direct"."""
@@ -2528,8 +2542,11 @@ def residual_candidates(text, run):
     found = Counter()
     clean = TOKEN_RE.sub(" ", text)
     for m in TITLE_SEQ_RE.finditer(clean):
-        phrase = m.group(0)
+        # a kept word in front ("Visa Zed Quillfeather") is split off, and the rest is checked alone
+        phrase = kept_lead(m.group(0), run.keep)[1]
         words = [w.lower() for w in phrase.split()]
+        if len(words) < len(m.group(0).split()) and len(words) < 2:
+            continue
         if phrase.lower() in CITIES or phrase.lower() in COUNTRIES:
             continue  # a place, left readable on purpose (Run.places)
         if phrase.lower() in run.keep or any(w in COMMON_TITLE_WORDS or w in SUSPECT_IGNORE for w in words):

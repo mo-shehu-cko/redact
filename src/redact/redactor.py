@@ -45,6 +45,7 @@ from redact.engine import (
     Run,
     ascii_fold,
     common_words,
+    kept_lead,
     kept_word,
     name_words,
     names_from_lines,
@@ -225,6 +226,10 @@ def _names_tagged_as_orgs(spans, text, keep, vocabulary):
             people.append(p)
     out = [s for s in spans if s.kind not in ("person", "org")]
     for o in sorted((s for s in spans if s.kind == "org"), key=lambda s: s.start):
+        # a kept word in front ("Visa Ifeoma Adeyemi-Clarke") is split off, and the rest is judged as a name alone
+        lead = kept_lead(text[o.start : o.end], keep)[0]
+        if lead and len(text[o.start : o.end].split()) >= 2:
+            o = replace(o, start=text.index(lead, o.start) + len(lead) + 1)
         words = text[o.start : o.end].split()
         # every word could be part of a name, a particle allowed between two that are ("de" in "Maria de Souza"); a
         # particle also lets an ordinary word in ("Ana dos Santos")
@@ -237,7 +242,8 @@ def _names_tagged_as_orgs(spans, text, keep, vocabulary):
         before = next((p for p in people if 0 <= o.start - p.end <= 2 and not text[p.end : o.start].strip(" \t")), None)
         if before is not None and len(words) <= 2:
             people[people.index(before)] = replace(before, end=o.end, score=min(before.score, o.score))
-        elif 2 <= len(words) <= 4 and not _COMPANY_AFTER_RE.match(text, o.end):
+        # one word is a name only with a kept word split off before it ("Stripe Owusu"), never alone ("Kessit")
+        elif (len(words) >= 2 or lead) and len(words) <= 4 and not _COMPANY_AFTER_RE.match(text, o.end):
             people.append(replace(o, kind="person"))
     return out + people
 
@@ -471,6 +477,9 @@ class CaseRedactor:
                     for i, w in enumerate(words)
                 ]
                 if len(words) >= 2 and not all(ok):
+                    # a double-barrelled surname goes with the name ("Ifeoma Adeyemi-Clarke")
+                    barrel = re.search(rf"(?<![^\W\d_]){re.escape(phrase)}(?:-[A-Z][a-z]{{2,}})+(?![^\W\d_])", text)
+                    phrase = barrel.group(0) if barrel else phrase
                     if run.person("name:" + phrase.lower(), [phrase]):
                         run.weak_names.add(phrase)
 
