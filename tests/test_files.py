@@ -1313,7 +1313,7 @@ def test_an_office_file_draws_on_the_budget_of_the_zip_it_is_in(monkeypatch):
     monkeypatch.setattr(files, "ZIP_MAX_TOTAL_BYTES", 6_000)
     doc = files.read_bytes("pack.zip", _zip_bytes([("a.docx", big, False), ("b.docx", big, False)]))
     assert [s.text for s in doc.segments] == ["a" * 5_000]
-    assert [p for p, _ in doc.skipped_parts] == ["b.docx"]
+    assert doc.skipped_parts == [("b.docx", "too large to read: unpacks to more than the zip it's in has left")]
 
 
 def test_a_zip_whose_last_record_undercounts_its_entries_is_not_opened(monkeypatch):

@@ -59,7 +59,7 @@ By default, regulators, banks, card schemes, payment providers, currencies, Chec
 | `institution` | Card schemes, payment networks, and banks: "Visa", "SWIFT", "Barclays Bank plc", "Bank of Ireland", "Bank Negara Malaysia" | `[INSTITUTION-1]` |
 | `provider` | Payments, fraud, and screening companies: "Stripe", "Sumsub", "onfido.com" | `[PROVIDER-1]` |
 | `currency` | Currency codes in capitals, currency names, and major cryptocurrencies: "EUR", "pound sterling", "BTC" | `[CURRENCY-1]` |
-| `checkout` | Checkout.com | `[CHECKOUT]` |
+| `checkout` | Checkout.com, its subdomains, CKO, and "Checkout" as a company or before one of its products ("Checkout Frames"). A merchant's own "Checkout page" stays. | `[CHECKOUT]` |
 | `date` | Every date that exists, in any format: "2024-03-14", "14/03/24", "14 March 2024", "March 14th, 2024". A date of birth stays `[DOB]`. | `[DATE]` |
 
 - Standards and laws ("PCI DSS", "KYC", "AML", "Bank Secrecy Act"), countries, and currency symbols stay readable at every level.
@@ -77,6 +77,7 @@ By default, regulators, banks, card schemes, payment providers, currencies, Chec
 |---|---|---|
 | A detected phrase is about to become a new person | Regulator, institution, provider, or currency, at 0.5 or above (0.8 or above when the name model was sure or a title came before it) | It stays readable |
 | A name-like phrase is left after redaction | Person, at 0.8 or above | It's redacted as a person |
+| A capitalised name no rule placed, at a level that hides keep types | A type being hidden, at 0.5 or above | It's hidden as that type in every text of the case |
 | A person the caller listed | Not asked | Always redacted |
 
 Anything else leaves the rules' decision as it was. A judge that fails is switched off for the case, and the trace counts `judge.failed`. Traces also count `judge.asked` and `judge.keep.<type>`, and a person the judge added has the rule `judge`.

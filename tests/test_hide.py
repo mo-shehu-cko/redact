@@ -170,8 +170,21 @@ def test_score_counts_a_hidden_keep_label_as_found(tmp_path, monkeypatch):
 
 
 def test_a_checkout_persons_placeholder_is_left_alone():
-    out = str(_case("all").redact("Write to tunde.adeyemi@checkout.com about Checkout."))
+    out = str(_case("all").redact("Write to tunde.adeyemi@checkout.com about Checkout.com."))
     assert out == "Write to [CHECKOUT-1] about [CHECKOUT]."
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Checkout.com, api.checkout.com, and CKO.", "[CHECKOUT], [CHECKOUT], and [CHECKOUT]."),
+        ("Checkout Ltd signed. We use Checkout Frames.", "[CHECKOUT] signed. We use [CHECKOUT]."),
+        ("Our Checkout flow and the Checkout page.", "Our Checkout flow and the Checkout page."),
+        ("CHECKOUT FLOW REVIEW", "CHECKOUT FLOW REVIEW"),
+    ],
+)
+def test_checkout_is_hidden_as_the_company_never_as_a_merchants_own_word(text, expected):
+    assert str(_case("checkout").redact(text)) == expected
 
 
 def test_a_short_acronym_body_written_as_a_name_stays():
@@ -226,7 +239,8 @@ def test_dates_are_left_alone_by_default_and_counted_when_hidden():
         ("Paid SAR 500 and 20 CAD.", "Paid [CURRENCY-1] 500 and 20 [CURRENCY-2]."),
         ("The Gambling Commission wrote.", "The [REGULATOR-1] wrote."),
         ("See api.checkout.com.", "See [CHECKOUT]."),
-        ("Kent Council and the iGaming Authority.", "[REGULATOR-1] and the iGaming Authority."),
+        ("Kent Council and the iGaming Authority of Curacao.", "[REGULATOR-1] and the [REGULATOR-2]."),
+        ("Curacao Gaming Control Board wrote.", "[REGULATOR-1] wrote."),
         ("Kent Council and Lancashire Council.", "[REGULATOR-1] and [REGULATOR-2]."),
         ("Starling Bank Limited pays.", "[INSTITUTION-1] pays."),
     ],
@@ -244,6 +258,7 @@ def test_names_hidden_whole_and_only_whole(text, expected):
         "Euro 2024 starts.",
         "Sales Commission and Travel Agency fees.",
         "Student Council and Parent Council.",
+        "The Advisory Board met.",
         "UK Bank Holiday. Business Bank Account Details. Please Contact Your Bank.",
         "Food Bank, Blood Bank, and the West Bank.",
         "Bank Holiday Monday.",
@@ -254,8 +269,9 @@ def test_ordinary_phrases_shaped_like_names_stay_readable_with_all(text):
     assert str(_case("all").redact(text)) == text
 
 
-def test_a_name_that_starts_inside_a_word_is_not_hidden():
-    assert str(_case("all").redact("The eCommerce Authority.")) == "The eCommerce Authority."
+def test_a_name_that_starts_inside_a_word_is_hidden_whole():
+    assert str(_case("all").redact("The eCommerce Authority.")) == "The [REGULATOR-1]."
+    assert str(_case("all").redact("The xyCommerce Authority.")) == "The xyCommerce Authority."
 
 
 @pytest.mark.parametrize(
@@ -270,3 +286,44 @@ def test_a_name_that_starts_inside_a_word_is_not_hidden():
 )
 def test_date_finds_timestamps_and_ranges(text, expected):
     assert str(_case("date").redact(text)) == expected
+
+
+def _judged_case(answers, hide="all"):
+    asked = []
+
+    def judge(phrase, context):
+        asked.append(phrase)
+        return answers.get(phrase, ("none", 0.3))
+
+    return Redactor(name_model="off", vocabulary=common_words(), judge=judge, hide=hide).case(), asked
+
+
+def test_at_a_hiding_level_the_judge_names_leftover_keep_types():
+    case, asked = _judged_case(
+        {"Zorvane": ("institution", 0.6), "Kessit Pay": ("provider", 0.5), "Quillo": ("merchant", 0.9)}
+    )
+    out = str(case.redact("Zorvane settles, ZORVANE pays; Kessit Pay and Quillo agree."))
+    assert out == "[INSTITUTION-1] settles, [INSTITUTION-1] pays; [PROVIDER-1] and Quillo agree."
+    assert case._run.why["judge.hide.institution"] == 2 and asked.count("Zorvane") == 1 and "ZORVANE" not in asked
+
+
+@pytest.mark.parametrize(("hide", "confidence"), [((), 0.9), ("provider", 0.9), ("all", 0.49)])
+def test_the_judge_hides_only_a_type_being_hidden_and_with_confidence(hide, confidence):
+    case, asked = _judged_case({"Zorvane": ("institution", confidence)}, hide=hide)
+    assert str(case.redact("Funds sit with Zorvane.")) == "Funds sit with Zorvane."
+    assert case._run.why["judge.hide.institution"] == 0 and "Funds" not in asked
+
+
+def test_a_name_found_in_any_text_of_the_case_is_hidden_in_all_of_them():
+    case, _ = _judged_case({"Zorvane": ("institution", 0.6)})
+    case.prepare(["Paid by Stripe.", "Funds sit with Zorvane."])
+    assert (
+        str(case.redact("Stripe refunded it. Zorvane agreed.")) == "[PROVIDER-1] refunded it. [INSTITUTION-1] agreed."
+    )
+
+
+def test_a_name_later_in_the_same_text_counts_at_the_start_of_a_sentence():
+    assert (
+        str(_case("all").redact("Stripe refunded it. Paid by Stripe."))
+        == "[PROVIDER-1] refunded it. Paid by [PROVIDER-1]."
+    )

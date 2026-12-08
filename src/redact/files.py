@@ -194,9 +194,10 @@ def _office_too_large(data: bytes, budget: _ZipBudget) -> str:
             unpacked = sum(i.file_size for i in z.infolist())
     except Exception:
         return ""
-    limit = min(OFFICE_MAX_UNPACKED_BYTES, budget.bytes + len(data))
-    if unpacked > limit:
-        return f"too large to read: unpacks to over {_mb(limit)} MB"
+    if unpacked > OFFICE_MAX_UNPACKED_BYTES:
+        return f"too large to read: unpacks to over {_mb(OFFICE_MAX_UNPACKED_BYTES)} MB"
+    if unpacked > budget.bytes + len(data):
+        return "too large to read: unpacks to more than the zip it's in has left"
     budget.bytes -= max(0, unpacked - len(data))  # a zip it's in counted the packed bytes already
     return ""
 

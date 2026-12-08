@@ -44,6 +44,7 @@ from redact.engine import (
     Result,
     Run,
     ascii_fold,
+    common_words,
     kept_word,
     name_words,
     names_from_lines,
@@ -56,7 +57,7 @@ from redact.engine import (
 )
 from redact.engine import known_word as engine_known
 from redact.hide import Hider, hide_types
-from redact.judge import PERSON_AT, make_judge
+from redact.judge import KEEP_AT, KEEP_TYPES, PERSON_AT, make_judge
 
 
 def _name_like(word: str, keep, vocabulary, ordinary_ok: bool = False) -> bool:
@@ -597,6 +598,30 @@ class CaseRedactor:
                     run.rule = "pattern"
         return redact_text(text, run) if added else output
 
+    def _judge_kept_names(self, text: str) -> None:
+        """At a level that hides a keep type, a leftover name-like phrase the judge gives that type at `KEEP_AT` or
+        above is hidden as it ("Zorvane" as [INSTITUTION-1]), here and in every other text of the case."""
+        run = self._run
+        kinds = KEEP_TYPES & self.hide
+        if run.judge is None or not kinds:
+            return
+        for phrase in _hide_candidates(text, self.vocabulary or common_words()):
+            if phrase in run.judge_kept:
+                continue
+            verdict = run.ask_judge(phrase)
+            if verdict and verdict[0] in kinds and verdict[1] >= KEEP_AT:
+                run.judge_kept[phrase] = verdict[0]
+                run.why[f"judge.hide.{verdict[0]}"] += 1
+
+    def _gather(self, text: str) -> None:
+        """At a hiding level, the names a text holds, recorded before any text is hidden, so a name hidden in one text
+        is hidden in every other ("Stripe refunded it." at the start of a sentence), whatever their order."""
+        if not self.hide:
+            return
+        self._run.context = text
+        self._judge_kept_names(text)
+        self._hider.hide(text, self.hide, Counter())
+
     def prepare(self, texts) -> None:
         """Read every text of a case before any is redacted, so a name spotted in one document (an MLRO field) is
         also replaced where another document mentions it first and less clearly ("ask kemi to resend")."""
@@ -605,6 +630,7 @@ class CaseRedactor:
                 t = normalise(t)
                 self._detect(t)
                 self._run.harvest(t)
+                self._gather(t)
 
     def redact(self, text: str, *, source: str = "") -> Redacted:
         """`text` with every personal and merchant detail replaced by a placeholder. Raises `RedactionRefused` when
@@ -638,6 +664,7 @@ class CaseRedactor:
         text = normalise(text)
         self._detect(text)
         run.harvest(text)
+        self._gather(text)
         output = self._judge_leftovers(text, redact_text(text, run))
         output, hidden = self._hider.hide(output, self.hide, run.why)
         problems = read_back(output, run)
@@ -658,6 +685,7 @@ class CaseRedactor:
         self._detect(text)
         run.harvest(text)
         start = len(run.trace)
+        self._gather(text)
         output = self._judge_leftovers(text, redact_text(text, run))
         output, hidden = self._hider.hide(output, self.hide, run.why)
         candidates = residual_candidates(output, run)
@@ -792,6 +820,27 @@ class CaseRedactor:
 
 
 Redactor.case_class = CaseRedactor
+
+
+_CAP_RUN_RE = re.compile(r"(?<![\w\-.@])[A-Z][\w&'’\-]*(?:[ \t]+[A-Z][\w&'’\-]*){0,3}(?![\w\-@])")
+_LEADING_RE = re.compile(
+    r"^(?:(?:The|This|That|These|Our|Your|Their|A|An|Each|Every|Any|Its|Dear|Hi|Mr|Mrs|Ms|Dr)\b[ \t]*)+"
+)
+
+
+def _hide_candidates(text: str, vocabulary) -> list[str]:
+    """Phrases a hiding level may ask the judge about: a run of up to four capitalised words with at least one that
+    isn't an ordinary word ("Kessit Pay", "ZORVANE"), never a place or a placeholder, each once."""
+    out: dict[str, None] = {}
+    for m in _CAP_RUN_RE.finditer(TOKEN_RE.sub(" ", text)):
+        phrase = _LEADING_RE.sub("", m.group(0)).strip()
+        words = phrase.split()
+        if not words or phrase.lower() in COUNTRIES or phrase.lower() in CITIES:
+            continue
+        if all(known_word(w, vocabulary) for w in words) or (len(words) == 1 and len(phrase) < 3):
+            continue
+        out.setdefault(phrase, None)
+    return list(out)
 
 
 def _file_stamp(path: Path):

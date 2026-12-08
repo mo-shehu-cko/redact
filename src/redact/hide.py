@@ -10,7 +10,8 @@
   [PROVIDER-n].
 - "currency": currency codes in capitals ("EUR"), currency names ("pound sterling"), and major cryptocurrencies
   ("Bitcoin", "USDT"), as [CURRENCY-n]. Symbols (€, $, £) stay.
-- "checkout": Checkout.com itself, as [CHECKOUT].
+- "checkout": Checkout.com itself, as [CHECKOUT]: its domain, CKO, and "Checkout" as a company or before one of its
+  products. A merchant's own "Checkout page" stays.
 - "date": every date that exists, in any format ("2024-03-14", "14/03/24", "14 March 2024", "March 14th, 2024",
   "20240314"), as [DATE]. A date of birth stays [DOB].
 
@@ -102,8 +103,10 @@ _PROVIDER_DOMAINS = sorted(VENDOR_DOMAINS - _SCHEME_DOMAINS, key=lambda d: (-len
 
 _CAP = r"[A-Z][\w'’&\-]*"
 # a capitalised word that isn't one of the words a name ends on, so "Student Council and Parent Council" is two names
-_ENDS = r"Authority|Authorities|Commission|Regulator|Ministry|Agency|Council|Treasury|FIU|Ombudsman|Supervisor"
-_LEAD_CAP = rf"(?!(?:{_ENDS})\b){_CAP}"
+_ENDS = r"Authority|Authorities|Commission|Regulator|Ministry|Agency|Council|Board|Treasury|FIU|Ombudsman|Supervisor"
+# a name word, capitalised or with one lower-case letter before its capital ("iGaming", "eCommerce")
+_WORD_CAP = r"(?:[a-z](?=[A-Z]))?[A-Z][\w'’&\-]*"
+_LEAD_CAP = rf"(?!(?:{_ENDS})\b){_WORD_CAP}"
 # a capitalised word before a legal form, never its first letter: "Banco do Brasil S.A."
 _NAME_CAP = r"[A-Z][\w'’&\-]*+(?!\.[A-Za-z])"
 _REGULATOR_LIST_RE = re.compile(r"(?i)(?<![\w.\-])(?:" + "|".join(re.escape(b) for b in _REGULATORS) + r")(?![\w\-])")
@@ -111,6 +114,7 @@ _REGULATOR_LIST_RE = re.compile(r"(?i)(?<![\w.\-])(?:" + "|".join(re.escape(b) f
 _ENDINGS = _ENDS
 _REGULATOR_NAME_RE = re.compile(
     rf"(?<![\w\-])(?:{_LEAD_CAP}[ \t]+(?:(?:of|for|and|on|de|des|du|di)[ \t]+(?:the[ \t]+)?)?){{1,5}}(?:{_ENDINGS})\b"
+    rf"(?:[ \t]+of[ \t]+(?:the[ \t]+)?{_CAP}(?:[ \t]+{_CAP})?)?"
     rf"|\b(?:Ministry|Department)[ \t]+(?:of|for)[ \t]+(?:the[ \t]+)?{_CAP}(?:[ \t]+(?:and[ \t]+)?{_CAP}){{0,3}}"
     rf"|\bCentral[ \t]+Bank[ \t]+of[ \t]+(?:the[ \t]+)?{_CAP}(?:[ \t]+{_CAP}){{0,2}}"
     rf"|\b{_CAP}[ \t]+Central[ \t]+Bank\b"
@@ -134,8 +138,13 @@ _PROVIDER_RE = re.compile(
     + r")(?![\w\-]|\.[a-z])"
 )
 _SCHEME_DOMAIN_RE = re.compile(r"(?i)(?<![\w.\-@])(?:visa\.com|mastercard\.com)(?![\w\-])")
+# Checkout.com itself: its domain and subdomains, CKO, and "Checkout" as a company ("Checkout Ltd") or before one of
+# its products ("Checkout Frames"). A merchant's own "Checkout page" or "Checkout flow" stays readable.
+_CHECKOUT_PRODUCTS = r"Frames|Hub|Intelligent[ \t]+Acceptance|Hosted[ \t]+Payments[ \t]+Page"
 _CHECKOUT_RE = re.compile(
-    r"(?<![\w.\-@])(?:(?:[a-z0-9\-]+\.)*(?:Checkout\.com|checkout\.com|CHECKOUT\.COM)|Checkout|CHECKOUT|CKO)(?![\w\-])"
+    r"(?<![\w.\-@])(?:(?:[a-z0-9\-]+\.)*(?:Checkout\.com|checkout\.com|CHECKOUT\.COM)"
+    rf"|(?:Checkout|CHECKOUT)[ \t]+(?:Ltd\.?|LTD\.?|Limited|SAS|Group|(?:{_CHECKOUT_PRODUCTS})\b)"
+    r"|CKO)(?![\w\-])"
 )
 
 _CODES = (
@@ -317,7 +326,7 @@ class Hider:
             # an ending with a meaning in trade too counts with a word that isn't an ordinary one, often a place:
             # "Kent Council", never "Sales Commission" or "Travel Agency"
             name = [w for w in words if w not in _ENDS_SET and w not in ("of", "for", "and", "the")]
-            if all(_ordinary_word(w) for w in name):
+            if all(_ordinary_word(w) and w.lower() not in COUNTRIES for w in name):
                 return None
         return start, m.end()
 
@@ -382,7 +391,7 @@ _AMBIGUOUS_CURRENCY = frozenset({"pound", "pounds", "sterling", "yen", "franc", 
 # codes that are also words or acronyms in the cases: a suspicious activity report, a language, a drawing, "TRY AGAIN"
 _AMBIGUOUS_CODES = frozenset({"SAR", "PHP", "CAD", "TRY"})
 _ENDS_SET = frozenset(_ENDS.split("|"))
-_TRADE_ENDINGS = frozenset({"Commission", "Agency", "Council"})
+_TRADE_ENDINGS = frozenset({"Commission", "Agency", "Council", "Board"})
 _CALENDAR = frozenset(
     "monday tuesday wednesday thursday friday saturday sunday january february march april may june july august "
     "september october november december".split()
