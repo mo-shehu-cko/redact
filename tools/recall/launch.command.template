@@ -1,0 +1,31 @@
+#!/bin/zsh
+# Opens the redaction labelling page. If it's already running, this opens it again in the browser; if not, it
+# starts it in this window. Close this window, or press Ctrl+C, to stop the page. Labels save as you go.
+#
+# Template: each double-braced field name is replaced with a shell-quoted value ('...' with any ' written as '\''), and nothing else
+# in this file changes. REPO is the redact checkout, PY a Python with pypdf, pypdfium2 and openpyxl (PACT's venv),
+# FOLDER the Mac folder holding the cases, CASES a case spec such as 01-08,13,15-21 (numbers and ranges, commas
+# between), REVIEWER the name labels are saved under.
+
+REPO={{REPO}}
+PY={{PY}}
+PORT=8791
+ARGS=(--reviewer {{REVIEWER}} --folder {{FOLDER}} --map --cases {{CASES}} --port $PORT)
+
+cd "$REPO" || { echo "Can't find $REPO."; read -k1 "?Press a key to close."; exit 1; }
+
+HEALTH=$(curl -sf --max-time 2 "http://127.0.0.1:$PORT/health")
+if [[ "$HEALTH" == "oe-labels ok" ]]; then
+  "$PY" tools/recall/label.py "${ARGS[@]}" --link
+  echo "The page is already running. It's open in your browser."
+  echo "You can close this window."
+  exit 0
+fi
+if lsof -nP -iTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1; then
+  echo "Something else is using port $PORT, so the page can't start. Close it, then try again."
+  read -k1 "?Press a key to close."
+  exit 1
+fi
+
+echo "Starting the labelling page. Large PDFs take a few seconds."
+exec "$PY" tools/recall/label.py "${ARGS[@]}"

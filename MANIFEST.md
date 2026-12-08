@@ -1,6 +1,6 @@
 # Manifest
 
-Last updated: 2026-11-16 22:30 UTC
+Last updated: 2026-12-08 09:49 UTC
 
 Every source file in oe-redact, by path. It started as PACT's `pact.redact` on 12 Nov 2026; PACT and PATH depend on it.
 
@@ -20,3 +20,12 @@ Every source file in oe-redact, by path. It started as PACT's `pact.redact` on 1
 | `src/oe_redact/files.py` | `read(path)`: XLSX and XLSM (cell by cell, with the row's earlier cells as the label), PDF with a text layer (pypdf), email (.eml), Word (.docx) and plain text, as text segments. Scans, images and unknown kinds come back `skipped` with the reason. Writes nothing. |
 | `tests/test_redactor.py` | The redactor as another app uses it, on invented names: nothing imported from PACT, the word lists shipped in the package, redaction with no merchant index or vocabulary, tokens per case, a case's merchant, an app's own case class, refusal without the model, a merchant list inside a src/ folder refused, a merchant never taken for a person and redacted in full (with or without the case's merchant, from its email domain), an unknown company left alone, a whole UK postcode when the model finds part of it, an opening bracket kept before a phone number it doesn't close, an app word after an action cue and the ordinary words of a weakly found name not hidden, a single capitalised ordinary word not taken for a person from a weak cue while a title or first name still is, ordinary words in a person's name not hidden alone (with first names and surnames in mixed names still hidden), and (with the model) people nobody listed and compact JSON over the model's token limit. Merchant parts that only show after the first pass. Listed one-word merchants hidden, never left as suspected, and never splitting a longer merchant name. The same input gives the same output under six hash seeds. |
 | `tests/test_ner_setup.py` | Setting up the name model with no network and no model: an empty folder, a wrong hash, a tampered download, a failing setup command, files made readable by all, the model folder's order (`OE_NER_MODEL`, `PACT_NER_MODEL`, the default), and a chunk over the token limit cut again with its offsets kept. |
+| `tests/test_recall.py` | The labelling page, the scoring script, and the reviewer zip, on invented files: label records and exports, segment checks, the page's file and open endpoints, case maps, and scores counted from labels and the redactor's output. |
+| `tools/recall/label.py` | The labelling page: a local server that shows a folder's files as the redactor reads them and saves labels as hashes, offsets, and types only. |
+| `tools/recall/page.html` | The labelling page's interface. |
+| `tools/recall/common.py` | Reads files and their hashes through the redactor's own reader, loads and checks label records, and maps golden cases. |
+| `tools/recall/score.py` | Scores a redactor against labels: recall, precision, and false positives by label type, counts only. |
+| `tools/recall/make_zip.py` | Builds the labelling zip for a second reviewer, with the reader and its dependencies vendored. |
+| `tools/recall/launch.command.template` | The launcher template the zip fills in for a reviewer's Mac. |
+| `tools/recall/README.md`, `tools/recall/LABELLING.md` | How to label and score, and the labelling guide for reviewers. |
+| `tools/recall/ruff.toml` | Lint settings for the tools, at Python 3.10 for older reviewer Macs. |

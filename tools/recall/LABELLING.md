@@ -1,0 +1,51 @@
+# Labelling Page: Preferences and Lessons
+
+What Mo has asked for in the labelling page (tools/recall), and what went wrong while it was built. Read this before you change the page, label.py, the launcher, or PACT's /labelling page. Add to it when Mo asks for something new or a build goes wrong.
+
+## What the page must do
+
+| Area | Mo's preference |
+|---|---|
+| Starting | The Desktop launcher, "Redaction labels.command", starts the page, or opens it again if it's already running. PACT can also make one for download, on a page only super admins see. |
+| Access | A one-time link (two minutes, single use) becomes a cookie that lasts a week. No secret goes in the address bar. |
+| Picking up where he left off | A restart, or a new tab, reopens the last file at the place he left it. Each file keeps its own place. |
+| File list | Each file has a tag showing its kind (Questionnaire, Flow of funds, Policy, Image, Zip, Other). He can filter to one kind or a mix, for example flow of funds diagrams and AML policies together. A second row filters to done or not done files, on top of the kinds. Files with identical bytes are listed and scored once. |
+| File links | Each file has its own address, /f/ and the first 16 characters of its hash (never its name, so browser history holds no merchant name). It can be bookmarked, reloaded, or opened in a second tab, and Back and Forward move between files. |
+| Panes | The file list and the labels list can each be hidden with the button at the top of their edge, and resized by dragging the edge (or focusing it and using the arrow keys; Shift for bigger steps). Widths and hidden panes are kept in the browser. |
+| Labels so far | A right-hand column lists saved labels for the open file's case or for all cases, by type, with a search box. Clicking one opens its file and scrolls to it. |
+| Reading | A file with no extension that's plain text (a JSON stub) is read as text. A PDF reads as prose: lines broken by the page width join up, blank lines and line-end hyphens stay as breaks, and a word split by a hyphen at a line end joins again. Spreadsheet cells show their sheet, cell, and row context. Images and scanned pages are read with OCR. |
+| Labelling every match | Typing a phrase in "Find a label" shows how many matches aren't labelled yet, in this file, this case, or all cases. One button labels them all as the type picked. Once he picks a type there, it stays picked for every new phrase until the page reloads; it never resets to Merchant or brand. Matches overlapping a label already there (such as "Acme" inside "Acme Ltd") are offered separately, and labelled only if he ticks the box, which replaces the old label. Undo removes the new labels and puts back the replaced ones. When the phrase already has labels in the scope, "Remove N labels" takes off every label whose whole text is the phrase, of any type (a common word labelled by mistake), and Undo puts them back. The phrase goes in a request body, never a URL. |
+| What to label | Every instance of the eight types to redact, since recall counts them. Only a few of each keep type. Visa, Mastercard, and card issuers like Wallester are Bank or financial institution. Product names (Visa Direct) and Checkout.com aren't labelled; coins and tokens are Currency or token. A company's legal suffix goes inside its label ("ACME S.A."). A full address is split: the street and town as Address, the postcode as Postcode, with the comma and space between them and the country left unlabelled. |
+| All mode | On by default, at the top of the middle column. Selecting words in the text puts them in "Find a label", so the list and the count on the right show every place they appear in the scope set there (this file, this case, or all cases). A label made then (a key or type button) goes on all of those places, as the same type, as "Label every match" would. Matches inside a label already there are left alone. Undo takes off all of them, the hand-made one included. In All mode the search matches label text only, never file names. Off: a label goes on that one place only. The choice is kept in the browser. |
+| Web addresses | "Find web addresses not labelled yet", on the right, lists every address starting http:// or https:// in the scope set there, with its file and cell, for review. One button then labels them all as Website or handle. Addresses inside a label already there are offered separately, as with "Label every match". Undo puts things back. |
+| Names to keep | Regulator (9), Bank or financial institution (0), Service provider (-), and Currency or token (=) mark names the redactor should leave, such as FinCEN, Sumsub, or Shiba Inu (SHIB). A firm that holds or moves money (an exchange) is a bank or financial institution; a vendor that never touches funds (payment orchestration, fraud scoring) is a service provider. They have a dashed edge. Scoring counts a redaction on one as over-redaction, never as a find. A merchant's partner bank is labelled as a bank, and whether the engine keeps banks is decided later from the scores. |
+| Long questionnaires | Cells from a sheet hidden in the original file carry a "Hidden sheet" tag. "Hide template text" hides every question, section title, and guidance cell from PACT's pinned questionnaire master (rules/questionnaire-master.json, passed with --master), so only answers show. It also hides a cell that repeats one earlier in the same file (a combined questionnaire repeats each answer on every tab, so he sees the first), cells whose text appears word for word in questionnaires from at least three other cases, and TRUE/FALSE and question-number cells (never amounts, sort codes, or initials). With All mode on, labelling the first copy labels the hidden repeats too; with it off, every copy of a labelled cell shows again until it's labelled. A labelled cell always shows. The page asks for template text only while the switch is on, since the first ask reads every file, scans included. The switch only changes what's drawn: hidden cells are still read, redacted, and scored. |
+| Messages | Short: what happened, nothing more ("Labelled 12, replacing 1."). No pointers to Undo or the list, no instructions he didn't ask for. |
+| Checking a value | "Open the file" opens it in its usual Mac app. A zip, an .xlsm, or a kind the page doesn't know (a file with no extension, a script) is shown selected in Finder instead, where nothing runs. |
+| Merging | Nothing goes to main until Mo has finished labelling and signs off. Branch commits are fine. The OCR reader also waits until PACT Planner 2 confirms the Arrakis image has Tesseract, since PACT packages ~/Dev/redact as it is. |
+
+## Rules that hold everywhere
+
++ A label record holds hashes, offsets, and types only, never text from the file. Label text shown on the page comes from the file as read in memory and is never written to disk. Browser storage keeps a short file hash, never a file name.
++ Use invented names in tests and in messages to other sessions. Don't copy merchant names or URLs from screenshots into another session.
++ Fix misses in the reader or the engine, never with exception lists.
++ Edit only in a worktree under ~/Dev/redact-worktrees. Main's HEAD moves only after PACT Dev's check and Mo's approval.
++ Commit messages are a subject line only.
++ Send QA tester and GitHub each change for review, and send Worklog a one-line entry as each item is finished.
+
+## Lessons from building it
+
++ **Changing how a file reads breaks its labels.** Labels are offsets into the text, so any reader change (pdfium instead of pypdf, a hyphen rule, OCR) can stop old labels from fitting. Before a restart, note each file's label count from /api/files, and check the counts again afterwards. If labels stop fitting, carry them to the new text (scratch/carry.py uses difflib) instead of asking Mo to label again. The page keeps a copy of labels that no longer fit (`<sha>.json.<old text sha>.stale`).
++ **Check a pipeline's exit code.** `pytest | tail` hides a failure, and a commit once went in with a failing test. Commit only when the output shows no " failed".
++ **Test files with distinct bytes.** Since identical files are listed once, a test that writes the same bytes to several files ends up with one file.
++ **A patch can drop someone else's code.** A sync between worktrees once removed the split-card engine code. Read the diff before you commit a sync.
++ **macOS isn't Linux.** `/bin/false` doesn't exist on macOS (use `/usr/bin/false`), and BSD `sed -i` needs `''`.
++ **Crafted files.** Cap everything a file controls: zip members and bytes, image pixels read from the header, scanned-page pixels, OCR time for each page and for each PDF.
++ **Restarting opens a new tab.** The launcher opens a fresh link each time, so the page restores the last file and place itself. Don't rely on the old tab.
++ **The reviewer zip can't vendor Tesseract.** A second reviewer needs it installed (brew install tesseract) to read images and scans. Without it, the run stops with OcrMissing instead of skipping the file.
++ **Every write goes through one lock and a revision.** A save, a label-all, and an undo each read a file's labels, change them, and write them back, and the server runs requests at once. A save carries the revision its page drew; a stale one gets a 409 and the page draws the file again. Saves run one after another, and editing waits while a label-all runs.
++ **Label every match treats a hyphen as part of a person's name** ("Kemi" isn't half of "Kemi-Arvelo"), never of a brand's ("Wallester-issued"). Files marked done stay done, and the message says how many gained labels.
++ **A label must never change how the text next to it draws.** Find display rules, such as soft breaks, once on the whole segment, never on each slice between labels.
++ **Browser storage can be damaged.** Read every stored value through a guard that falls back to empty, so a bad value can't stop the page loading. Stored places and filters are per browser, so the rule is one reviewer per Mac.
++ **OCR text stays in memory.** It isn't cached on disk, since it's merchant text. The golden set reads in a few seconds.
++ **Pin Tesseract 5.5 in PACT's image.** An older build reads text differently, which changes the text hashes and so every label on an image or scan.

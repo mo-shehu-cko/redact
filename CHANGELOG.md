@@ -2,6 +2,7 @@
 
 ## 8 Dec 2026
 
+- The labelling page, the scoring script, and the reviewer zip are in `tools/recall`, importing `redact`.
 - Renamed from oe-redact to redact: install `redact`, import `redact`. `oe_redact` still imports as the same modules, and `python -m oe_redact.ner setup` still runs, until PACT and PATH switch.
 
 ## 7 Dec 2026

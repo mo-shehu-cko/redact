@@ -1,0 +1,1027 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Redaction labels</title>
+<style>
+  :root {
+    --bg: #ffffff; --panel: #f6f7f9; --text: #1b1e24; --muted: #565c66; --line: #d6d9de; --accent: #186aff;
+    --person: #ffd8a8; --merchant: #c3e6ff; --email: #d3f9d8; --phone: #f3d9fa; --address: #fff3bf;
+    --postcode: #ffe3e3; --number: #e5dbff; --url: #c5f6fa; --regulator: #e9ecef; --institution: #d8f5a2;
+    --provider: #ffdeeb; --currency: #90fcea; --gutter: 24px; --error: #c92a2a;
+  }
+  :root[data-theme="dark"] {
+      --bg: #15171b; --panel: #1d2026; --text: #e8eaed; --muted: #a9afb8; --line: #363a42; --accent: #6ea2ff;
+      --person: #6b4a1f; --merchant: #1f4a6b; --email: #24502c; --phone: #55315e; --address: #5b5020;
+      --postcode: #6b2a2a; --number: #3f3466; --url: #1f5a60; --regulator: #495057; --institution: #3d5a1e;
+      --provider: #6b2f4a; --currency: #721e72; --error: #ff8787;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #15171b; --panel: #1d2026; --text: #e8eaed; --muted: #a9afb8; --line: #363a42; --accent: #6ea2ff;
+      --person: #6b4a1f; --merchant: #1f4a6b; --email: #24502c; --phone: #55315e; --address: #5b5020;
+      --postcode: #6b2a2a; --number: #3f3466; --url: #1f5a60; --regulator: #495057; --institution: #3d5a1e;
+      --provider: #6b2f4a; --currency: #721e72; --error: #ff8787;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 BlinkMacSystemFont, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  header { display: flex; align-items: baseline; gap: 16px; padding: 16px var(--gutter);
+    border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  h1 { font: 600 28px/32px "Roboto Mono", ui-monospace, monospace; margin: 0; }
+  .who { color: var(--muted); }
+  .layout { display: grid; min-height: calc(100vh - 66px);
+    grid-template-columns: var(--left, 300px) auto minmax(0, 1fr) auto var(--right, 320px); }
+  .layout.noleft nav, .layout.noright aside { display: none; }
+  .layout.noleft { --left: 0px; } .layout.noright { --right: 0px; }
+  /* a pane's edge: drag it, or use the arrow keys, to resize; its button hides or shows the pane */
+  .grip { position: sticky; top: 0; align-self: start; height: 100vh; width: 14px; cursor: col-resize;
+    display: flex; justify-content: center; touch-action: none; }
+  .grip::before { content: ""; width: 2px; height: 100%; background: var(--line); }
+  .grip:hover::before, .grip:focus-visible::before, .grip.dragging::before { background: var(--accent); }
+  .grip button { position: absolute; top: 12px; width: 24px; height: 32px; padding: 0; border: 1px solid var(--line);
+    border-radius: 6px; background: var(--panel); color: var(--text); cursor: pointer; font: 600 14px/1 inherit; }
+  aside { background: var(--panel); border-left: 1px solid var(--line); padding: 0 16px 16px;
+    position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; }
+  aside .find { position: sticky; top: 0; background: var(--panel); padding: 16px 0 8px; z-index: 1;
+    display: grid; gap: 6px; }
+  aside h2 { font: 600 15px/1.4 inherit; margin: 0; }
+  aside select, aside input { width: 100%; padding: 6px 8px; font: inherit; border: 1px solid var(--line);
+    border-radius: 6px; background: var(--bg); color: var(--text); }
+  aside .count { color: var(--muted); font-size: 13px; }
+  aside ol { list-style: none; padding: 0; margin: 4px 0 0; }
+  aside li button { width: 100%; text-align: left; border: 0; background: none; color: var(--text); font: inherit;
+    padding: 6px 8px; border-radius: 6px; cursor: pointer; display: grid; gap: 2px; }
+  aside li button:hover { background: var(--bg); }
+  aside .ltext { overflow-wrap: anywhere; }
+  aside .lwhere { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+  mark.found { outline: 3px solid var(--accent); }
+  .hiddensheet { margin-left: 8px; font-size: 12px; padding: 0 6px; border: 1px dashed var(--muted); border-radius: 4px; }
+  .tplnote { color: var(--muted); font-size: 13px; margin: 12px 0 0; }
+  .tplnote button, .tools .tpl { font: inherit; }
+  .bulk { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+  .bulk button { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--panel); color: var(--text); cursor: pointer; }
+  .weblist { margin: 0; padding: 0 0 0 18px; max-height: 240px; overflow: auto; font-size: 13px; }
+  .weblist li { overflow-wrap: anywhere; margin: 2px 0; }
+  .weblist .loc { display: block; color: var(--muted); }
+  .bulk button:disabled { opacity: .5; cursor: not-allowed; }
+  nav { background: var(--panel); border-right: 1px solid var(--line); padding: 0 var(--gutter) 16px;
+    position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; }
+  nav .find { position: sticky; top: 0; background: var(--panel); padding: 16px 0 8px; z-index: 1; }
+  nav input { width: 100%; padding: 6px 8px; font: inherit; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--bg); color: var(--text); }
+  nav ol { list-style: none; padding: 0; margin: 12px 0 0; }
+  nav li button { width: 100%; text-align: left; border: 0; background: none; color: var(--text); font: inherit;
+    padding: 6px 8px; border-radius: 6px; cursor: pointer; display: flex; gap: 8px; }
+  nav li button[aria-current="true"] { background: var(--bg); outline: 2px solid var(--accent); }
+  nav .state { color: var(--muted); white-space: nowrap; margin-left: auto; }
+  nav .fname { overflow-wrap: anywhere; }
+  nav .fbody { display: grid; gap: 2px; min-width: 0; }
+  .kind { justify-self: start; font-size: 12px; line-height: 18px; padding: 0 6px; border-radius: 4px;
+    border: 1px solid var(--line); background: var(--bg); }
+  .kind::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px;
+    margin-right: 5px; background: var(--kc); vertical-align: 0; }
+  .kind.questionnaire { --kc: #3b82f6; } .kind.flow { --kc: #f59f00; } .kind.policy { --kc: #2f9e44; }
+  .kind.image { --kc: #d6336c; } .kind.zip { --kc: #7950f2; } .kind.other { --kc: #868e96; }
+  nav .copies { color: var(--muted); font-size: 12px; }
+  .kinds { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+  .kinds button { font: inherit; font-size: 12px; line-height: 20px; padding: 0 6px; cursor: pointer; color: var(--text); }
+  .kinds button[aria-pressed="true"] { outline: 2px solid var(--accent); }
+  main { padding: 16px var(--gutter); min-width: 0; }
+  .tools { position: sticky; top: 0; background: var(--bg); padding: 8px 0 12px; border-bottom: 1px solid var(--line);
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center; z-index: 1; min-height: 56px; }
+  .tools button, .tools a { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--bg); color: var(--text); cursor: pointer; text-decoration: none; }
+  .tools button:disabled { opacity: .5; cursor: not-allowed; }
+  .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px;
+    vertical-align: -1px; border: 1px solid var(--line); }
+  kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  .msg { color: var(--error); min-height: 1.5em; flex-basis: 100%; }
+  .msg.hint { color: var(--muted); }
+  .theme { margin-left: auto; font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--bg); color: var(--text); cursor: pointer; }
+  pre:focus { outline: 2px solid var(--accent); outline-offset: 2px; caret-color: var(--accent); }
+  section.seg { margin: 16px 0; }
+  .loc { color: var(--muted); font-size: 13px; margin-bottom: 4px; }
+  pre.prose { font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; max-width: 46em; }
+  /* a PDF's line break inside a sentence is drawn as a space; the text itself keeps it */
+  .soft { white-space: normal; }
+  .ctx { color: var(--muted); font-size: 13px; margin: -2px 0 4px; overflow-wrap: anywhere; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 10px 12px; background: var(--panel);
+    border-radius: 6px; font: 14px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  mark { color: inherit; border-radius: 3px; padding: 0 1px; outline-offset: 1px; cursor: pointer; }
+  mark::after { content: attr(data-short); font: 600 10px/1 BlinkMacSystemFont, -apple-system, sans-serif;
+    vertical-align: super; margin-left: 2px; color: var(--muted); }
+  mark:focus { outline: 2px solid var(--accent); }
+  mark.person { background: var(--person); } mark.merchant { background: var(--merchant); }
+  mark.email { background: var(--email); } mark.phone { background: var(--phone); }
+  mark.address { background: var(--address); } mark.postcode { background: var(--postcode); }
+  mark.number { background: var(--number); } mark.url { background: var(--url); }
+  mark.regulator { background: var(--regulator); } mark.institution { background: var(--institution); }
+  mark.provider { background: var(--provider); }
+  mark.currency { background: var(--currency); }
+  /* names to keep as they are: a dashed edge, so they read apart from what's to be redacted */
+  mark.regulator, mark.institution, mark.provider, mark.currency { outline: 1px dashed var(--muted); }
+  .tools .keep { border-style: dashed; }
+  .empty { color: var(--muted); padding: 24px 0; }
+  .loading { color: var(--muted); padding: 16px 0; display: flex; align-items: center; gap: 10px; }
+  .spinner { width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--accent);
+    border-radius: 50%; animation: spin .8s linear infinite; flex: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; border-color: var(--accent); } }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  @media (max-width: 1100px) { .layout { grid-template-columns: minmax(220px, 300px) 1fr; } .grip { display: none; }
+    .layout.noleft nav, .layout.noright aside { display: block; }
+    aside { grid-column: 1 / -1; position: static; max-height: none; border-left: 0; border-top: 1px solid var(--line); } }
+  @media (max-width: 720px) { .layout { grid-template-columns: 1fr; }
+    nav { border-right: 0; position: static; max-height: none; overflow: visible; } }
+</style>
+</head>
+<body>
+<header><h1>Redaction labels</h1><span class="who">__REVIEWER__</span>
+  <button type="button" class="theme" id="theme" aria-pressed="false">Dark mode</button></header>
+<div class="layout">
+  <nav aria-label="Files">
+    <div class="find">
+      <label for="filter" class="loc">Find a file</label>
+      <input id="filter" type="search" autocomplete="off">
+      <div class="kinds" id="kinds" role="group" aria-label="Show only these kinds of file"></div>
+      <div class="kinds" id="status" role="group" aria-label="Show done or not done files"></div>
+    </div>
+    <p id="loading" class="loading" role="status"><span class="spinner" aria-hidden="true"></span>Reading the files. Large PDFs take a few seconds.</p>
+    <ol id="files"></ol>
+    <p id="nomatch" class="empty" hidden>No file matches. <button type="button" id="clearfilter">Clear filters</button></p>
+  </nav>
+  <div class="grip" id="gripleft" role="separator" aria-orientation="vertical" tabindex="0"
+    aria-label="Files pane width" aria-controls="files"><button type="button" id="toggleleft"
+    aria-label="Hide the files pane" title="Hide the files pane">‹</button></div>
+  <main>
+    <div class="tools" role="toolbar" aria-label="Label types">
+      <span id="typebuttons"></span>
+      <button type="button" id="done" aria-pressed="false" disabled title="Open a file first.">Mark file done</button>
+      <button type="button" id="allmode" aria-pressed="false" title="On: selecting words shows every place they appear in the scope set on the right (this file, this case, or all cases), and a label you make goes on all of them, as the same type. Matches inside a label already there are left alone. Undo takes them all off again. Off: a label goes on this one place only.">All mode</button>
+      <button type="button" id="hidetpl" aria-pressed="false" title="Hides the questionnaire master's questions, section titles, and guidance, a cell repeating one earlier in this file, cells whose text appears in three other cases' files, and cells that are only TRUE, FALSE, or a question number. They're still read, redacted, and scored. A cell with a label always shows, and so does every copy of a labelled cell. A name shared by several cases, such as a parent company, can be hidden too, so label it where it shows.">Hide template text</button>
+      <button type="button" id="openfile" disabled title="Opens this file in its usual app on your Mac, to check a value. A zip, or a kind the page doesn't know, is shown in Finder.">Open the file</button>
+      <a id="export" href="#" download>Export labels</a>
+      <div class="msg" id="msg" role="alert" aria-live="assertive"></div>
+    </div>
+    <div id="doc"><p class="empty">Choose a file on the left. Select text with the mouse, or Tab into it and hold Shift with the arrow keys, then press a number key to label it.</p></div>
+  </main>
+  <div class="grip" id="gripright" role="separator" aria-orientation="vertical" tabindex="0"
+    aria-label="Labels pane width"><button type="button" id="toggleright"
+    aria-label="Hide the labels pane" title="Hide the labels pane">›</button></div>
+  <aside aria-label="Labels so far">
+    <div class="find">
+      <h2>Labels so far</h2>
+      <label for="lscope" class="loc">Case</label>
+      <select id="lscope"><option value="file">This file</option><option value="case" selected>This file's case</option><option value="all">All cases</option></select>
+      <label for="ltype" class="loc">Type</label>
+      <select id="ltype"><option value="">All types</option></select>
+      <label for="lsearch" class="loc">Find a label</label>
+      <input id="lsearch" type="search" autocomplete="off">
+      <div class="count" id="lcount" role="status"></div>
+      <div class="bulk" id="bulk" hidden>
+        <div id="bulkcount" role="status"></div>
+        <label for="btype" class="loc">Label them as</label>
+        <select id="btype"></select>
+        <label id="breplacebox" hidden><input type="checkbox" id="breplace"> <span id="breplacetext"></span></label>
+        <button type="button" id="bulkgo">Label every match</button>
+        <button type="button" id="bulkoff" hidden>Remove every label</button>
+        <button type="button" id="bulkundo" hidden>Undo</button>
+      </div>
+    </div>
+    <div class="bulk" id="web">
+      <button type="button" id="webfind">Find web addresses not labelled yet</button>
+      <div id="webcount" role="status"></div>
+      <ol id="weblist" class="weblist" hidden></ol>
+      <label id="webreplacebox" hidden><input type="checkbox" id="webreplace"> <span id="webreplacetext"></span></label>
+      <button type="button" id="webgo" hidden>Label them as Website or handle</button>
+    </div>
+    <ol id="lfound"></ol>
+  </aside>
+</div>
+<script>
+const TOKEN = "__TOKEN__";
+const SHORT = {person: "P", merchant: "M", email: "E", phone: "Ph", address: "A", postcode: "PC", number: "N", url: "W",
+  regulator: "R", institution: "B", provider: "SP", currency: "C"};
+const KEEP = new Set(["regulator", "institution", "provider", "currency"]);  // names to keep as they are
+const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="];  // the key for each type, in order
+let TYPES = {}, files = [], current = null, segments = [], labels = [], done = false, saveTimer = null;
+let saved = [];  // every file's saved labels, with their text, from /api/labels
+let hideTpl = localStorage.getItem("redaction-labels-hidetpl") === "1";  // the "Hide template text" switch
+const tplFor = {};  // file id -> which segments are template text, fetched only while the switch is on
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {...opts, headers: {"X-Token": TOKEN, "Content-Type": "application/json"}});
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 403) throw new Error("this tab's link is out of date. Open the link the terminal printed last, and make the change again there");
+  if (!r.ok) { const err = new Error(data.error || r.statusText); err.status = r.status; throw err; }
+  return data;
+}
+document.getElementById("openfile").addEventListener("click", async () => {
+  if (current === null) return;
+  try {
+    const r = await api(`/api/open/${current}`, {method: "POST", body: "{}"});
+    say(r.finder ? "Shown in Finder." : "Opened in its usual app.", true);
+  }
+  catch (e) { say(`Couldn't open the file: ${e.message}.`); }
+});
+function say(text, hint) {
+  const m = document.getElementById("msg");
+  m.textContent = text || ""; m.classList.toggle("hint", Boolean(hint));
+}
+
+const SPINNER = '<span class="spinner" aria-hidden="true"></span>';
+async function loadFiles() {
+  let data;
+  try { data = await api("/api/files"); } finally { document.getElementById("loading").hidden = true; }
+  TYPES = data.types; files = data.files;
+  const tb = document.getElementById("typebuttons");
+  tb.innerHTML = "";
+  Object.entries(TYPES).forEach(([key, name], i) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.dataset.type = key;
+    b.innerHTML = `<span class="swatch" style="background:var(--${key})"></span>${name} <kbd>${KEYS[i]}</kbd>`;
+    if (KEEP.has(key)) { b.classList.add("keep"); b.title = "A name to keep as it is. Scoring counts any redaction on it as one too many."; }
+    b.addEventListener("mousedown", e => e.preventDefault());  // keep the text selection
+    b.addEventListener("click", e => addLabel(key, e));
+    tb.appendChild(b);
+    const o = document.createElement("option"); o.value = key; o.textContent = name;
+    document.getElementById("ltype").appendChild(o);
+    document.getElementById("btype").appendChild(o.cloneNode(true));
+  });
+  picked = new Set([...picked].filter(k => files.some(f => kindOf(f.name)[0] === k)));
+  renderKinds(); renderFiles();
+  await loadLabels();
+  // reopen the file last open in this browser, at the place it was left
+  // a file's own link (/f/<short hash>) opens that file; otherwise the file last open in this browser
+  const linked = (location.pathname.match(/^\/f\/([0-9a-f]{16})$/) || [])[1];
+  const last = files.find(f => f.key === (linked || localStorage.getItem("redaction-labels-last")));
+  if (linked && !last) say("That link is to a file that isn't in this folder.");
+  if (last) await openFile(last.id, true);
+  else if (linked) history.replaceState(null, "", "/");
+}
+// Back and Forward move between files opened here
+window.addEventListener("popstate", () => {
+  const key = (location.pathname.match(/^\/f\/([0-9a-f]{16})$/) || [])[1];
+  const f = key && files.find(x => x.key === key);
+  if (f && f.id !== current) openFile(f.id, true);
+});
+
+// Where each file was left, kept in the browser under a short hash of the file (never its name): the block of text at
+// the top of the window and how far into it, so the place holds when the window's width changes.
+function places() {
+  return stored("redaction-labels-places", {}, v => v !== null && typeof v === "object" && !Array.isArray(v));
+}
+let placeTimer = null, moving = false;  // moving: a file is opening, so the scroll isn't the reviewer's
+function keepPlaceNow() {
+  clearTimeout(placeTimer); placeTimer = null;
+  const f = files.find(x => x.id === current);
+  if (!f || moving) return;
+  const blocks = [...document.querySelectorAll("#doc section.seg")];
+  if (!blocks.length) return;
+  const top = blocks.find(b => b.getBoundingClientRect().bottom > 80) || blocks[blocks.length - 1];
+  const all = places();
+  all[f.key] = {seg: Number(top.dataset.seg), dy: Math.round(top.getBoundingClientRect().top)};
+  localStorage.setItem("redaction-labels-places", JSON.stringify(all));
+}
+function keepPlace() { clearTimeout(placeTimer); placeTimer = setTimeout(keepPlaceNow, 300); }
+function goToPlace(f) {
+  const at = places()[f.key];
+  // the block the reviewer was at, or the next one shown when that one is hidden
+  const block = at && Number.isInteger(at.seg) &&
+    (() => {
+      const shown = [...document.querySelectorAll("#doc section.seg")];
+      return shown.find(b => Number(b.dataset.seg) >= at.seg) ||
+        shown.filter(b => Number(b.dataset.seg) < at.seg).pop();  // only hidden cells below: the last one shown
+    })();
+  if (!block) { window.scrollTo(0, 0); return; }
+  window.scrollTo(0, window.scrollY + block.getBoundingClientRect().top - (Number(at.dy) || 0));
+}
+window.addEventListener("scroll", keepPlace, {passive: true});
+
+// The right-hand list: saved labels from the server for every file but the open one, whose labels come from the
+// page itself so a label shows as soon as it's made.
+async function loadLabels() {
+  try { saved = (await api("/api/labels")).labels; } catch (e) { saved = []; }
+  renderLabels();
+}
+// a phrase's words with any run of spaces or line breaks as one space, as the server matches them
+function squash(t) { return t.split(/\s+/).filter(Boolean).join(" "); }
+function renderLabels() {
+  const scope = document.getElementById("lscope").value, type = document.getElementById("ltype").value;
+  const q = squash(document.getElementById("lsearch").value).toLowerCase();
+  const open = files.find(f => f.id === current);
+  const caseName = scope === "case" && open ? open.case : null;
+  const onlyFile = scope === "file" && open ? open.id : null;
+  const here = current === null ? [] : labels.map(l => ({...l, file: current, location: segments[l.segment].location,
+    text: [...segments[l.segment].text].slice(l.start, l.end).join("").slice(0, 200)}));
+  const all = saved.filter(l => l.file !== current).concat(here);
+  const byFile = Object.fromEntries(files.map(f => [f.id, f]));
+  const shown = all.filter(l => (onlyFile === null || l.file === onlyFile) && (caseName === null || byFile[l.file].case === caseName) && (!type || l.type === type)
+    // in All mode the search is a phrase picked from the text, so it matches label text only, never file names
+    && (!q || squash(l.text).toLowerCase().includes(q) || (!allMode && byFile[l.file].name.toLowerCase().includes(q))))
+    .sort((a, b) => a.file - b.file || a.segment - b.segment || a.start - b.start);
+  const ol = document.getElementById("lfound");
+  ol.innerHTML = "";
+  for (const l of shown) {
+    const li = document.createElement("li"), b = document.createElement("button");
+    b.type = "button";
+    b.innerHTML = `<span class="ltext"><span class="swatch"></span><span></span></span><span class="lwhere"></span>`;
+    b.querySelector(".swatch").style.background = `var(--${l.type})`;
+    b.querySelector(".ltext span:last-child").textContent = l.text;
+    b.querySelector(".lwhere").textContent = `${TYPES[l.type]} · ${byFile[l.file].name}${l.location ? ", " + l.location : ""}`;
+    b.addEventListener("click", () => showLabel(l));
+    li.appendChild(b); ol.appendChild(li);
+  }
+  const where = scope === "file" && open ? " in this file" : caseName !== null ? (caseName ? ` in ${caseName}` : " in this file's folder") : "";
+  document.getElementById("lcount").textContent = `${shown.length} label${shown.length === 1 ? "" : "s"}${where}`;
+}
+// Label every match: the phrase in "Find a label", wherever no label covers it yet, in the scope picked above.
+// The server finds the matches (whole words, any case, any space or line break between words) and saves them.
+let bulkTimer = null, lastBulk = null;  // lastBulk: {added, removed} from the last label-all, for Undo
+function bulkScope() {
+  return {q: document.getElementById("lsearch").value.trim(), scope: document.getElementById("lscope").value,
+    file: current, type: document.getElementById("btype").value, replace: document.getElementById("breplace").checked};
+}
+function queueFind() { clearTimeout(bulkTimer); bulkTimer = setTimeout(findMatches, 300); }
+async function findMatches() {
+  // until the reviewer first picks a type here: the Type filter's, else the type this phrase is labelled as most
+  // often. After that it stays on the type picked, for every new phrase, until the page reloads (Mo, 3 Dec 2026).
+  if (!findMatches.typed) {
+    const q = document.getElementById("lsearch").value.trim().toLowerCase();
+    const counts = {};
+    saved.concat(current === null ? [] : labels.map(l => ({...l, text: [...segments[l.segment].text].slice(l.start, l.end).join("")})))
+      .filter(l => q && l.text.toLowerCase().includes(q)).forEach(l => { counts[l.type] = (counts[l.type] || 0) + 1; });
+    const best = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+    const t = document.getElementById("ltype").value || (best ? best[0] : "merchant");
+    document.getElementById("btype").value = t;
+  }
+  const box = document.getElementById("bulk"), b = bulkScope();
+  if (b.q.length < 2 || (current === null && b.scope !== "all")) {
+    // no phrase: the box shows only Undo, for the last label-all or All mode label
+    box.hidden = !lastBulk;
+    document.getElementById("bulkcount").textContent = lastBulk ? "Undo takes off the last labels made everywhere." : "";
+    document.getElementById("breplacebox").hidden = true;
+    const go = document.getElementById("bulkgo"); go.disabled = true; go.textContent = "Label every match";
+    document.getElementById("bulkoff").hidden = true;
+    return;
+  }
+  await flush();
+  let r;
+  try { r = await api("/api/find", {method: "POST", body: JSON.stringify(b)}); } catch (e) { box.hidden = true; return; }
+  if (b.q !== document.getElementById("lsearch").value.trim()) return;  // the phrase changed while this ran
+  box.hidden = false;
+  // matches that overlap a label already there, such as "Acme" labelled inside "Acme Ltd", are offered to replace
+  document.getElementById("breplacebox").hidden = !r.overlapping;
+  document.getElementById("breplacetext").textContent =
+    `Also label ${r.overlapping} that overlap a label already there, replacing it`;
+  const total = r.matches + (b.replace ? r.overlapping : 0);
+  const where = b.scope === "file" ? "this file" : b.scope === "case" ? "this case" : "all cases";
+  document.getElementById("bulkcount").textContent = r.matches || r.overlapping
+    ? `${r.matches} match${r.matches === 1 ? "" : "es"} not labelled yet in ${where}` +
+      (r.overlapping ? `, and ${r.overlapping} overlapping a label` : "") + "."
+    : `Every match in ${where} is labelled as ${TYPES[b.type]}.`;
+  const go = document.getElementById("bulkgo");
+  go.disabled = !total;
+  go.textContent = total ? `Label ${total} as ${TYPES[b.type]}` : "Label every match";
+  const off = document.getElementById("bulkoff");
+  off.hidden = !r.labelled;
+  off.textContent = `Remove ${r.labelled} label${r.labelled === 1 ? "" : "s"} in ${where}`;
+}
+async function refreshAll() {
+  const data = await api("/api/files");
+  files = data.files; renderKinds(); renderFiles();
+  // the open file is drawn again from the server, so its page holds the new labels before anything saves it
+  // and the right-hand list is fetched again, so labels just put on other files show there too
+  if (current !== null) await openFile(current);
+  await loadLabels();
+}
+document.getElementById("bulkgo").addEventListener("click", async () => {
+  if (busy) return;
+  findMatches.typed = true;  // labelling with the type shown counts as picking it
+  busy = true;
+  await flush();
+  try {
+    const r = await api("/api/labelall", {method: "POST", body: JSON.stringify(bulkScope())});
+    lastBulk = r;
+    document.getElementById("bulkundo").hidden = !r.added.length;
+    document.getElementById("breplace").checked = false;
+    await refreshAll(); await findMatches();
+    const doneFiles = new Set(r.added.filter(a => (files.find(f => f.id === a.file) || {}).done).map(a => a.file)).size;
+    say(`Labelled ${r.added.length}` + (r.removed.length ? `, replacing ${r.removed.length}` : "") +
+      (doneFiles ? `, in ${doneFiles} file${doneFiles === 1 ? "" : "s"} you'd marked done` : "") +
+      ".", true);
+  } catch (e) { say(`Couldn't label them: ${e.message}.`); } finally { busy = false; }
+});
+// the reverse of Label every match: every label whose text is the phrase, in the scope set, of any type
+document.getElementById("bulkoff").addEventListener("click", async () => {
+  if (busy) return;
+  busy = true;
+  await flush();
+  try {
+    const r = await api("/api/unlabelall", {method: "POST", body: JSON.stringify(bulkScope())});
+    lastBulk = r;
+    document.getElementById("bulkundo").hidden = !r.removed.length;
+    await refreshAll(); await findMatches();
+    say(`Removed ${r.removed.length}.`, true);
+  } catch (e) { say(`Couldn't remove them: ${e.message}.`); } finally { busy = false; }
+});
+document.getElementById("bulkundo").addEventListener("click", async () => {
+  if (!lastBulk || busy) return;
+  busy = true;
+  await flush();
+  try {
+    const back = lastBulk.added.length ? 0 : lastBulk.removed.length;  // undoing a removal puts labels back
+    const r = await api("/api/unlabel", {method: "POST", body: JSON.stringify({labels: lastBulk.added, restore: lastBulk.removed})});
+    lastBulk = null; document.getElementById("bulkundo").hidden = true;
+    await refreshAll(); await findMatches();
+    say(back ? `Put back ${back}.` : `Removed ${r.removed}.`, true);
+  } catch (e) { say(`Couldn't undo: ${e.message}.`); } finally { busy = false; }
+});
+document.getElementById("btype").addEventListener("input", () => { findMatches.typed = true; findMatches(); });
+// Web addresses: every http:// or https:// address in the scope set above, listed for review, then labelled at once
+function webScope() {
+  return {urls: true, scope: document.getElementById("lscope").value, file: current,
+    replace: document.getElementById("webreplace").checked};
+}
+async function findWeb() {
+  const b = webScope(), where = b.scope === "file" ? "this file" : b.scope === "case" ? "this case" : "all cases";
+  const count = document.getElementById("webcount"), list = document.getElementById("weblist");
+  const go = document.getElementById("webgo");
+  if (current === null && b.scope !== "all") { count.textContent = "Open a file first, or pick All cases."; return; }
+  await flush();
+  let r;
+  try { r = await api("/api/find", {method: "POST", body: JSON.stringify(b)}); } catch (e) {
+    count.textContent = `Couldn't look: ${e.message}.`; return;
+  }
+  const total = r.matches + (b.replace ? r.overlapping : 0);
+  count.textContent = r.matches || r.overlapping
+    ? `${r.matches} web address${r.matches === 1 ? "" : "es"} not labelled yet in ${where}` +
+      (r.overlapping ? `, and ${r.overlapping} overlapping a label` : "") + "."
+    : `Every web address in ${where} is labelled as a website.`;
+  const byFile = Object.fromEntries(files.map(f => [f.id, f]));
+  list.innerHTML = "";
+  for (const it of r.items.filter(it => b.replace || !it.overlapping)) {
+    const li = document.createElement("li"), loc = document.createElement("span");
+    loc.className = "loc"; loc.textContent = `${byFile[it.file] ? byFile[it.file].name : ""} · ${it.location}`;
+    li.append(it.text, loc); list.appendChild(li);
+  }
+  if (r.items.length < r.matches + r.overlapping) {
+    const li = document.createElement("li"); li.textContent = `and ${r.matches + r.overlapping - r.items.length} more`;
+    list.appendChild(li);
+  }
+  list.hidden = !list.children.length;
+  document.getElementById("webreplacebox").hidden = !r.overlapping;
+  document.getElementById("webreplacetext").textContent =
+    `Also label ${r.overlapping} that overlap a label already there, replacing it`;
+  go.hidden = !total; go.textContent = `Label ${total} as Website or handle`;
+}
+// a list found for one scope or file is cleared when either changes, so nothing is labelled from an old list
+function resetWeb() {
+  document.getElementById("webcount").textContent = "";
+  document.getElementById("weblist").hidden = true; document.getElementById("weblist").innerHTML = "";
+  document.getElementById("webreplacebox").hidden = true; document.getElementById("webreplace").checked = false;
+  document.getElementById("webgo").hidden = true;
+}
+document.getElementById("lscope").addEventListener("input", resetWeb);
+document.getElementById("webfind").addEventListener("click", findWeb);
+document.getElementById("webreplace").addEventListener("input", findWeb);
+document.getElementById("webgo").addEventListener("click", async () => {
+  if (busy) return;
+  busy = true;
+  await flush();
+  try {
+    const r = await api("/api/labelall", {method: "POST", body: JSON.stringify(webScope())});
+    lastBulk = r;
+    document.getElementById("bulkundo").hidden = !r.added.length;
+    document.getElementById("webreplace").checked = false;
+    await refreshAll(); await findMatches();
+    say(`Labelled ${r.added.length} web address${r.added.length === 1 ? "" : "es"}` +
+      (r.removed.length ? `, replacing ${r.removed.length}` : "") + ".", true);
+  } catch (e) { say(`Couldn't label them: ${e.message}.`); } finally { busy = false; }
+  await findWeb();
+});
+document.getElementById("breplace").addEventListener("input", findMatches);
+
+async function showLabel(l) {
+  if (current !== l.file) await openFile(l.file);
+  const m = document.querySelector(`pre[data-seg="${l.segment}"] mark[data-start="${l.start}"]`);
+  if (!m) return;
+  document.querySelectorAll("mark.found").forEach(x => x.classList.remove("found"));
+  m.classList.add("found"); m.scrollIntoView({block: "center"});
+  m.tabIndex = -1; m.focus({preventScroll: true});
+}
+
+// what kind of file, from its name, so the list tells a questionnaire from a policy at a glance
+const KINDS = [
+  ["questionnaire", "Questionnaire", /questionnaire/i],
+  ["flow", "Flow of funds", /flow|funds/i],
+  ["policy", "Policy", /polic|politique|procedure/i],
+  ["image", "Image", /\.(png|jpe?g|tiff?|bmp|gif|webp)$/i],
+  ["zip", "Zip", /\.zip$/i],
+];
+function kindOf(name) {
+  const own = name.split(" · ").pop();
+  const k = KINDS.find(([, , re]) => re.test(own));
+  return k ? [k[0], k[1]] : ["other", "Other"];
+}
+
+// kinds picked in the file list; none picked shows every file. Kept in the browser, so a restart keeps them.
+// what the browser kept, or `fallback` when it's missing or damaged, so a bad value can't stop the page loading
+// the side panes: each one's width and whether it's hidden, kept in this browser
+const PANE_MIN = 180, PANE_MAX = 640;
+const panes = stored("redaction-labels-panes", {left: 300, right: 320, noleft: false, noright: false},
+  v => v && Number.isFinite(v.left) && Number.isFinite(v.right));
+function drawPanes() {
+  const lay = document.querySelector(".layout");
+  lay.style.setProperty("--left", `${panes.left}px`); lay.style.setProperty("--right", `${panes.right}px`);
+  lay.classList.toggle("noleft", !!panes.noleft); lay.classList.toggle("noright", !!panes.noright);
+  for (const [side, name] of [["left", "files"], ["right", "labels"]]) {
+    const hidden = !!panes["no" + side], b = document.getElementById("toggle" + side);
+    const label = `${hidden ? "Show" : "Hide"} the ${name} pane`;
+    b.textContent = (side === "left") === hidden ? "›" : "‹";
+    b.setAttribute("aria-label", label); b.title = label;
+    const g = document.getElementById("grip" + side);
+    g.setAttribute("aria-valuenow", hidden ? 0 : panes[side]);
+    const other = side === "left" ? "right" : "left";
+    const cap = Math.min(PANE_MAX, window.innerWidth - 480 - (panes["no" + other] ? 0 : panes[other]));
+    g.setAttribute("aria-valuemin", PANE_MIN); g.setAttribute("aria-valuemax", Math.max(PANE_MIN, cap));
+  }
+  localStorage.setItem("redaction-labels-panes", JSON.stringify(panes));
+}
+function setPane(side, width) {
+  // the text in the middle keeps at least 480px between the two panes
+  const other = side === "left" ? "right" : "left";
+  const room = window.innerWidth - 480 - (panes["no" + other] ? 0 : panes[other]);
+  panes[side] = Math.max(PANE_MIN, Math.min(PANE_MAX, room, Math.round(width))); panes["no" + side] = false; drawPanes();
+}
+for (const side of ["left", "right"]) {
+  const grip = document.getElementById("grip" + side);
+  document.getElementById("toggle" + side).addEventListener("click", e => {
+    e.stopPropagation(); panes["no" + side] = !panes["no" + side]; drawPanes();
+  });
+  document.getElementById("toggle" + side).addEventListener("pointerdown", e => e.stopPropagation());
+  grip.addEventListener("pointerdown", e => {
+    e.preventDefault(); grip.setPointerCapture(e.pointerId); grip.classList.add("dragging");
+    const move = ev => setPane(side, side === "left" ? ev.clientX : window.innerWidth - ev.clientX);
+    const up = () => { grip.classList.remove("dragging"); grip.removeEventListener("pointermove", move); };
+    grip.addEventListener("pointermove", move); grip.addEventListener("pointerup", up, {once: true});
+  });
+  grip.addEventListener("keydown", e => {
+    const step = e.shiftKey ? 64 : 16, grow = side === "left" ? 1 : -1;
+    if (e.key === "ArrowLeft") { e.preventDefault(); setPane(side, panes[side] - step * grow); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); setPane(side, panes[side] + step * grow); }
+    else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); panes["no" + side] = !panes["no" + side]; drawPanes(); }
+  });
+}
+drawPanes();
+function stored(key, fallback, ok) {
+  try { const v = JSON.parse(localStorage.getItem(key)); return ok(v) ? v : fallback; } catch (e) { return fallback; }
+}
+let picked = new Set(stored("redaction-labels-kinds", [], Array.isArray).filter(k => typeof k === "string"));
+function renderKinds() {
+  const box = document.getElementById("kinds");
+  box.innerHTML = "";
+  const counts = {};
+  files.forEach(f => { const k = kindOf(f.name)[0]; counts[k] = (counts[k] || 0) + 1; });
+  const all = document.createElement("button");
+  all.type = "button"; all.className = "kind"; all.textContent = `All ${files.length}`;
+  all.setAttribute("aria-pressed", picked.size ? "false" : "true");
+  all.dataset.f = "kind:"; all.addEventListener("click", () => { picked.clear(); keepKinds(); refocus("kind:"); });
+  box.appendChild(all);
+  for (const [key, name] of [...KINDS.map(k => [k[0], k[1]]), ["other", "Other"]]) {
+    if (!counts[key]) continue;
+    const b = document.createElement("button");
+    b.type = "button"; b.className = `kind ${key}`; b.textContent = `${name} ${counts[key]}`;
+    b.setAttribute("aria-pressed", picked.has(key) ? "true" : "false");
+    b.title = "Show this kind. Pick more than one to mix them.";
+    b.dataset.f = `kind:${key}`;
+    b.addEventListener("click", () => {
+      picked.has(key) ? picked.delete(key) : picked.add(key); keepKinds(); refocus(`kind:${key}`);
+    });
+    box.appendChild(b);
+  }
+}
+// a filter row is drawn again on each click, so keyboard focus goes back to the chip just pressed
+function refocus(f) { const b = document.querySelector(`[data-f="${f}"]`); if (b) b.focus(); }
+function keepKinds() {
+  localStorage.setItem("redaction-labels-kinds", JSON.stringify([...picked]));
+  renderKinds(); renderFiles();
+}
+
+// done or not done, on top of the kinds picked: "" shows both. Kept in the browser like the kinds.
+let doneFilter = stored("redaction-labels-status", "", v => ["", "todo", "done"].includes(v));
+function renderStatus(pool) {
+  const box = document.getElementById("status");
+  box.innerHTML = "";
+  const done = pool.filter(f => f.done).length;
+  for (const [key, name, n] of [["", "Done or not", pool.length], ["todo", "Not done", pool.length - done], ["done", "Done", done]]) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "kind"; b.textContent = `${name} ${n}`;
+    b.setAttribute("aria-pressed", doneFilter === key ? "true" : "false");
+    b.dataset.f = `done:${key}`;
+    b.addEventListener("click", () => {
+      doneFilter = key; localStorage.setItem("redaction-labels-status", JSON.stringify(key)); renderFiles();
+      refocus(`done:${key}`);
+    });
+    box.appendChild(b);
+  }
+}
+function renderFiles() {
+  const q = document.getElementById("filter").value.trim().toLowerCase();
+  const ol = document.getElementById("files");
+  ol.innerHTML = "";
+  const pool = files.filter(f => (!q || f.name.toLowerCase().includes(q)) && (!picked.size || picked.has(kindOf(f.name)[0])));
+  renderStatus(pool);
+  const shown = pool.filter(f => !doneFilter || (doneFilter === "done") === Boolean(f.done));
+  for (const f of shown) {
+    const li = document.createElement("li");
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("aria-current", current === f.id ? "true" : "false");
+    const state = f.skipped ? "no text" : (f.done ? `✓ ${f.labels}` : `${f.labels}`);
+    const [kind, kindName] = kindOf(f.name);
+    b.innerHTML = `<span class="fbody"><span class="kind ${kind}"></span><span class="fname"></span></span><span class="state"></span>`;
+    b.querySelector(".kind").textContent = kindName;
+    b.querySelector(".fname").textContent = f.name;
+    if (f.copies.length) {
+      const c = document.createElement("span"); c.className = "copies";
+      c.textContent = `Also saved as ${f.copies.map(n => n.split(" · ").pop()).join(", ")}. Labelled once.`;
+      b.querySelector(".fbody").appendChild(c);
+    }
+    b.querySelector(".state").textContent = state;
+    b.title = f.skipped ? `No text to label: ${f.skipped}` : (f.done ? `Done, ${f.labels} labels` : `${f.labels} labels so far`);
+    b.addEventListener("click", () => openFile(f.id));
+    li.appendChild(b); ol.appendChild(li);
+  }
+  document.getElementById("nomatch").hidden = shown.length > 0 || (!q && !picked.size && !doneFilter);
+}
+
+async function openFile(id, fromLink) {
+  const f = files.find(x => x.id === id);
+  // each file has its own address, so it can be bookmarked, reloaded, or opened in a second tab
+  if (f && location.pathname !== `/f/${f.key}`) history[fromLink ? "replaceState" : "pushState"](null, "", `/f/${f.key}`);
+  keepPlaceNow(); moving = true;
+  try { await openFileNow(id); } finally { moving = false; }
+}
+async function openFileNow(id) {
+  await flush();
+  const doc = document.getElementById("doc");
+  doc.innerHTML = `<p class="loading" role="status">${SPINNER}Opening the file.</p>`;
+  let data;
+  try { data = await api(`/api/file/${id}`); } catch (e) {
+    doc.innerHTML = `<p class="empty"></p>`;
+    doc.firstChild.textContent = `Couldn't open the file: ${e.message}. Check the terminal is still running, then try again.`;
+    return;
+  }
+  if (current !== id) resetWeb();
+  current = id; segments = data.segments; labels = data.labels; done = data.done; rev = data.rev;
+  say(data.stale || ""); renderFiles(); renderDoc(); renderLabels(); queueFind();
+  const f = files.find(x => x.id === id);
+  localStorage.setItem("redaction-labels-last", f.key);
+  goToPlace(f);
+  if (hideTpl) loadTemplate();
+  document.getElementById("done").disabled = false;
+  document.getElementById("openfile").disabled = false;
+  document.getElementById("done").title = "";
+}
+
+function renderDoc() {
+  const doc = document.getElementById("doc");
+  doc.innerHTML = "";
+  const f = files.find(x => x.id === current);
+  if (!segments.length) {
+    doc.innerHTML = `<p class="empty"></p>`;
+    doc.firstChild.textContent = f && f.skipped
+      ? `This file has no text the redactor can read (${f.skipped}), so there's nothing to label. Mark it done and move on.`
+      : "This file has no text. Mark it done and move on.";
+  }
+  let hiddenTpl = 0;
+  const tpl = hideTpl ? tplFor[current] : null;
+  // a hidden copy of a cell that's labelled elsewhere in the file shows, so a copy left unlabelled is never out of sight
+  const labelled = new Set(labels.map(l => squash(segments[l.segment].text).toLowerCase()));
+  segments.forEach((seg, i) => {
+    if (tpl && tpl[i] && !labels.some(l => l.segment === i) && !labelled.has(squash(seg.text).toLowerCase())) {
+      hiddenTpl++; return;
+    }
+    const s = document.createElement("section"); s.className = "seg"; s.dataset.seg = i;
+    const loc = document.createElement("div"); loc.className = "loc"; loc.textContent = seg.location;
+    if (seg.hidden) {
+      const tag = document.createElement("span"); tag.className = "hiddensheet"; tag.textContent = "hidden sheet";
+      tag.title = "This sheet is hidden in the workbook. It's still sent with the file, so it's redacted too.";
+      loc.appendChild(tag);
+    }
+    const pre = document.createElement("pre"); pre.dataset.seg = i;
+    if (/(^| )p\. \d+(, scanned)?$|(^| )image$/.test(seg.location)) pre.classList.add("prose");
+    // editable only so the keyboard can move a caret and select (Shift and the arrow keys); every edit is blocked
+    pre.contentEditable = "true"; pre.spellcheck = false;
+    pre.setAttribute("role", "textbox"); pre.setAttribute("aria-readonly", "true");
+    pre.setAttribute("aria-multiline", "true"); pre.setAttribute("aria-label", seg.location || "text");
+    pre.addEventListener("beforeinput", e => e.preventDefault());
+    // a dead key (Option+E, then E) composes text that beforeinput can't cancel, so the server's text is drawn again
+    const repaint = () => paint(pre, segments[i].text, labels.filter(l => l.segment === i));
+    pre.addEventListener("compositionend", repaint);
+    pre.addEventListener("input", repaint);
+    ["paste", "drop", "cut"].forEach(k => pre.addEventListener(k, e => e.preventDefault()));
+    pre.addEventListener("keydown", e => {
+      if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeAtCaret(pre); }
+      else if (e.key === "Enter") e.preventDefault();
+    });
+    paint(pre, seg.text, labels.filter(l => l.segment === i));
+    s.append(loc);
+    if (seg.context) {
+      const ctx = document.createElement("div"); ctx.className = "ctx"; ctx.textContent = seg.context;
+      s.append(ctx);
+    }
+    s.append(pre); doc.appendChild(s);
+  });
+  if (hiddenTpl) {
+    const note = document.createElement("p"); note.className = "tplnote";
+    note.textContent = `${hiddenTpl} template cell${hiddenTpl === 1 ? "" : "s"} hidden. `;
+    const show = document.createElement("button"); show.type = "button"; show.textContent = "Show them";
+    show.addEventListener("click", () => setHideTpl(false));
+    note.appendChild(show); doc.prepend(note);
+  }
+  const d = document.getElementById("done");
+  d.setAttribute("aria-pressed", done ? "true" : "false");
+  d.textContent = done ? "✓ File done" : "Mark file done";
+}
+
+// offsets: begin
+// Labels count characters as Python does (one per code point), the way the server checks and scores them. A
+// JavaScript string counts UTF-16 units, two for an emoji, so the page converts at the edge: toUnit when drawing,
+// toChar when reading a selection.
+function toUnit(text, ch) {
+  let u = 0;
+  for (let c = 0; c < ch && u < text.length; c++) u += text.codePointAt(u) > 0xffff ? 2 : 1;
+  return u;
+}
+function toChar(text, unit) {
+  let c = 0;
+  for (let u = 0; u < unit && u < text.length; c++) u += text.codePointAt(u) > 0xffff ? 2 : 1;
+  return c;
+}
+// offsets: end
+
+// A PDF page breaks lines where the page ran out of width, not where a sentence ends. A break is drawn as a space
+// when the next line starts with a lower-case letter or a digit and the line before doesn't end a sentence. Only the
+// drawing changes: every character, the break included, is still in the text, so offsets count the same.
+const SOFT_BREAK = /(?<![.!?:;\n-])\n(?=[\p{Ll}\d(])/gu;
+// `soft` holds the soft breaks' positions in the whole segment, found once, so a label next to a break never changes
+// how it draws; `from` is where this slice starts in the segment.
+function softBreaks(text) { return new Set([...text.matchAll(SOFT_BREAK)].map(m => m.index)); }
+function addText(parent, text, soft, from) {
+  let at = 0;
+  for (let k = 0; k < text.length; k++) {
+    if (!soft || !soft.has(from + k)) continue;
+    if (k > at) parent.appendChild(document.createTextNode(text.slice(at, k)));
+    const span = document.createElement("span"); span.className = "soft"; span.textContent = "\n";
+    parent.appendChild(span); at = k + 1;
+  }
+  if (at < text.length) parent.appendChild(document.createTextNode(text.slice(at)));
+}
+
+function paint(pre, text, own) {
+  pre.innerHTML = "";
+  const soft = pre.classList.contains("prose") ? softBreaks(text) : null;
+  let at = 0;
+  for (const lab of own) {
+    const l = {start: toUnit(text, lab.start), end: toUnit(text, lab.end), type: lab.type};
+    if (l.start > at) addText(pre, text.slice(at, l.start), soft, at);
+    const m = document.createElement("mark");
+    m.className = l.type; m.dataset.short = SHORT[l.type]; m.dataset.start = lab.start;
+    addText(m, text.slice(l.start, l.end), soft, l.start);
+    m.title = `${TYPES[l.type]}. Put the caret in it and press Delete, or double-click, to remove.`;
+    m.addEventListener("dblclick", e => { e.preventDefault(); removeLabel(lab); });
+    pre.appendChild(m); at = l.end;
+  }
+  if (at < text.length) addText(pre, text.slice(at), soft, at);
+}
+
+function offsetIn(pre, node, off) {
+  // characters before (node, off) inside pre, counting only text, never the type tags drawn by CSS
+  const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+  let total = 0, n;
+  while ((n = walker.nextNode())) {
+    if (n === node) return total + off;
+    total += n.textContent.length;
+  }
+  // the selection ended on an element boundary: count the text of the children before it
+  const range = document.createRange(); range.selectNodeContents(pre); range.setEnd(node, off);
+  return range.toString().length;
+}
+
+function addLabel(type, ev) {
+  if (waitIfBusy()) return;
+  // the hint answers a key or click of the reviewer's own, never anything the page does by itself
+  const hint = () => { if (ev && ev.isTrusted) say("Select some text first, then choose its type.", true); };
+  const sel = window.getSelection();
+  if (!sel.rangeCount || sel.isCollapsed) { hint(); return; }
+  const r = sel.getRangeAt(0);
+  const pre = r.startContainer.parentElement && r.startContainer.parentElement.closest("pre");
+  const preEnd = r.endContainer.parentElement && r.endContainer.parentElement.closest("pre");
+  if (!pre || pre !== preEnd) { say("A label has to sit inside one block of text."); return; }
+  const i = Number(pre.dataset.seg), text = segments[i].text;
+  let start = offsetIn(pre, r.startContainer, r.startOffset), end = offsetIn(pre, r.endContainer, r.endOffset);
+  while (start < end && /\s/.test(text[start])) start++;
+  while (end > start && /\s/.test(text[end - 1])) end--;
+  if (end <= start) { hint(); return; }
+  start = toChar(text, start); end = toChar(text, end);
+  if (labels.some(l => l.segment === i && start < l.end && l.start < end)) {
+    say("That overlaps a label already there. Remove the old one first (select it and press Delete)."); return;
+  }
+  labels.push({segment: i, start, end, type});
+  labels.sort((a, b) => a.segment - b.segment || a.start - b.start);
+  sel.removeAllRanges(); say("");
+  paint(pre, text, labels.filter(l => l.segment === i));
+  renderLabels(); queueSave(); redrawIfCopies(i);
+  if (allMode) labelEverywhere({segment: i, start, end, type}, squash([...text].slice(start, end).join("")));
+}
+// All mode: after a label goes on here, the same words get it everywhere else, as "Label every match" in all cases
+async function labelEverywhere(made, phrase) {
+  if (phrase.trim().length < 2 || busy) return;
+  busy = true;
+  const file = current;
+  try {
+    await flush();
+    const scope = document.getElementById("lscope").value;  // the scope set on the right: file, case, or all
+    const r = await api("/api/labelall", {method: "POST",
+      body: JSON.stringify({q: phrase, scope, file, type: made.type, replace: false})});
+    // Undo takes off the label made by hand too, so it puts things back as they were before the key was pressed
+    lastBulk = {added: [{file, ...made}, ...r.added], removed: r.removed};
+    document.getElementById("bulkundo").hidden = false;
+    if (r.added.length) await refreshAll();
+    await findMatches();
+    const files = new Set(r.added.map(a => a.file)).size;
+    const where = scope === "file" ? "this file" : scope === "case" ? "this case" : "all cases";
+    say(r.added.length
+      ? `All mode: labelled ${r.added.length} more in ${where} (${files} file${files === 1 ? "" : "s"}).`
+      : `All mode: no other matches in ${where}.`, true);
+  } catch (e) { say(`Labelled here, but couldn't label the other matches: ${e.message}.`); } finally { busy = false; }
+}
+
+function removeAtCaret(pre) {
+  if (waitIfBusy()) return;
+  const sel = window.getSelection();
+  if (!sel.rangeCount) return;
+  const r = sel.getRangeAt(0), i = Number(pre.dataset.seg);
+  const text = segments[i].text;
+  const a = toChar(text, offsetIn(pre, r.startContainer, r.startOffset));
+  const b = toChar(text, offsetIn(pre, r.endContainer, r.endOffset));
+  // a caret inside or at either end of a label picks it; a selection picks a label only if they share a character
+  const hit = labels.find(l => l.segment === i && (a === b ? l.start <= a && a <= l.end : l.start < b && a < l.end));
+  if (hit) { removeLabel(hit); say(""); }
+  else say("Put the caret in a label first.");
+}
+
+function removeLabel(l) {
+  if (waitIfBusy()) return;
+  labels = labels.filter(x => x !== l);
+  const pre = document.querySelector(`pre[data-seg="${l.segment}"]`);
+  paint(pre, segments[l.segment].text, labels.filter(x => x.segment === l.segment));
+  pre.focus(); renderLabels(); queueSave(); redrawIfCopies(l.segment);
+}
+// with template text hidden, a label made or removed on a cell shows or hides its hidden copies, so draw the file again
+function redrawIfCopies(i) {
+  const tpl = hideTpl ? tplFor[current] : null;
+  if (!tpl) return;
+  const words = squash(segments[i].text).toLowerCase();
+  if (!segments.some((seg, j) => j !== i && tpl[j] && squash(seg.text).toLowerCase() === words)) return;
+  keepPlaceNow(); renderDoc(); goToPlace(files.find(x => x.id === current));
+}
+
+// Saves run one after another (`saving` is the last one's promise), each carrying the revision the page drew, so a
+// save can never land on top of a label-all; flush() waits for any save already on its way.
+let rev = null, saving = Promise.resolve(), busy = false;  // busy: a label-all or undo is running
+function queueSave() { clearTimeout(saveTimer); saveTimer = setTimeout(save, 400); }
+async function flush() {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; save(); }
+  await saving;
+}
+function save() { saveTimer = null; saving = saving.then(saveNow); return saving; }
+async function saveNow() {
+  if (current === null) return;
+  try {
+    const r = await api(`/api/file/${current}`, {method: "POST", body: JSON.stringify({labels, done, rev})});
+    rev = r.rev;
+    const f = files.find(x => x.id === current); f.labels = r.labels; f.done = r.done; renderFiles();
+    await loadLabels();
+  } catch (e) {
+    if (e.status === 409) {
+      // the file's labels changed elsewhere: draw them again from the server, after this save chain settles
+      setTimeout(() => openFile(current).then(() =>
+        say("Not saved: the file changed elsewhere. Make the change again.")), 0);
+      return;
+    }
+    say(`Not saved: ${e.message}. Is the terminal still running?`);
+  }
+}
+function waitIfBusy() {
+  if (busy) say("Still labelling. One moment.");
+  return busy;
+}
+
+document.getElementById("done").addEventListener("click", () => {
+  if (waitIfBusy()) return;
+  done = !done; renderDoc(); queueSave();
+});
+document.getElementById("filter").addEventListener("input", renderFiles);
+function setHideTpl(on) {
+  keepPlaceNow();
+  hideTpl = on; localStorage.setItem("redaction-labels-hidetpl", on ? "1" : "0");
+  const b = document.getElementById("hidetpl");
+  b.setAttribute("aria-pressed", on ? "true" : "false"); b.textContent = on ? "✓ Hiding template text" : "Hide template text";
+  if (current !== null) { const f = files.find(x => x.id === current); renderDoc(); goToPlace(f); }
+  if (on) loadTemplate();
+}
+// The first ask reads every file in the folder, scans included, so it can take a while; the file stays usable.
+async function loadTemplate() {
+  const id = current;
+  if (id === null || tplFor[id]) return;
+  const finding = "Finding template text. The first time reads every file, so it can take a few minutes.";
+  const m = document.getElementById("msg"), before = m.textContent;
+  say(finding, true);
+  let data;
+  try { data = await api(`/api/template/${id}`); } catch (e) { say(`Couldn't find template text: ${e.message}.`); return; }
+  tplFor[id] = data.template;
+  if (m.textContent === finding) say(current === id ? before : "");  // put back a message about the file, if any
+  if (current === id && hideTpl && tplFor[id].length === segments.length) {
+    keepPlaceNow(); renderDoc(); goToPlace(files.find(x => x.id === id));
+  }
+}
+document.getElementById("hidetpl").addEventListener("click", () => setHideTpl(!hideTpl));
+// All mode is on unless the reviewer turned it off in this browser (Mo labels across all cases by default)
+let allMode = localStorage.getItem("redaction-labels-allmode") !== "0";
+function setAllMode(on) {
+  allMode = on; localStorage.setItem("redaction-labels-allmode", on ? "1" : "0");
+  const b = document.getElementById("allmode");
+  b.setAttribute("aria-pressed", on ? "true" : "false"); b.textContent = on ? "✓ All mode" : "All mode";
+  if (files.length) renderLabels();
+}
+document.getElementById("allmode").addEventListener("click", () => setAllMode(!allMode));
+setAllMode(allMode);
+setHideTpl(hideTpl);
+["lscope", "ltype", "lsearch"].forEach(id => document.getElementById(id).addEventListener("input", () => {
+  renderLabels(); queueFind();
+}));
+document.getElementById("clearfilter").addEventListener("click", () => {
+  document.getElementById("filter").value = ""; picked.clear();
+  doneFilter = ""; localStorage.setItem("redaction-labels-status", JSON.stringify("")); keepKinds();
+});
+document.getElementById("export").addEventListener("click", async e => {
+  e.preventDefault(); await flush();
+  const r = await fetch("/api/export", {headers: {"X-Token": TOKEN}});
+  if (!r.ok) { say("Export failed. Is the terminal still running?"); return; }
+  const name = (r.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement("a"); a.href = url; a.download = name ? name[1] : "labels.json";
+  document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+});
+document.addEventListener("keydown", e => {
+  const t = e.composedPath()[0];
+  if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+  const inText = t && t.closest && t.closest("pre[data-seg]");
+  if (t && !inText && (t.matches("input, textarea, select") || t.isContentEditable)) return;
+  const keys = Object.keys(TYPES), n = KEYS.indexOf(e.key);
+  if (n >= 0 && n < keys.length) { e.preventDefault(); addLabel(keys[n], e); }
+});
+let pickTimer = null;
+document.addEventListener("selectionchange", () => {
+  const m = document.getElementById("msg"), sel = window.getSelection();
+  if (m.classList.contains("hint") && sel.rangeCount && !sel.isCollapsed) say("");
+  // All mode: a phrase selected in the text becomes the search on the right, so the list and the count show every
+  // place it appears in the scope set there, before a key labels them
+  clearTimeout(pickTimer);
+  pickTimer = setTimeout(() => {
+    const sel = window.getSelection();
+    if (!allMode || !sel.rangeCount || sel.isCollapsed) return;
+    const r = sel.getRangeAt(0), el = n => n.nodeType === 1 ? n : n.parentElement;
+    const pre = el(r.startContainer) && el(r.startContainer).closest("pre[data-seg]");
+    if (!pre || pre !== (el(r.endContainer) && el(r.endContainer).closest("pre[data-seg]"))) return;
+    const phrase = squash(sel.toString());
+    const box = document.getElementById("lsearch");
+    if (phrase.length < 2 || phrase.length > 200 || phrase === box.value) return;
+    box.value = phrase; renderLabels(); queueFind();
+  }, 250);
+});
+window.addEventListener("beforeunload", () => { keepPlaceNow(); if (saveTimer) save(); });
+const themeButton = document.getElementById("theme");
+function applyTheme(theme) {
+  if (theme) document.documentElement.dataset.theme = theme; else delete document.documentElement.dataset.theme;
+  const dark = theme ? theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  themeButton.setAttribute("aria-pressed", dark ? "true" : "false");
+}
+applyTheme(localStorage.getItem("redaction-labels-theme"));
+themeButton.addEventListener("click", () => {
+  const dark = themeButton.getAttribute("aria-pressed") === "true";
+  localStorage.setItem("redaction-labels-theme", dark ? "light" : "dark"); applyTheme(dark ? "light" : "dark");
+});
+loadFiles().catch(e => say(`Couldn't load the files: ${e.message}. Restart label.py and open the new link.`));
+</script>
+</body>
+</html>
