@@ -5,9 +5,9 @@ where it came from (a sheet and cell, a PDF page, an email part) and, for a spre
 before it on the same row (usually the question it answers), so a name asked for by its field is caught. Files it
 can't turn into text are listed in `skipped` with the reason, never passed on as they are.
 
-Readers: openpyxl for XLSX and XLSM, pypdf (BSD) for PDFs with a text layer, the standard library for email (.eml),
-Word (.docx), plain text (.txt, .md, .csv, .json, .log), and zip archives, whose files are read with these same
-readers. Images, and PDFs with no text layer, are skipped: redacting them needs OCR, which isn't built yet.
+Readers: openpyxl for XLSX and XLSM, pdfium (pypdfium2) for a PDF's text and pypdf for its metadata, Tesseract OCR
+for images and scanned PDF pages, the standard library for email (.eml), Word (.docx), plain text (.txt, .md, .csv,
+.json, .log), and zip archives, whose files are read with these same readers.
 """
 
 from __future__ import annotations
