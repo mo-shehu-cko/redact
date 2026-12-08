@@ -2,6 +2,7 @@
 
 ## 8 Dec 2026
 
+- The words a company the name model finds is taken for the merchant by come only from the case's own merchant (`case(merchant=...)`), never from other names listed as merchants, such as an app's phrases to hide. With those, ordinary words made organisations into [MERCHANT] and left words beside them that the read-back refused.
 - An organisation the name model finds with one of the merchant's words in it is the merchant, at the start of a sentence too: "Wren Logistics sent it." and "Kestrel Wren Payments sent it." are "[MERCHANT] sent it." for Wren Kestrel Payments Ltd, where a merchant word that's also an ordinary word was left at a sentence start. The merchant's words are those of its name as the case gives it, never of a company a rule took for it, so one company taken for the merchant brings in no other ("Wren Logistics" never brings in "Harbour Logistics"), and a word naming what kind of company it is ("Bank", "Trust", "Savings") never counts, so a merchant named "Tembo Bank Ltd" doesn't take in every other bank.
 - A company-shaped phrase with a distinctive word of any of the merchant's terms is the merchant, whatever its word order or spelling around that word: "Wren Quokka Payments" and "Quoka Wren Payments" are [MERCHANT] for Quokka Wren Payments Ltd, with no word left. Since names ending in a company word stopped being people, these were left partly readable.
 - Labelling page: tick boxes on found currencies and web addresses; the label button labels only the ticked ones.

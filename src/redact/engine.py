@@ -1109,8 +1109,8 @@ class Run:
         self.merchant_res = []  # spellings of the case's own merchant the index can't match: initials, glued, spaced
         # one-word merchants the caller listed, hidden as written whatever the other layers skip
         self.listed_words = set()
-        # the distinctive words of the merchant as the case names it, never of a phrase a rule later took for it, so
-        # one company taken for the merchant can't bring in another ("Wren Logistics" bringing in "Zorvane Logistics")
+        # the distinctive words of the case's own merchant (`case_merchant`), never of a phrase a rule later took for
+        # it or of other listed names, so one company taken for the merchant can't bring in another
         self.merchant_words = set()
         self.listed_mid = set()  # ordinary words of a merchant's name, hidden only mid-sentence
         self.global_index = global_index
@@ -1155,11 +1155,6 @@ class Run:
                 self.keep.discard(term.lower())  # listing a company as a merchant overrides the built-in keep list
             self.merchant_terms.add(term)
         if explicit:
-            self.merchant_words |= {
-                w.lower()
-                for w in re.findall(r"[^\W_]+", _legal_free(name))
-                if len(w) >= 4 and w.lower() not in GENERIC_COMPANY_WORDS and not _kind_word(w)
-            }
             terms, res = merchant_forms(name, self.keep)
             self.merchant_terms |= terms
             self.merchant_res += res
@@ -1348,6 +1343,15 @@ class Run:
             t.lower()
             for t in self.merchant_terms
             if " " not in t and len(t) >= 4 and t.lower() not in GENERIC_COMPANY_WORDS
+        }
+
+    def case_merchant(self, name):
+        """The case's own merchant, as `Redactor.case(merchant=...)` names it: its distinctive words are the ones a
+        company the model finds needs to be taken for it. Other listed names and phrases never add words."""
+        self.merchant_words |= {
+            w.lower()
+            for w in re.findall(r"[^\W_]+", _legal_free(name))
+            if len(w) >= 4 and w.lower() not in GENERIC_COMPANY_WORDS and not _kind_word(w)
         }
 
     def _holds_merchant_word(self, phrase):

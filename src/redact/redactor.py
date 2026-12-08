@@ -379,6 +379,8 @@ class Redactor:
             judge=self.judge,
             hide=self.hide if hide is None else hide,
         )
+        if merchant:
+            case._run.case_merchant(merchant)
         case.give_names(institution=institutions, provider=providers, regulator=regulators)
         return case
 

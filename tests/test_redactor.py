@@ -1225,3 +1225,9 @@ def test_a_merchant_named_for_its_kind_never_takes_in_other_companies_of_that_ki
     case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Tembo Bank Ltd")
     case._model = _TagsAllOrgs("Quillmark Bank", "Tembo Bank")
     assert str(case.redact("Quillmark Bank paid. Tembo Bank paid.")) == "Quillmark Bank paid. [MERCHANT] paid."
+
+
+def test_only_the_cases_own_merchant_gives_the_words_a_company_is_taken_for_it_by():
+    redactor = Redactor(name_model="off", vocabulary=common_words(), names="merchant: Harbour Freight Services")
+    case = redactor.case(merchant="Tembo Heron Payments Ltd")
+    assert case._run.merchant_words == {"tembo", "heron"}
