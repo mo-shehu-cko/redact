@@ -789,19 +789,30 @@ def earlier_pdf_pages(data: bytes) -> list[str]:
     return [page.extract_text() or "" for page in PdfReader(io.BytesIO(data)).pages]
 
 
+# a line that starts a list item, not the rest of a word: "• item", "- item", "2. item", "a) item", "iv. item"
+_LIST_START_RE = re.compile(r"[ \t]*(?:[•●▪◦‣·*\-–—]|\d+[.)]|[a-z][.)]|[ivx]+[.)])(?:\s|$)")
+
+
 def _pdf_text(raw: str) -> str:
-    """pdfium's text for a page with its line breaks made "\n". pdfium marks a hyphen at a line end with U+FFFE; the
-    mark and the line break after it are dropped. Between two lower-case letters it was a word break, so "Kestrel-"
-    and "moor" read as "Kestrelmoor", the way a name list holds it. Anywhere else it's kept as "-", so "UK-" and
-    "origin" read as "UK-origin". A hyphen pdfium doesn't mark is an ordinary "-" and stays."""
+    """pdfium's text for a page with its line breaks made "\n". pdfium marks a hyphen at a line end with U+FFFE. It
+    was a word break, and the mark and the line break go, only when one line break follows it, a lower-case letter
+    comes before it and after the break, and the next line goes on with the paragraph rather than starting a list
+    item: "Kestrel-" and "moor" read as "Kestrelmoor", the way a name list holds it. Anywhere else it's kept as "-"
+    with its line breaks: "UK-" before "origin", a mark before a blank line or a bullet. A hyphen pdfium doesn't
+    mark is an ordinary "-" and stays."""
 
     def join(m: re.Match) -> str:
+        breaks = m.group(1)
+        lines = breaks.count("\n") + breaks.replace("\r\n", "").count("\r")
         # the neighbours are read, never consumed, so a mark one character after another still sees its own
         before = m.string[m.start() - 1] if m.start() else ""
         after = m.string[m.end()] if m.end() < len(m.string) else ""
-        return "" if before.islower() and after.islower() else "-"
+        word_break = before.islower() and after.islower() and lines <= 1
+        if word_break and lines == 1 and _LIST_START_RE.match(m.string, m.end()):
+            word_break = False
+        return "" if word_break else "-" + breaks
 
-    raw = re.sub("\ufffe+(?:\r\n|\r|\n)?", join, raw)
+    raw = re.sub("\ufffe+((?:\r\n|\r|\n)*)", join, raw)
     return raw.replace("\r\n", "\n").replace("\r", "\n")
 
 

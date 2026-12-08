@@ -346,10 +346,10 @@ def test_pdf_line_ends_and_line_end_hyphens():
     assert files._pdf_text("Kestrel\ufffe\r\nmoor\rPayouts\nLtd") == "Kestrelmoor\nPayouts\nLtd"
     assert files._pdf_text("Quill\ufffe\nfeather Okonkwo-\r\nFernsby") == "Quillfeather Okonkwo-\nFernsby"
     assert files._pdf_text("end\ufffe") == "end-"
-    assert files._pdf_text("x\ufffe\n\ny") == "x-\ny"  # one break only, and "\n" isn't a letter
-    assert files._pdf_text("UK\ufffe\r\norigin goods") == "UK-origin goods"
-    assert files._pdf_text("COVID\ufffe\n19 and Ab\ufffe\nCd") == "COVID-19 and Ab-Cd"
-    assert files._pdf_text("\ufffe\nstart") == "-start"
+    assert files._pdf_text("x\ufffe\n\ny") == "x-\n\ny"  # a blank line after it: two paragraphs
+    assert files._pdf_text("UK\ufffe\r\norigin goods") == "UK-\norigin goods"
+    assert files._pdf_text("COVID\ufffe\n19 and Ab\ufffe\nCd") == "COVID-\n19 and Ab-\nCd"
+    assert files._pdf_text("\ufffe\nstart") == "-\nstart"
     assert files._pdf_text("x\ufffe\ufffe\ny") == "xy"
     assert files._pdf_text("a\ufffe\nb\ufffe\nc") == "abc"  # one character between two marks
     assert files._pdf_text("in\ufffe\nt\ufffe\ner") == "inter"
@@ -1180,3 +1180,21 @@ def test_an_encrypted_pdf_cut_short_says_it_is_encrypted():
     whole = out.getvalue()
     doc = files.read_bytes("cut.pdf", whole[: int(len(whole) * 0.7)])
     assert doc.segments == [] and doc.skipped == "couldn't be read: it's encrypted, and the file ends early"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("first ends in ser\ufffe\n\nnew paragraph", "first ends in ser-\n\nnew paragraph"),
+        ("first ends in ser\ufffe\r\n\r\nnew paragraph", "first ends in ser-\n\nnew paragraph"),
+        ("a long\ufffe\n• bullet item", "a long-\n• bullet item"),
+        ("a long\ufffe\n- dash item", "a long-\n- dash item"),
+        ("an item\ufffe\n2. second item", "an item-\n2. second item"),
+        ("an item\ufffe\na) second item", "an item-\na) second item"),
+        ("an item\ufffe\niv. fourth item", "an item-\niv. fourth item"),
+        ("Kestrel\ufffe\nmoor Payouts", "Kestrelmoor Payouts"),
+        ("pay\ufffe\nments go out", "payments go out"),
+    ],
+)
+def test_a_marked_hyphen_joins_a_word_only_inside_a_paragraph(raw, expected):
+    assert files._pdf_text(raw) == expected
