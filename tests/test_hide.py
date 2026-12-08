@@ -166,7 +166,13 @@ def test_score_counts_a_hidden_keep_label_as_found(tmp_path, monkeypatch):
     ada = hidden["reviewers"]["Ada Reviewer"]
     assert ada["by_type"]["provider"] == {"labels": 1, "found": 1, "missed": 0, "recall": 1.0}
     assert ada["keep"]["regulator"] == {"labels": 1, "redacted": 0} and "provider" not in ada["keep"]
-    assert hidden["hide"] == ["provider"] and hidden["hidden"] == {"provider": 1}
+    assert hidden["hide"] == ["provider"] and hidden["hidden"] == {"provider": 1} and "judge_asked" not in hidden
+
+    def judged(folder):
+        return Redactor(name_model="off", vocabulary=common_words(), judge=lambda p, c: ("none", 0.1)).case()
+
+    asked = score.score(cases, [tmp_path / "labels"], judged, hide=["provider"])["judge_asked"]
+    assert asked["cases"] == 1 and asked["median"] == asked["max"] >= 1
 
 
 def test_a_checkout_persons_placeholder_is_left_alone():
@@ -327,3 +333,27 @@ def test_a_name_later_in_the_same_text_counts_at_the_start_of_a_sentence():
         str(_case("all").redact("Stripe refunded it. Paid by Stripe."))
         == "[PROVIDER-1] refunded it. Paid by [PROVIDER-1]."
     )
+
+
+def test_the_judge_is_not_asked_about_names_the_case_has_placed_or_a_pattern_hides():
+    asked = []
+
+    def judge(phrase, context):
+        asked.append(phrase)
+        return ("institution", 0.6) if phrase == "Zorvane" else ("none", 0.2)
+
+    case = Redactor(name_model="off", vocabulary=common_words(), judge=judge, hide="all").case(
+        merchant="Tembo Systems Ltd", people="Kemi Okafor"
+    )
+    out = str(case.redact("Tembo Systems pays Zorvane; Kemi Okafor uses Checkout Frames and the Malta Gaming Board."))
+    assert out == "[MERCHANT] pays [INSTITUTION-1]; [PERSON-1] uses [CHECKOUT] and the [REGULATOR-1]."
+    assert asked == ["Zorvane"]
+
+
+def test_a_case_asks_the_judge_about_at_most_so_many_names(monkeypatch):
+    from redact import engine
+
+    monkeypatch.setattr(engine, "JUDGE_MAX", 2)
+    case, asked = _judged_case({})
+    case.redact("Zorvane, Quillmark, Tavrosa, and Brindlecote met.")
+    assert len(asked) == 2 and case._run.why["judge.capped"] >= 2

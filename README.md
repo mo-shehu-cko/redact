@@ -80,7 +80,7 @@ By default, regulators, banks, card schemes, payment providers, currencies, Chec
 | A capitalised name no rule placed, at a level that hides keep types | A type being hidden, at 0.5 or above | It's hidden as that type in every text of the case |
 | A person the caller listed | Not asked | Always redacted |
 
-Anything else leaves the rules' decision as it was. A judge that fails is switched off for the case, and the trace counts `judge.failed`. Traces also count `judge.asked` and `judge.keep.<type>`, and a person the judge added has the rule `judge`.
+Anything else leaves the rules' decision as it was. A judge that fails is switched off for the case, and the trace counts `judge.failed`. Traces also count `judge.asked` and `judge.keep.<type>`, and a person the judge added has the rule `judge`. A case asks the judge about at most 500 phrases (`JUDGE_MAX`); past that the rules decide alone, and the trace counts `judge.capped`.
 
 The Decider runs on torch, which the app's own environment doesn't need: `StrandsJudge` starts `strands_worker.py` under another Python and talks to it over a pipe.
 

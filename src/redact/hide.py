@@ -263,12 +263,12 @@ class Hider:
             return text, counts
         passes = [
             ("date", _DATE_RE, self._date),
+            ("checkout", _CHECKOUT_RE, None),  # before bodies, so "Checkout Frames and the X Board" isn't one body
             ("regulator", _REGULATOR_LIST_RE, self._listed_body),
             ("regulator", _REGULATOR_NAME_RE, self._body_name),
             ("institution", _SCHEME_DOMAIN_RE, None),
             ("institution", _BANK_RE, self._bank),
             ("institution", _SCHEME_RE, self._named),
-            ("checkout", _CHECKOUT_RE, None),
             ("provider", _PROVIDER_RE, self._named),
             ("currency", _CURRENCY_RE, self._currency),
         ]
@@ -385,6 +385,11 @@ class Hider:
         if re.search(r"\d[\d,.]*[kKmM]?[ \t]*$", before) or re.match(r"[ \t]*[\d.,]*\d", after):
             return m.start(), m.end()
         return None
+
+
+def covered(phrase: str) -> bool:
+    """Whether a hiding pattern already hides part of `phrase` ("Checkout Frames", "Malta Gaming Board")."""
+    return Hider().hide(phrase, frozenset(TYPES) - {"date"}, Counter())[0] != phrase
 
 
 _AMBIGUOUS_CURRENCY = frozenset({"pound", "pounds", "sterling", "yen", "franc", "francs"})

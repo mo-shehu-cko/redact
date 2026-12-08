@@ -56,7 +56,7 @@ from redact.engine import (
     residual_candidates,
 )
 from redact.engine import known_word as engine_known
-from redact.hide import Hider, hide_types
+from redact.hide import Hider, covered, hide_types
 from redact.judge import KEEP_AT, KEEP_TYPES, PERSON_AT, make_judge
 
 
@@ -589,6 +589,8 @@ class CaseRedactor:
         run.context = text
         added = False
         for phrase in residual_candidates(output, run):
+            if self.hide and covered(phrase):
+                continue  # hidden by its type anyway ("Checkout Frames"), so not worth a call
             verdict = run.ask_judge(phrase)
             if verdict and verdict[0] == "person" and verdict[1] >= PERSON_AT:
                 run.rule = "judge"
@@ -606,12 +608,21 @@ class CaseRedactor:
         if run.judge is None or not kinds:
             return
         for phrase in _hide_candidates(text, self.vocabulary or common_words()):
-            if phrase in run.judge_kept:
+            if phrase in run.judge_kept or self._known_name(phrase) or covered(phrase):
                 continue
             verdict = run.ask_judge(phrase)
             if verdict and verdict[0] in kinds and verdict[1] >= KEEP_AT:
                 run.judge_kept[phrase] = verdict[0]
                 run.why[f"judge.hide.{verdict[0]}"] += 1
+
+    def _known_name(self, phrase: str) -> bool:
+        """A phrase the case has already placed: its merchant, a kept name, or a person."""
+        run, low = self._run, phrase.lower()
+        if low in run.keep or run._merchant_named([phrase]):
+            return True
+        merchant = {t.lower() for t in run.merchant_terms} | {w.lower() for w in run.listed_words}
+        people = {n.lower() for names in run.person_names.values() for n in names}
+        return low in merchant or low in people or any(w in merchant for w in low.split())
 
     def _gather(self, text: str) -> None:
         """At a hiding level, the names a text holds, recorded before any text is hidden, so a name hidden in one text

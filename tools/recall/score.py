@@ -158,6 +158,7 @@ def score(cases: list[tuple[str, Path, list[Path]]], label_paths: list[Path], fa
         "hidden": {},
     }
     hidden = Counter()
+    asked, capped = [], 0
     stats = defaultdict(
         lambda: {
             "labels": Counter(),
@@ -249,6 +250,10 @@ def score(cases: list[tuple[str, Path, list[Path]]], label_paths: list[Path], fa
                         if any(a < y and x < b for x, y in spans_by_seg.get(i, [])):
                             s["on_label"] += 1
                             c["on_label"] += 1
+        run = getattr(cr, "_run", None)
+        if run is not None:  # judge calls this case made, for the time a judge costs
+            asked.append(run.why["judge.asked"])
+            capped += bool(run.why["judge.capped"])
 
     for reviewer, s in sorted(stats.items()):
         by_type = {}
@@ -293,6 +298,10 @@ def score(cases: list[tuple[str, Path, list[Path]]], label_paths: list[Path], fa
     for (key, field), n in agree.items():
         out["agreement"].setdefault(key, {})[field] = n
     out["hidden"] = dict(sorted(hidden.items()))
+    if any(asked):
+        ordered = sorted(asked)
+        out["judge_asked"] = {"cases": len(ordered), "median": ordered[len(ordered) // 2], "max": ordered[-1]}
+        out["judge_capped_cases"] = capped
     return out
 
 

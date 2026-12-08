@@ -1086,6 +1086,10 @@ def name_from_local(local):
     return " ".join(p.capitalize() for p in parts) if len(parts) >= 2 else ""
 
 
+# the most calls a case makes to the judge, so a case of many files can't run for hours
+JUDGE_MAX = 500
+
+
 class Run:
     """State shared by every email in one input file."""
 
@@ -1287,8 +1291,12 @@ class Run:
 
     def ask_judge(self, phrase):
         """The judge's (type, confidence) for a phrase, asked once a case, in the text being read now. A judge that
-        fails is switched off for the case, so the rules decide alone, as with no judge."""
+        fails is switched off for the case, so the rules decide alone, as with no judge. Past `JUDGE_MAX` calls a case,
+        a new phrase gets no verdict and stays as the rules left it."""
         low = phrase.lower()
+        if low not in self.verdicts and self.why["judge.asked"] >= JUDGE_MAX:
+            self.why["judge.capped"] += 1
+            return None
         if low not in self.verdicts:
             try:
                 self.verdicts[low] = self.judge(phrase, self.context)
