@@ -1709,6 +1709,21 @@ ORG_ENDINGS = {
 }
 
 
+# a last word that makes a phrase a company ("Okafor Holdings", "Zorbalek Technologies"), as ORG_ENDINGS does a body
+COMPANY_ENDINGS = {
+    "holdings",
+    "technologies",
+    "solutions",
+    "systems",
+    "ventures",
+    "partners",
+    "labs",
+    "enterprises",
+    "industries",
+    "payments",
+}
+
+
 def _lone_word(value, vocabulary=frozenset()) -> bool:
     """One capitalised ordinary word on its own that isn't also a first name: "Customer", "POLICY". A lower-case hit
     ("obi" in "per chat w/ obi") isn't one: a word a writer didn't capitalise and a layer still took for a name is
@@ -1773,7 +1788,11 @@ def not_person(value, keep=()):
         role = TEAM_WORDS | ORG_ENDINGS | PUBLIC_BODIES | _ROLE_WORDS
         if all(w in role for w in rest) or JOB_TITLE_RE.fullmatch(" ".join(rest)):
             return True
-    if len(words) >= 2 and (words[-1] in ORG_ENDINGS or (words[0] in keep and words[0] not in _ACRONYM_BODIES)):
+    if len(words) >= 2 and (
+        words[-1] in ORG_ENDINGS
+        or words[-1] in COMPANY_ENDINGS
+        or (words[0] in keep and words[0] not in _ACRONYM_BODIES)
+    ):
         return True
     # a public body, or a name made only of public bodies ("FinCEN", "HMT/OFSI"), whichever rule found it; a
     # "task force" or "police force" is one too, though "Force" alone is a surname ("Ashley Force")

@@ -2,6 +2,7 @@
 
 ## 8 Dec 2026
 
+- A job title the name model takes into a name stays readable ("The Account Manager [PERSON-1]"); a title word that's also a first name stays part of the name ("Grace Partner Okafor" is hidden whole). Every organisation or company word at the end of a model name stays ("[PERSON-1] Holdings Group"), and a capitalised phrase ending in a plural company word (Holdings, Technologies, Solutions, Systems, Ventures, Partners, Labs, Enterprises, Industries, Payments) is a company, as one ending in Group already was, so an unknown one stays readable.
 - MAS (Monetary Authority of Singapore) stays readable when written in capitals. "Mas" in a name or as an ordinary word is treated like any other word.
 - The labelling page, the scoring script, and the reviewer zip are in `tools/recall`, importing `redact`.
 - Renamed from oe-redact to redact: install `redact`, import `redact`. `oe_redact` still imports as the same modules, and `python -m oe_redact.ner setup` still runs, until PACT and PATH switch.

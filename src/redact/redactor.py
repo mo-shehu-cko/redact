@@ -27,8 +27,10 @@ from redact.engine import (
     _ACRONYM_BODIES,
     CITIES,
     CITY_EXONYMS,
+    COMPANY_ENDINGS,
     COUNTRIES,
     GENERIC_COMPANY_WORDS,
+    JOB_TITLE_RE,
     LEGAL_ONLY,
     ORG_ENDINGS,
     POSTCODE_RE,
@@ -165,6 +167,23 @@ def _not_a_name_word(word, vocabulary):
     if low in COUNTRIES or low in CITIES or low in PUBLIC_BODIES or low in TEAM_WORDS or low in ORG_ENDINGS:
         return True
     return low in GENERIC_COMPANY_WORDS
+
+
+# words that end a body or a company named after a person: "Kemi Okafor FIU", "Okafor Holdings Group"
+_BODY_ENDINGS = ORG_ENDINGS | COMPANY_ENDINGS
+
+
+def _leading_title(words) -> int:
+    """How many words at the start of a model person span are a job title, with a name after them: 2 for "Account
+    Manager Kemi Okafor", 3 for "Head of Compliance Kemi Okafor", 0 for "Grace Partner Okafor". Every title word is an
+    ordinary word that's no one's first name, so a name is never taken for a title."""
+    for k in range(len(words) - 1, 0, -1):
+        head = [w.lower().strip(".,'’") for w in words[:k]]
+        if any(w not in ("of", "and", "&") and (w in name_words() or not engine_known(w)) for w in head):
+            continue
+        if JOB_TITLE_RE.fullmatch(" ".join(head)):
+            return k
+    return 0
 
 
 def _split_at_sentence_ends(spans, text):
@@ -478,14 +497,20 @@ class CaseRedactor:
             # an article the model took into the name ("The Kemi Okafor case") isn't part of it
             while len(words) > 1 and words[0].lower() in ("the", "our", "your"):
                 words = words[1:]
-            # a person span ending in an organisation word ("Kemi Okafor FIU", "Ada Agency") is a person beside a body,
-            # unless the words before it are no one's name ("Italian FIU", "Payments Team")
-            if len(words) >= 2 and words[-1].lower().strip(".,") in ORG_ENDINGS:
-                rest = words[:-1]
-                if all(_not_a_name_word(w, vocabulary) for w in rest):
-                    run.why["model.skip.body_ending"] += 1
-                    continue
-                words = rest
+            # a job title the model took into the name ("Account Manager Kemi Okafor") isn't part of it
+            title = _leading_title(words)
+            if title:
+                run.why["model.trim.title"] += 1
+                words = words[title:]
+            # a person span ending in organisation or company words ("Kemi Okafor FIU", "Okafor Holdings Group") is a
+            # person beside a body, unless the words before them are no one's name ("Italian FIU", "Payments Team")
+            ending = False
+            while len(words) >= 2 and words[-1].lower().strip(".,") in _BODY_ENDINGS:
+                words = words[:-1]
+                ending = True
+            if ending and all(_not_a_name_word(w, vocabulary) for w in words):
+                run.why["model.skip.body_ending"] += 1
+                continue
             if not words:
                 continue
             whole = " ".join(words)

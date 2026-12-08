@@ -863,6 +863,10 @@ def test_a_tab_is_a_cell_edge_for_a_name_word_alone():
         ("Rose Council wrote.", "Rose Council", "[PERSON-1] Council wrote."),
         ("Baker Agency wrote.", "Baker Agency", "[PERSON-1] Agency wrote."),
         ("London Council wrote.", "London Council", "London Council wrote."),
+        ("Okafor Holdings Group paid.", "Okafor Holdings Group", "[PERSON-1] Holdings Group paid."),
+        ("Okafor Holdings paid.", "Okafor Holdings", "[PERSON-1] Holdings paid."),
+        ("Kemi Okafor Payments Team paid.", "Kemi Okafor Payments Team", "[PERSON-1] Payments Team paid."),
+        ("Global Payments Group paid.", "Global Payments Group", "Global Payments Group paid."),
     ],
 )
 def test_a_person_span_ending_in_a_body_word(text, span, expected):
@@ -879,6 +883,55 @@ def test_a_role_the_model_tags_stays(text, span):
     case = Redactor(name_model="off").case()
     case._model = _TagsPattern(re.escape(span))
     assert str(case.redact(text)) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "span", "expected"),
+    [
+        (
+            "The Account Manager Kemi Okafor approved it.",
+            "Account Manager Kemi Okafor",
+            "The Account Manager [PERSON-1] approved it.",
+        ),
+        (
+            "The Account Manager Kemi Okafor approved it.",
+            "The Account Manager Kemi Okafor",
+            "The Account Manager [PERSON-1] approved it.",
+        ),
+        ("Senior Analyst Ada Obi wrote.", "Senior Analyst Ada Obi", "Senior Analyst [PERSON-1] wrote."),
+        (
+            "Head of Compliance Kemi Okafor wrote.",
+            "Head of Compliance Kemi Okafor",
+            "Head of Compliance [PERSON-1] wrote.",
+        ),
+        # a first name is never a title word, so the whole name goes
+        ("Grace Partner Okafor wrote.", "Grace Partner Okafor", "[PERSON-1] wrote."),
+        ("Mark Manager wrote.", "Mark Manager", "[PERSON-1] wrote."),
+        # a title with no name after it is left to the role rules
+        ("Your Account Manager signed.", "Your Account Manager", "Your Account Manager signed."),
+    ],
+)
+def test_a_job_title_the_model_takes_into_a_name_stays(text, span, expected):
+    case = Redactor(name_model="off", vocabulary=common_words()).case()
+    case._model = _TagsPattern(re.escape(span))
+    out = str(case.redact(text))
+    assert out == expected, (span, out)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Payment from Okafor Holdings today.", "Zorbalek Technologies Payments signed.", "Paid to Okafor Partners."],
+)
+def test_an_unknown_name_before_a_company_word_is_a_company_and_stays(text):
+    case = Redactor(name_model="off", vocabulary=common_words()).case()
+    assert str(case.redact(text)) == text
+
+
+def test_a_known_person_inside_a_company_name_is_still_hidden():
+    case = Redactor(name_model="off", vocabulary=common_words()).case()
+    case._model = _TagsPattern("Kemi Okafor")
+    out = str(case.redact("Kemi Okafor signed for Okafor Holdings."))
+    assert out == "[PERSON-1] signed for [PERSON-1] Holdings.", out
 
 
 def test_a_name_across_a_tab_keeps_its_cells():
