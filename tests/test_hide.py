@@ -360,8 +360,20 @@ def test_a_case_asks_the_judge_about_at_most_so_many_names(monkeypatch):
 
     monkeypatch.setattr(engine, "JUDGE_MAX", 2)
     case, asked = _judged_case({})
-    case.redact("Zorvane, Quillmark, Tavrosa, and Brindlecote met.")
-    assert len(asked) == 2 and case._run.why["judge.capped"] >= 2
+    case.redact("Zorvane, Quillmark, Tavrosa, Brindlecote, Ostrava, and Pellinore met.")
+    why = case._run.why
+    assert len(asked) == 4 and why["judge.asked.hide"] == 2 and why["judge.asked.person"] == 2
+    assert why["judge.capped.hide"] >= 1 and why["judge.capped.person"] >= 1
+
+
+def test_hiding_never_uses_up_the_person_checks_calls(monkeypatch):
+    from redact import engine
+
+    monkeypatch.setattr(engine, "JUDGE_MAX", 2)
+    case, _ = _judged_case({"Rose Baker": ("person", 0.95)})
+    case.redact("Zorvane, Quillmark, and Tavrosa met.")
+    assert case._run.why["judge.capped.hide"] >= 1
+    assert str(case.redact("Rose Baker signed.")) == "[PERSON-1] signed."
 
 
 def _named_case(hide="all", **kw):

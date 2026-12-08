@@ -625,7 +625,7 @@ class CaseRedactor:
         for phrase in _hide_candidates(text, self.vocabulary or common_words()):
             if phrase in run.judge_kept or self._known_name(phrase) or covered(phrase):
                 continue
-            verdict = run.ask_judge(phrase)
+            verdict = run.ask_judge(phrase, "hide")
             if verdict and verdict[0] in kinds and verdict[1] >= KEEP_AT:
                 run.judge_kept[phrase] = verdict[0]
                 run.why[f"judge.hide.{verdict[0]}"] += 1

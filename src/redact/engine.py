@@ -1086,7 +1086,7 @@ def name_from_local(local):
     return " ".join(p.capitalize() for p in parts) if len(parts) >= 2 else ""
 
 
-# the most calls a case makes to the judge, so a case of many files can't run for hours
+# the most calls a case makes to the judge for each purpose, so a case of many files can't run for hours
 JUDGE_MAX = 500
 
 
@@ -1289,18 +1289,21 @@ class Run:
             self.keep -= drop
             self.user_keep -= drop
 
-    def ask_judge(self, phrase):
+    def ask_judge(self, phrase, purpose="person"):
         """The judge's (type, confidence) for a phrase, asked once a case, in the text being read now. A judge that
-        fails is switched off for the case, so the rules decide alone, as with no judge. Past `JUDGE_MAX` calls a case,
-        a new phrase gets no verdict and stays as the rules left it."""
+        fails is switched off for the case, so the rules decide alone, as with no judge. Each purpose ("person" for
+        the person check, "hide" for a hiding level) has its own `JUDGE_MAX` calls a case, so hiding never uses up
+        the person check's; past them a new phrase gets no verdict and stays as the rules left it."""
         low = phrase.lower()
-        if low not in self.verdicts and self.why["judge.asked"] >= JUDGE_MAX:
+        if low not in self.verdicts and self.why[f"judge.asked.{purpose}"] >= JUDGE_MAX:
             self.why["judge.capped"] += 1
+            self.why[f"judge.capped.{purpose}"] += 1
             return None
         if low not in self.verdicts:
             try:
                 self.verdicts[low] = self.judge(phrase, self.context)
                 self.why["judge.asked"] += 1
+                self.why[f"judge.asked.{purpose}"] += 1
             except Exception:
                 self.verdicts[low] = None
                 self.why["judge.failed"] += 1
