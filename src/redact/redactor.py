@@ -356,6 +356,7 @@ class Redactor:
         self,
         *,
         merchant: str = "",
+        aliases=(),
         people: str = "",
         hide=None,
         institutions=(),
@@ -363,11 +364,16 @@ class Redactor:
         regulators=(),
     ) -> CaseRedactor:
         """A fresh token map for one case, on these shared settings. `merchant` is the case's own merchant, as the
-        case record names it (Salesforce account, folder), so it's always redacted. `people` adds names the record
-        holds. `institutions`, `providers`, and `regulators` are names the case knows to be of that type: hidden as
-        it when the level hides it, readable otherwise, and never taken for a person. `hide`, when given, replaces
-        the shared level for this case. Tokens never carry from one case to another."""
-        names = "\n".join(x for x in (self.names, f"merchant: {merchant}" if merchant else "", people) if x)
+        case record names it (Salesforce account, folder), so it's always redacted. `aliases` are its other names
+        (trading name, DBA, brands): redacted as it, and a company the model finds with one of their words is taken
+        for it too. `people` adds names the record holds; a `merchant: Name` line there is redacted as a company, but
+        its words never make a found company the merchant, since such a line can name another company.
+        `institutions`, `providers`, and `regulators` are names the case knows to be of that type: hidden as it when
+        the level hides it, readable otherwise, and never taken for a person. `hide`, when given, replaces the shared
+        level for this case. Tokens never carry from one case to another."""
+        aliases = [a.strip() for a in ([aliases] if isinstance(aliases, str) else aliases) if a and a.strip()]
+        own = "\n".join(f"merchant: {m}" for m in ([merchant] if merchant else []) + aliases)
+        names = "\n".join(x for x in (self.names, own, people) if x)
         case = self.case_class(
             names=names,
             keep=self.keep,
@@ -379,8 +385,8 @@ class Redactor:
             judge=self.judge,
             hide=self.hide if hide is None else hide,
         )
-        if merchant:
-            case._run.case_merchant(merchant)
+        for name in ([merchant] if merchant else []) + aliases:
+            case._run.case_merchant(name)
         case.give_names(institution=institutions, provider=providers, regulator=regulators)
         return case
 

@@ -1259,3 +1259,25 @@ def test_a_two_letter_ending_in_mixed_case_is_not_a_domain():
 def test_a_path_on_a_country_ending_stops_at_its_query():
     out = Redactor(name_model="off", vocabulary=common_words()).case().redact("Chat: wa.me/4915112345678?text=hello")
     assert "4915112345678" not in out and out.endswith("?text=hello")
+
+
+def test_an_alias_of_the_case_gives_words_a_found_company_is_taken_for_the_merchant_by():
+    # the Salesforce account name differs from the trading name the text uses
+    case = Redactor(name_model="off", vocabulary=common_words()).case(
+        merchant="Zorvik Ltd", aliases=["Heron Kestrel Payments"]
+    )
+    case._model = _TagsAllOrgs("Kestrel Heron Payments", "Heron Logistics")
+    out = str(case.redact("Kestrel Heron Payments sent it. Heron Logistics sent it. We asked Kestrel Heron Payments."))
+    assert out == "[MERCHANT] sent it. [MERCHANT] sent it. We asked [MERCHANT].", out
+    # with no model, the alias is still hidden as the merchant, as written
+    case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Zorvik", aliases="Heron Kestrel Pay")
+    assert case.redact("Paid by Heron Kestrel Pay.") == "Paid by [MERCHANT]."
+
+
+def test_a_merchant_line_among_the_people_gives_no_merchant_words():
+    # such a line can name another company the case's records hold, so its words don't make found companies merchants
+    case = Redactor(name_model="off", vocabulary=common_words()).case(
+        merchant="Zorvik Ltd", people="merchant: Heron Kestrel Payments"
+    )
+    assert case._run.merchant_words == {"zorvik"}
+    assert "[MERCHANT]" in case.redact("Heron Kestrel Payments sent it.")

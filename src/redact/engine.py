@@ -1354,8 +1354,9 @@ class Run:
         }
 
     def case_merchant(self, name):
-        """The case's own merchant, as `Redactor.case(merchant=...)` names it: its distinctive words are the ones a
-        company the model finds needs to be taken for it. Other listed names and phrases never add words."""
+        """The case's own merchant or one of its aliases, as `Redactor.case(merchant=..., aliases=...)` names them:
+        their distinctive words are the ones a company the model finds needs to be taken for it. Other listed names
+        and phrases never add words."""
         self.merchant_words |= {
             w.lower()
             for w in re.findall(r"[^\W_]+", _legal_free(name))
