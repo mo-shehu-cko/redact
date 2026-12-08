@@ -68,6 +68,11 @@
   .weblist { margin: 0; padding: 0 0 0 18px; max-height: 240px; overflow: auto; font-size: 13px; }
   .weblist li { overflow-wrap: anywhere; margin: 2px 0; }
   .weblist .loc { display: block; color: var(--muted); }
+  .weblist .webitem { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: none;
+    border: 0; padding: 4px 0; cursor: pointer; }
+  .weblist .webitem:hover, .weblist .webitem:focus-visible { text-decoration: underline; }
+  .weblist .webopen { font-size: 12px; margin: 0 0 6px; }
+  pre.found { outline: 3px solid var(--accent); outline-offset: 2px; }
   .bulk button:disabled { opacity: .5; cursor: not-allowed; }
   nav { background: var(--panel); border-right: 1px solid var(--line); padding: 0 var(--gutter) 16px;
     position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; }
@@ -473,9 +478,15 @@ async function findWeb() {
   const byFile = Object.fromEntries(files.map(f => [f.id, f]));
   list.innerHTML = "";
   for (const it of r.items.filter(it => b.replace || !it.overlapping)) {
-    const li = document.createElement("li"), loc = document.createElement("span");
+    const li = document.createElement("li"), go = document.createElement("button"), loc = document.createElement("span");
+    const open = document.createElement("button");
+    go.type = "button"; go.className = "webitem"; go.title = "Show it in this page";
     loc.className = "loc"; loc.textContent = `${byFile[it.file] ? byFile[it.file].name : ""} · ${it.location}`;
-    li.append(it.text, loc); list.appendChild(li);
+    go.append(it.text, loc); go.addEventListener("click", () => showPlace(it));
+    open.type = "button"; open.className = "webopen"; open.textContent = "Open the file";
+    open.title = "Open the original file in its Mac app, to check the page";
+    open.addEventListener("click", () => openOriginal(it.file));
+    li.append(go, open); list.appendChild(li);
   }
   if (r.items.length < r.matches + r.overlapping) {
     const li = document.createElement("li"); li.textContent = `and ${r.matches + r.overlapping - r.items.length} more`;
@@ -516,6 +527,22 @@ document.getElementById("webgo").addEventListener("click", async () => {
 });
 document.getElementById("breplace").addEventListener("input", findMatches);
 
+// a place found but not labelled has no mark yet, so the cell or page it's in is shown and outlined
+async function showPlace(it) {
+  if (current !== it.file) await openFile(it.file);
+  const m = document.querySelector(`pre[data-seg="${it.segment}"] mark[data-start="${it.start}"]`);
+  const el = m || document.querySelector(`pre[data-seg="${it.segment}"]`);
+  if (!el) return;
+  document.querySelectorAll(".found").forEach(x => x.classList.remove("found"));
+  el.classList.add("found"); el.scrollIntoView({block: "center"});
+  el.tabIndex = -1; el.focus({preventScroll: true});
+}
+async function openOriginal(id) {
+  try {
+    const r = await api(`/api/open/${id}`, {method: "POST", body: "{}"});
+    say(r.finder ? "Shown in Finder: open it from there." : "Opened in its app.", true);
+  } catch (e) { say(`Couldn't open it: ${e.message}.`); }
+}
 async function showLabel(l) {
   if (current !== l.file) await openFile(l.file);
   const m = document.querySelector(`pre[data-seg="${l.segment}"] mark[data-start="${l.start}"]`);

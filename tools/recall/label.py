@@ -612,6 +612,8 @@ def make_handler(state: State):
                             out["items"] = [
                                 {
                                     "file": f["file"],
+                                    "segment": f["segment"],
+                                    "start": f["start"],
                                     "location": state.read(f["file"]).segments[f["segment"]][0],
                                     "text": state.read(f["file"]).segments[f["segment"]][1][f["start"] : f["end"]][
                                         :300

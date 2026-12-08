@@ -1421,6 +1421,8 @@ def test_currencies_are_found_for_review_and_labelled_as_currencies(home):
         body = json.dumps({"currencies": True, "scope": "file", "file": i}).encode()
         found = json.loads(_call(base, state, "/api/find", body))
         assert [x["text"] for x in found["items"]] == ["EUR", "BTC", "euros", "pounds"]  # "a pound of" stays
+        text = state.read(i).segments[found["items"][0]["segment"]][1]
+        assert text[found["items"][0]["start"] :].startswith("EUR")  # each item says where it is, to jump to it
         out = json.loads(_call(base, state, "/api/labelall", body))
         assert len(out["added"]) == 4 and {x["type"] for x in out["added"]} == {"currency"}
         assert json.loads(_call(base, state, "/api/find", body))["matches"] == 0
