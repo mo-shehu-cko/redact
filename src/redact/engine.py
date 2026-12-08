@@ -537,9 +537,13 @@ _EIGHT_DIGIT_DATE = (
     r"(?:(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|1[0-2])(?:19|20)\d{2})"
     r"(?!\d)"
 )
+# a date-of-birth label in the languages the cases are written in
+_DOB_WORDS = (
+    r"dob|d\.o\.b\.?|date[\s_]+of[\s_]+birth|birth[\s_]*date|birthday|geburtsdatum|date\s+de\s+naissance"
+    r"|fecha\s+de\s+nacimiento|data\s+di\s+nascita|geboortedatum|data\s+de\s+nascimento|data\s+urodzenia"
+)
 DOB_RE = re.compile(
-    r"(?i)\b(born(?:\s+on)?|dob|d\.o\.b\.?|date\s+of\s+birth|birth\s*date|geburtsdatum|date\s+de\s+naissance"
-    r"|fecha\s+de\s+nacimiento)(?![a-z])[\s:.\-]*("
+    rf"(?i)\b(born(?:\s+on)?|{_DOB_WORDS})(?![a-z])[\s:.*\-]*("
     r"\d{4}[/.\-]\d{1,2}[/.\-]\d{1,2}"
     r"|\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}"
     r"|\d{1,2}[ \t]\d{1,2}[ \t]\d{4}(?!\d)"
@@ -592,7 +596,7 @@ SPELLED_PHONE_RE = re.compile(rf"(?i)\b{_DIGIT_WORD}(?:[\s,\-]+{_DIGIT_WORD}){{6
 # a bare domain with a path, as in "linkedin.com/in/tunde-adeyemi-123": the path can carry a name
 PATH_URL_RE = re.compile(rf"(?i)\b(?:[a-z0-9\-]+\.)+(?:{TLDS})/[^\s<>\"')\]]+")
 TITLE_NAME_RE = re.compile(r"\b(?:Mr|Mrs|Ms|Miss|Dr)\.?\s+([A-Z][a-z'’\-]+)")
-TITLE_ACRONYM_RE = re.compile(r"\b(?:Mr|Mrs|Ms|Miss|Dr)\.?[ \t]+([A-Z]{2,5})\b")
+TITLE_ACRONYM_RE = re.compile(r"\b(?:Mr|Mrs|Ms|Miss|Dr|MR|MRS|MS|MISS|DR)\.?[ \t]+([A-Z]{2,5})\b")
 CASEREF_RE = re.compile(r"\b0\d{7}\b")
 LONGNUM_RE = re.compile(r"(?<!\d\.)\b\d{7,}\b")  # not the fraction of a decimal
 AMOUNT_CUE_RE = re.compile(r"(?:[$€£¥]|\b(?:USD|EUR|GBP|AED|SGD|HKD|AUD|CAD|CHF|JPY|ILS)\b)\s*$", re.I)
@@ -1107,7 +1111,7 @@ class Run:
         # needs to read where a merchant operates. Street addresses and postcodes are always redacted.
         self.places = places
         self.addresses = set()  # street addresses found by the name model (redact.ner), replaced as [ADDRESS]
-        self.dob_values = set()  # dates given as the answer to a date-of-birth label, replaced as [DOB]
+        self.dob_values = set()  # dates (or a cell's text) given for a date-of-birth label, replaced as [DOB]
         self.case_ids = {}
         self._explicit = (-1, None)
         self.private_terms = set()  # everything the read-back must not find
@@ -2017,7 +2021,7 @@ def _phone_like(s):
     return sum(c.isdigit() for c in s) >= 9 and not DECIMAL_RE.fullmatch(s)
 
 
-DOB_HEADER_RE = re.compile(r"(?i)^\s*(?:dob|d\.o\.b\.?|date[ _]of[ _]birth|birth[ _]?date|birthday|geburtsdatum)\s*$")
+DOB_HEADER_RE = re.compile(rf"(?i)^\s*(?:{_DOB_WORDS})[\s:.*]*(?:\([^)]*\)[\s:.*]*)?$")
 # a whole cell that is a date: the forms a spreadsheet writes its date cells in (redact.files.date_text) and the
 # forms people type. Eight digits count only here and after a cue, where the column or label says it's a date.
 _ANY_DATE_RE = re.compile(
@@ -2027,10 +2031,63 @@ _ANY_DATE_RE = re.compile(
     rf"{_MONTH}\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+\d{{4}})\s*$"
 )
 # a field label that asks for a date of birth, as the cell before a spreadsheet's answer reads
-DOB_LABEL_RE = re.compile(
-    r"(?i)(?:\bdob|\bd\.o\.b\.?|\bdate[ _]of[ _]birth|\bbirth[ _]?date|\bbirthday|\bgeburtsdatum"
-    r"|\bdate\s+de\s+naissance|\bfecha\s+de\s+nacimiento)[\s:.\-]*$"
-)
+DOB_LABEL_RE = re.compile(rf"(?i)\b(?:{_DOB_WORDS})[\s:.*\-]*(?:\([^)]*\)[\s:.*\-]*)?$")
+_MONTH_NAMES = "january february march april may june july august september october november december".split()
+_WEEKDAY_RE = re.compile(r"(?i)^\s*(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+")
+_EXCEL_EPOCH = date(1899, 12, 30)
+
+
+def _month(word):
+    w = word.lower().rstrip(".")
+    return next((k for k, name in enumerate(_MONTH_NAMES, 1) if len(w) >= 3 and name.startswith(w)), None)
+
+
+def parse_date(text, serial=False):
+    """The date a cell or phrase writes, in the forms `_ANY_DATE_RE` reads, or None. Day before month when both
+    could be either. With `serial`, a whole number is an Excel date serial ("31120" is 14 March 1985)."""
+    t = _WEEKDAY_RE.sub("", text.strip())
+    t = re.sub(r"(?<=\d)(?:st|nd|rd|th)\b|\bof\b|,", " ", t)
+    parts = t.replace("/", " ").replace(".", " ").replace("-", " ").split()
+    try:
+        if serial and re.fullmatch(r"\d{1,7}", t) and 1 <= int(t) <= 2958465:
+            return date.fromordinal(_EXCEL_EPOCH.toordinal() + int(t))
+        if re.fullmatch(_EIGHT_DIGIT_DATE, t):
+            y, m, d = (t[:4], t[4:6], t[6:]) if t[:2] in ("19", "20") else (t[4:], t[2:4], t[:2])
+            return date(int(y), int(m), int(d))
+        if len(parts) != 3:
+            return None
+        names = [_month(p) if not p.isdigit() else None for p in parts]
+        if any(names):
+            k = next(i for i, n in enumerate(names) if n)
+            rest = [p for i, p in enumerate(parts) if i != k]
+            day, year = (rest[0], rest[1]) if len(rest[1]) == 4 else (rest[1], rest[0])
+            return date(int(year), names[k], int(day))
+        a, b, c = (int(p) for p in parts)
+        if len(parts[0]) == 4:
+            return date(a, b, c)
+        year = c + (1900 if c >= 30 else 2000) if c < 100 else c
+        return date(year, b, a) if b <= 12 else date(year, a, b)
+    except ValueError:
+        return None
+
+
+def date_spellings(d):
+    """The ways a document writes one date: ISO, day first and month first with "/", "." or "-", eight digits, and
+    with the month's name."""
+    full, short = _MONTH_NAMES[d.month - 1].capitalize(), _MONTH_NAMES[d.month - 1][:3].capitalize()
+    out = {d.isoformat(), f"{d.year}/{d.month:02d}/{d.day:02d}", f"{d.year}{d.month:02d}{d.day:02d}"}
+    out.add(f"{d.day:02d}{d.month:02d}{d.year}")
+    for day in {str(d.day), f"{d.day:02d}"}:
+        for month in {str(d.month), f"{d.month:02d}"}:
+            for sep in "/.-":
+                out |= {f"{day}{sep}{month}{sep}{d.year}", f"{month}{sep}{day}{sep}{d.year}"}
+            out.add(f"{day} {month} {d.year}")
+        for name in (full, short, short + "."):
+            out |= {f"{day} {name} {d.year}", f"{name} {day}, {d.year}", f"{name} {day} {d.year}"}
+            out.add(f"{day}-{name}-{d.year}")
+    th = f"{d.day}{'th' if 10 <= d.day % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(d.day % 10, 'th')}"
+    out |= {f"{th} {full} {d.year}", f"{th} of {full} {d.year}", f"{full} {th}, {d.year}"}
+    return out
 
 
 _PERSON_CELL_RE = re.compile(r"\[(?:EMAIL|EXTERNAL|PERSON|PHONE)(?:-\d+)?\]|@")
@@ -2039,6 +2096,12 @@ _PERSON_CELL_RE = re.compile(r"\[(?:EMAIL|EXTERNAL|PERSON|PHONE)(?:-\d+)?\]|@")
 def _birth_year(cell):
     years = [int(y) for y in re.findall(r"(?<!\d)(19\d{2}|20\d{2})(?!\d)", cell)]
     return bool(years) and 1900 <= years[0] <= date.today().year - 16
+
+
+def _as_dob(cell):
+    """A cell replaced as [DOB], with the spaces around it kept ("Arvelo, 14/03/1985," gives "Arvelo, [DOB],")."""
+    m = re.match(r"(\s*).*?(\s*)$", cell, re.S)
+    return f"{m.group(1)}[DOB]{m.group(2)}"
 
 
 def dob_columns(text, run):
@@ -2055,7 +2118,7 @@ def dob_columns(text, run):
             dated = [k for k, c in enumerate(cells) if _ANY_DATE_RE.match(c) and _birth_year(c)]
             if person and dated:
                 for k in dated:
-                    cells[k] = "[DOB]"
+                    cells[k] = _as_dob(cells[k])
                     run.counts["dob"] += 1
                 lines[i] = d.join(cells)
                 break
@@ -2072,7 +2135,7 @@ def dob_columns(text, run):
                 col, sep = hit[0], d
                 break
             if col is not None and d == sep and col < len(cells) and _ANY_DATE_RE.match(cells[col]):
-                cells[col] = "[DOB]"
+                cells[col] = _as_dob(cells[col])
                 run.counts["dob"] += 1
                 lines[i] = d.join(cells)
                 break
@@ -2124,8 +2187,13 @@ def redact_text(text, run):
     text = sub_count(SWIFT_RE, lambda m: f"{m.group(1)}{m.group(2)}[BIC]", text, run, "bic")
     text = sub_count(EIN_RE, "[EIN]", text, run, "ein")
     text = sub_count(DOB_RE, lambda m: f"{m.group(1)} [DOB]", text, run, "dob")
-    for value in sorted(run.dob_values, key=lambda v: (-len(v), v)):
-        text = sub_count(re.compile(rf"(?<![\w/.\-]){re.escape(value)}(?![\w/\-]|\.\d)"), "[DOB]", text, run, "dob")
+    if run.dob_values:
+        spellings = set()
+        for value in run.dob_values:
+            spellings |= date_spellings(value) if isinstance(value, date) else {value}
+        either = "|".join(re.escape(v) for v in sorted(spellings, key=lambda v: (-len(v), v)))
+        pattern = re.compile(rf"(?i)(?<![\w/.\-])(?:{either})(?![\w/\-]|\.\d)")
+        text = sub_count(pattern, "[DOB]", text, run, "dob")
     text = dob_columns(text, run)
     text = sub_count(SORT_RE, "[SORTCODE]", text, run, "sort_code")
     text = sub_count(VAT_RE, "[VAT]", text, run, "vat")

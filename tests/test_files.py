@@ -1125,3 +1125,30 @@ def test_a_made_up_object_number_is_left_out_of_the_rebuilt_pdf():
     fixed = files._repaired_pdf(cut)
     assert fixed is not None and len(fixed) < 2 * len(cut)
     assert _texts(files.read_bytes("cut.pdf", cut)) == PAGES[:2]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("14/03/1985", date(1985, 3, 14)),
+        ("1985-03-14", date(1985, 3, 14)),
+        ("19850314", date(1985, 3, 14)),
+        ("14031985", date(1985, 3, 14)),
+        ("Thursday, March 14, 1985", date(1985, 3, 14)),
+        ("14th of March 1985", date(1985, 3, 14)),
+        ("3/14/1985", date(1985, 3, 14)),
+        ("14 03 85", date(1985, 3, 14)),
+        ("31/02/1985", None),
+        ("Account 4417", None),
+    ],
+)
+def test_parse_date_reads_the_usual_forms(text, expected):
+    from redact.engine import parse_date
+
+    assert parse_date(text) == expected
+
+
+def test_parse_date_reads_an_excel_serial_only_when_asked():
+    from redact.engine import parse_date
+
+    assert parse_date("31120", serial=True) == date(1985, 3, 14) and parse_date("31120") is None

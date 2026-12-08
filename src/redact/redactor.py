@@ -30,6 +30,7 @@ from redact.engine import (
     CITY_EXONYMS,
     COMPANY_ENDINGS,
     COUNTRIES,
+    DOB_HEADER_RE,
     DOB_LABEL_RE,
     GENERIC_COMPANY_WORDS,
     JOB_TITLE_RE,
@@ -47,6 +48,7 @@ from redact.engine import (
     names_from_lines,
     normalise,
     not_person,
+    parse_date,
     read_back,
     redact_text,
     residual_candidates,
@@ -480,20 +482,29 @@ class CaseRedactor:
                     continue  # "80331 München", "09,Abu Dhabi": a place, which stays readable
                 run.addresses.add(_with_postcode(text, value, span.start))
                 continue
-            # a name stops at an opening bracket ("Kemi Okafor (MAS) signed"); what's in the brackets is another
-            # spelling of the same person unless it's kept ("Kemi Okafor (Ada)" hides both, "(MAS)" stays)
-            aside = ""
-            if "(" in value:
-                head, _, tail = value.partition("(")
-                inner = tail.split(")")[0].strip(" ,.;:_/")
-                if len(head.strip(" ,.;:_/")) >= 2:
-                    value = head.strip(" ,.;:_/")
-                    if inner[:1].isupper() and not kept_word(inner, run.keep):
-                        aside = inner
+            # a bracket inside a name isn't part of it: the name is the words around it ("Kemi (Kay) Okafor" is Kemi
+            # Okafor), and the capitalised words in the brackets are other spellings of the same person unless
+            # they're kept ("Kemi Okafor (Ada)" hides both, "Kemi Okafor (MAS)" keeps MAS, "(née Price)" hides Price)
+            aside: list[str] = []
+            base = text.index(value, span.start)
+            shown = value
+            bracket = re.search(r"[(\[]", value)
+            if bracket and len(value[: bracket.start()].strip(" ,.;:_/")) >= 2:
+                close = value.find(")" if bracket.group(0) == "(" else "]", bracket.end())
+                end = len(value) if close < 0 else close + 1
+                inner = value[bracket.end() : end].strip(" ,.;:_/)]")
+                words_inside = [w for w in re.findall(r"[^\s,;:/]+", inner) if w[:1].isupper()]
+                aside = [w for w in words_inside if not kept_word(w, run.keep)]
+                if len(words_inside) > 1 and aside == words_inside:
+                    aside.insert(0, " ".join(words_inside))
+                shown = value[: bracket.start()] + " " * (end - bracket.start()) + value[end:]
+                # a bracket inside the name: the whole span as written too, for a name of ordinary words, which is only
+                # hidden as written ("Grace (née Price) Baker")
+                if value[end:].strip(" ,.;:_/"):
+                    aside.append(value)
             # keep the words that read as a name: capitalised in the text, written in another script, or coined
             # words this pass capitalised; drop the rest ("mlro" in "the mlro is tunde adeyemi")
-            base = text.index(value, span.start)
-            found = list(re.finditer(r"[^\s/_,;:()]+", value))
+            found = list(re.finditer(r"[^\s/_,;:()\[\]]+", shown))
             words = [
                 m.group(0)
                 for k, m in enumerate(found)
@@ -549,7 +560,7 @@ class CaseRedactor:
             try:
                 run.person(
                     "name:" + whole.lower(),
-                    [value if len(words) == len(value.split()) else whole] + ([aside] if aside else []),
+                    [value if len(words) == len(value.split()) else whole] + aside,
                     strong=span.score >= STRONG_MODEL_SCORE,
                 )
             finally:
@@ -660,12 +671,21 @@ class CaseRedactor:
                 finally:
                     self._run.rule = "pattern"
 
-    def dob_field(self, label: str, value: str) -> None:
+    def dob_field(self, label: str, value: str, date_cell: bool = False) -> None:
         """A date given as the answer to a date-of-birth label (a spreadsheet's "Date of birth" cell, then the date
-        cell) is a date of birth wherever it's written in the case."""
+        cell) is a date of birth wherever it's written in the case, in any of the usual date forms."""
+        if label and DOB_LABEL_RE.search(label[-160:]):
+            self._dob(value, date_cell)
+
+    def _dob(self, value: str, date_cell: bool) -> None:
+        """A cell given as a date of birth: a date cell whatever its format, a cell that reads as a date, or a number
+        that's an Excel date serial (a date cell formatted "General")."""
         value = value.strip()
-        if label and DOB_LABEL_RE.search(label[-160:]) and _ANY_DATE_RE.match(value):
-            self._run.dob_values.add(value)
+        when = parse_date(value, serial=True)
+        if when is not None:
+            self._run.dob_values.add(when)
+        if date_cell or when is not None or _ANY_DATE_RE.match(value):
+            self._run.dob_values.add(value)  # as written too, for a format `parse_date` doesn't read
 
     def document(self, path: Path) -> RedactedDocument:
         """Any file, read by `redact.files` and redacted segment by segment, with this case's token map.
@@ -709,17 +729,18 @@ class CaseRedactor:
 
     def _document(self, doc) -> RedactedDocument:
         dob_columns: set[tuple[str, str]] = set()  # (sheet, column) under a date-of-birth header
-        for seg in doc.segments:
+        date_cells = set(getattr(doc, "dates_as_text", ()))
+        for i, seg in enumerate(doc.segments):
             self.name_field(seg.label, seg.text)
-            self.dob_field(seg.label, seg.text)
+            self.dob_field(seg.label, seg.text, i in date_cells)
             cell = _CELL_RE.search(seg.location)
             if cell is None:
                 continue
             column = (seg.location[: cell.start()] + cell.group(1), cell.group(2))
-            if len(seg.text) <= 60 and DOB_LABEL_RE.search(re.sub(r"\s*\([^)]*\)\s*$", "", seg.text)):
+            if len(seg.text) <= 60 and (DOB_HEADER_RE.match(seg.text) or DOB_LABEL_RE.search(seg.text)):
                 dob_columns.add(column)
-            elif column in dob_columns and _ANY_DATE_RE.match(seg.text):
-                self._run.dob_values.add(seg.text.strip())
+            elif column in dob_columns:
+                self._dob(seg.text, i in date_cells)
         self.prepare([doc.name, *(t for seg in doc.segments for t in (seg.location, seg.text))])
         name = str(self.redact(doc.name, source=f"{doc.name} name")) if doc.name else ""
         segments, reports = [], []

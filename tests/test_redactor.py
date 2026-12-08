@@ -810,7 +810,9 @@ def test_a_body_acronym_in_capitals_stays():
     assert out == "The PRA and the ICO wrote to us."
 
 
-@pytest.mark.parametrize("text", ["Ms MAS signed.", "Dr PRA signed.", "Mr. ICO signed.", "Signed by Miss MAS today."])
+@pytest.mark.parametrize(
+    "text", ["Ms MAS signed.", "Dr PRA signed.", "Mr. ICO signed.", "Signed by Miss MAS today.", "MS MAS SIGNED."]
+)
 @pytest.mark.parametrize("tagged", [False, True])
 def test_a_body_acronym_after_a_title_is_a_person(text, tagged):
     case = Redactor(name_model="off", vocabulary=common_words()).case()
@@ -835,6 +837,7 @@ def test_a_body_acronym_after_a_title_word_that_isnt_a_title_stays():
         (r"Kemi Okafor \(Ada\)", "Kemi Okafor (Ada) signed.", "[PERSON-1] ([PERSON-1]) signed."),
         (r"Kemi Okafor \(ada\)", "Kemi Okafor (ada) signed.", "[PERSON-1] (ada) signed."),
         (r"\(Kemi Okafor\)", "Signed (Kemi Okafor) today.", "Signed ([PERSON-1]) today."),
+        (r"Grace Baker \(MAS\)", "Grace Baker (MAS) signed.", "[PERSON-1] (MAS) signed."),
     ],
 )
 def test_a_name_the_model_runs_into_brackets_stops_at_the_bracket(span, text, expected):
@@ -1049,3 +1052,67 @@ def test_a_date_under_a_date_of_birth_column_is_hidden(tmp_path):
     texts = [t for _, t in case.document(tmp_path / "staff.xlsx").segments]
     assert texts[4] == texts[7] == "[DOB]"
     assert texts[5] == "01/06/2021" and texts[8] == "05/01/2022" and texts[9] == "15/03/1985"
+
+
+@pytest.mark.parametrize(
+    "span", ["Kemi (Kay) Okafor", "Grace (née Price) Baker", "Kemi [Kay] Okafor", "Kemi (Kay Price) Okafor"]
+)
+def test_a_name_with_a_bracket_inside_is_hidden_on_both_sides_and_inside(span):
+    case = Redactor(name_model="off", vocabulary=common_words()).case()
+    case._model = _TagsPattern(re.escape(span))
+    words = re.findall(r"[A-Z][a-z]+", span)
+    out = str(case.redact(f"{span} signed. Later {', '.join(words)} wrote."))
+    assert out.startswith("[PERSON-1] signed.") and not any(w in out for w in words), out
+
+
+def test_a_name_with_a_bracket_inside_is_the_words_around_the_bracket():
+    case = Redactor(name_model="off", vocabulary=common_words()).case()
+    case._model = _TagsPattern(re.escape("Kemi (Kay) Okafor"))
+    assert str(case.redact("Kemi (Kay) Okafor signed. kemi okafor wrote.")) == "[PERSON-1] signed. [PERSON-1] wrote."
+
+
+@pytest.mark.parametrize(
+    ("label", "fmt"),
+    [
+        ("Date Of Birth*", "dd/mm/yyyy"),
+        ("Data di nascita", "dd/mm/yyyy"),
+        ("Geboortedatum", "dd-mm-yyyy"),
+        ("Data de nascimento", "dd/mm/yyyy"),
+        ("DOB", "[$-F800]dddd, mmmm dd, yyyy"),
+        ("DOB", "General"),
+        ("DOB", 'yyyy"年"m"月"d"日"'),
+        ("Director DOB", "dd/mm/yyyy"),
+    ],
+)
+@pytest.mark.parametrize("layout", ["row", "column"])
+def test_a_date_of_birth_cell_is_hidden_whatever_its_label_language_or_format(tmp_path, label, fmt, layout):
+    openpyxl = pytest.importorskip("openpyxl")
+    from datetime import date
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    at = "B1" if layout == "row" else "B2"
+    if layout == "row":
+        ws["A1"] = label
+    else:
+        ws["A1"], ws["B1"], ws["A2"] = "Name", label, "Tunde Adeyemi"
+    ws[at] = date(1985, 3, 14)
+    ws[at].number_format = fmt
+    wb.save(tmp_path / "form.xlsx")
+    case = Redactor(name_model="off", vocabulary=common_words()).case(people="Tunde Adeyemi")
+    texts = [t for _, t in case.document(tmp_path / "form.xlsx").segments]
+    assert texts[-1] == "[DOB]" and label in texts, texts
+
+
+def test_a_date_of_birth_is_hidden_in_its_other_spellings_elsewhere_in_the_case(tmp_path):
+    _birth_workbook(tmp_path / "form.xlsx")
+    case = Redactor(name_model="off", vocabulary=common_words()).case(people="Tunde Adeyemi")
+    case.document(tmp_path / "form.xlsx")
+    out = str(case.redact("Seen 1985-03-14, 14 March 1985, March 14, 1985, 14.3.1985 and 3/14/1985. Paid 2021-06-01."))
+    assert out == "Seen [DOB], [DOB], [DOB], [DOB] and [DOB]. Paid 2021-06-01."
+
+
+def test_a_date_of_birth_in_a_csv_keeps_the_space_before_it():
+    case = Redactor(name_model="off", vocabulary=common_words()).case(people="Tunde Adeyemi")
+    out = str(case.redact('"Tunde Adeyemi", tunde@x.example, 14/03/1985, x\n'))
+    assert out.rstrip() == '"[PERSON-1]", [EXTERNAL-1], [DOB], x'
