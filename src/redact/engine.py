@@ -1197,7 +1197,10 @@ class Run:
             if n.lower().startswith("merchant:"):
                 self.add_merchant(n.split(":", 1)[1].strip(), explicit=True)
             else:
-                self.pending_people.append(n)
+                # a role line ("director: Rowan Summers") lists the person after the colon
+                role, colon, name = n.partition(":")
+                listed = name.strip() if colon and re.fullmatch(r"[^\W\d_][\w .'’&/-]{0,40}", role.strip()) else n
+                self.pending_people.append(listed or n)
 
     def add_merchant(self, name, explicit=False):
         """A company name, without its legal ending, and its first word when that word is distinctive."""
@@ -1563,6 +1566,10 @@ def known_word(word, vocabulary=None) -> bool:
     vocabulary = common_words() if vocabulary is None else vocabulary
     w = word.lower().strip("'’.-")
     if w in vocabulary:
+        return True
+    # a plural in "-ies" of a word in "-y" ("policies", "entities"), with 4 letters or more before the "y" so a surname
+    # isn't folded into a word ("Davies" isn't "davy")
+    if w.endswith("ies") and len(w) >= 7 and w[:-3] + "y" in vocabulary:
         return True
     for end in _ENDINGS:
         if w.endswith(end) and len(w) - len(end) >= 3:
@@ -2419,8 +2426,17 @@ def redact_text(text, run):
         for n in names:
             parts = [p for p in re.split(r"[\s,]+", n) if p]
             # a name made only of ordinary words ("Will", "Grace Hope", "Mark Price") goes only as written or in
-            # capitals; any other name goes in any case
-            replacements.append((n, tok, plain_name(n)))
+            # capitals; any other name goes in any case. A listed person's whole name goes in any case and either
+            # order ("rowan summers", "summers, rowan") unless a word of it is also a first name ("Will Grant"): its
+            # lone words still keep their case, so "we will" and "we will grant access" stay
+            whole = (
+                run.made_by.get(tok) == "listed"
+                and len(parts) >= 2
+                and not any(p.lower().strip(".") in name_words() for p in parts)
+            )
+            replacements.append((n, tok, plain_name(n) and not whole))
+            if whole and len(parts) == 2:
+                replacements += [(f"{parts[1]}, {parts[0]}", tok, False), (f"{parts[1]} {parts[0]}", tok, False)]
             if ascii_fold(n) != n:
                 replacements.append((ascii_fold(n), tok, False))
             if len(parts) < 2:

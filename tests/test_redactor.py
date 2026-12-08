@@ -1301,6 +1301,7 @@ def test_hidden_characters_and_lookalike_letters_never_let_a_name_through(text, 
     out = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Wron Kestrel Payments Ltd").redact(text)
     for part in gone:
         assert part not in out, out
+    assert re.search(r"\[[A-Z]+(?:-\d+)?\] (?:today|for terms)\.$", out), out
 
 
 def _brand_case(**kw):
@@ -1399,3 +1400,37 @@ def test_a_kept_company_with_its_product_or_a_kind_word_stays_readable():
     case = Redactor(name_model="off", vocabulary=common_words()).case(providers=["Okta"])
     out = str(case.redact(text + " Okta Verify signs in."))
     assert "Visa Direct" in out and "Stripe Radar" in out and "Okta Verify" in out and "[PERSON" not in out, out
+
+
+def test_a_plural_in_ies_is_an_ordinary_word_but_a_surname_like_one_is_not():
+    from redact.engine import known_word
+
+    assert known_word("policies") and known_word("entities") and known_word("parties")
+    assert not known_word("davies") and not known_word("humphries")
+    out = Redactor(name_model="off", vocabulary=common_words()).case().redact("Ask Owen Davies about our Policies.")
+    assert "Davies" not in out and "Policies" in out, out
+
+
+@pytest.mark.parametrize("people", ["Rowan Summers\nWill Grant", "director: Rowan Summers\ndirector: Will Grant"])
+@pytest.mark.parametrize(
+    "text", ["rowan summers confirmed it.", "Rowan summers confirmed it.", "summers, rowan confirmed it."]
+)
+def test_a_listed_persons_whole_name_is_hidden_in_any_case_and_order(people, text):
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case(people=people).redact(text)).lower()
+    assert "rowan" not in out and "summers" not in out and "[person-1] confirmed it." in out, out
+
+
+@pytest.mark.parametrize("people", ["Will Grant", "director: Will Grant"])
+def test_a_listed_name_made_of_first_name_words_keeps_its_case(people):
+    text = "We will grant access. The grant is annual. Will Grant signed."
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case(people=people).redact(text))
+    assert out == "We will grant access. The grant is annual. [PERSON-1] signed.", out
+
+
+def test_a_listed_lone_word_name_keeps_its_case():
+    out = str(
+        Redactor(name_model="off", vocabulary=common_words())
+        .case(people="Summers")
+        .redact("Long summers. Summers signed.")
+    )
+    assert out == "Long summers. [PERSON-1] signed.", out
