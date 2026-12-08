@@ -1283,3 +1283,21 @@ def test_a_merchant_line_among_the_people_gives_no_merchant_words():
     )
     assert case._run.merchant_words == {"zorvik"}
     assert "[MERCHANT]" in case.redact("Heron Kestrel Payments sent it.")
+
+
+@pytest.mark.parametrize(
+    "text, gone",
+    [
+        # an invisible character inside a merchant word
+        ("Paid by Wr​on Kestrel Payments Ltd today.", ("Wr​on", "Wron", "Kestrel")),
+        # a Cyrillic letter standing in for a Latin one, in the name and in an email
+        ("Paid by Wrоn Kestrel Payments Ltd today.", ("Wrоn", "Kestrel")),
+        ("Mail ops＠wrоnkestrel.com today.", ("wrоnkestrel", "wronkestrel")),
+        # fullwidth letters, which fold to ordinary ones
+        ("See ｗｒｏｎｋｅｓｔｒｅｌ.ｎｇ for terms.", ("ｗｒ", "wronkestrel", "ｎｇ", ".ng")),
+    ],
+)
+def test_hidden_characters_and_lookalike_letters_never_let_a_name_through(text, gone):
+    out = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Wron Kestrel Payments Ltd").redact(text)
+    for part in gone:
+        assert part not in out, out
