@@ -1877,12 +1877,13 @@ def test_a_title_and_its_acronym_stay(text):
         ("Zed QUILLFEATHER\nThe Quillfeather file.", "[PERSON-1]\nThe [PERSON-1] file."),
         ("Zed QUILLFEATHER\nThe quillfeather tool runs.", "[PERSON-1]\nThe [PERSON-1] tool runs."),
         ("Ifeoma ANTIBLANCHIMENT\nThe ifeoma tool runs.", "[PERSON-1]\nThe [PERSON-1] tool runs."),
-        ("Politique ANTIBLANCHIMENT\nLa politique décrit.", "[PERSON-1]\nLa [PERSON-1] décrit."),
-        ("## Politique ANTIBLANCHIMENT\nCette politique décrit.", "## [PERSON-1]\nCette [PERSON-1] décrit."),
-        ("Politique ANTIBLANCHIMENT\nLa sous-politique décrit.", "[PERSON-1]\nLa [PERSON-1] décrit."),
+        # a document noun in the heading stays; only the word in no word list goes
+        ("Politique ANTIBLANCHIMENT\nLa politique décrit.", "Politique [PERSON-1]\nLa politique décrit."),
+        ("## Politique ANTIBLANCHIMENT\nCette politique décrit.", "## Politique [PERSON-1]\nCette politique décrit."),
+        ("Politique ANTIBLANCHIMENT\nLa sous-politique décrit.", "Politique [PERSON-1]\nLa sous-politique décrit."),
         # an ordinary first name of such a heading keeps its case, and a contraction is no name
         ("Will QUILLFEATHER\nWe will sign.", "[PERSON-1]\nWe will sign."),
-        ("Politique ANTIBLANCHIMENT\nVoir l'antiblanchiment.", "[PERSON-1]\nVoir l'antiblanchiment."),
+        ("Politique ANTIBLANCHIMENT\nVoir l'antiblanchiment.", "Politique [PERSON-1]\nVoir l'antiblanchiment."),
     ],
 )
 def test_a_name_a_heading_gave_goes_in_lower_case_too(text, out):

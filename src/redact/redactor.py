@@ -481,8 +481,12 @@ class CaseRedactor:
         if self.vocabulary is not None:
             run.harvest(text)
             kept = {w for phrase in run.keep for w in phrase.split()} | LEGAL_ONLY | {"pte"}
-            for phrase in residual_candidates(text, run):
+            judged = set()
+            for phrase in residual_candidates(text, run, judged):
                 words = phrase.split()
+                if phrase in judged:
+                    run.person("name:" + phrase.lower(), [phrase], strong=True)
+                    continue
                 # a first name that is also a word ("Win", "Rose") counts as a word after the first position, so
                 # "Lucky Reel Bingo" is a brand while "Will Smith" is still checked
                 # a short word in capitals after one in title case counts as a word only if it's an acronym the

@@ -2914,8 +2914,9 @@ _NAME_BEFORE_FORM_RE = re.compile(r"(?<![\w&'’-])([A-Z][a-z]+)[ \t]+(?:Ltd|LTD
 
 
 # a person's neighbours that say the word next to them is a name, not part of a title: a kept or given name, an
-# acronym, a title, a company form ("Stripe OKAFOR", "Ama CEO", "Ms OBI", "Kemi LTD")
-_STRONG_TAGS = frozenset({"kept", "acronym", "title", "form", "bank"})
+# acronym, a title, a bank ("Stripe OKAFOR", "Ama CEO", "Ms OBI", "Chase OKOH"); a company form's is
+# `_NAME_BEFORE_FORM_RE`
+_STRONG_TAGS = frozenset({"kept", "acronym", "title", "bank"})
 
 
 def _tag_run(words, run, amount=False):
@@ -2923,7 +2924,8 @@ def _tag_run(words, run, amount=False):
     "bank" (a bank's or payment company's name), "place", "acronym" (one the engine knows, a currency, a region),
     "title" (Mr, Dr), "form" (Ltd, GmbH), "day" (a day or month), "ordinary" (a word in a word list, an article, a
     document noun), "short" (an ordinary word of 3 or 4 letters, which may be a first name: "Zed", "Ama"), "caps" (a
-    word in capitals in no word list: a surname or a code), or "name" (a word in title case in no word list)."""
+    word in capitals in no word list: a surname or a code), "code" (a country's code in capitals: "UK", "UAE"), or
+    "name" (a word in title case in no word list)."""
     vocabulary = run.vocabulary or None
     low = [w.lower().strip(".,'’") for w in words]
     tags = [""] * len(words)
@@ -2940,6 +2942,9 @@ def _tag_run(words, run, amount=False):
         )
         if j > i:
             tags[i:j] = ["kept"] * (j - i)
+        # a given company's first word is a surname after a first name ("Kemi Owusu" with Owusu Payments Ltd given)
+        elif run.name_part(low[i]) and not (i and tags[i - 1] == "" and not known_word(words[i - 1], vocabulary)):
+            tags[i] = "kept"
         i = max(j, i + 1)
     for i, (w, lw) in enumerate(zip(words, low, strict=True)):
         if tags[i]:
@@ -2947,14 +2952,17 @@ def _tag_run(words, run, amount=False):
         upper = bool(re.fullmatch(rf"[{_UP}\-]+", w))
         if lw in _FINANCE_BRANDS:
             tags[i] = "bank"
+        elif upper and len(lw) <= 3 and lw in COUNTRIES:
+            tags[i] = "code"
         elif lw in COUNTRIES or lw in CITIES:
             tags[i] = "place"
+        # a form of two letters in capitals reads as a surname after a first name ("Joao SA"), as an acronym does
+        elif lw in LEGAL_ONLY and not (upper and len(lw) <= 2):
+            tags[i] = "form"
         elif upper and (_known_acronym(w, run.keep, True, amount) or lw in _REGION_CODES):
             tags[i] = "acronym"
         elif w in TITLES:
             tags[i] = "title"
-        elif lw in LEGAL_ONLY:
-            tags[i] = "form"
         elif lw in _CALENDAR_WORDS:
             tags[i] = "day"
         elif lw in _DOCUMENT_WORDS | _BEFORE_ACRONYM | COMMON_TITLE_WORDS | SUSPECT_IGNORE | _DETERMINERS:
@@ -2979,6 +2987,11 @@ def _judge_run(words, line, run, amount=False):
     ("Politique KYC", "New ATM rollout", "Revolut EU replied") gives none, except a word in capitals of 5 letters or
     more in no word list ("Politique ANTIBLANCHIMENT")."""
     tags = _tag_run(words, run, amount)
+    # a country's code is a surname after a first name ("Ama UAE"), and a place anywhere else ("Stripe UK")
+    tags = [
+        ("caps" if k and tags[k - 1] in ("name", "short") else "place") if t == "code" else t
+        for k, t in enumerate(tags)
+    ]
     vocabulary = run.vocabulary or None
     titled_tags = [t for w, t in zip(words, tags, strict=True) if not re.fullmatch(rf"[{_UP}\-]+", w)]
     nameish = {"name", "short", "caps"}
@@ -2990,6 +3003,14 @@ def _judge_run(words, line, run, amount=False):
     strong = [
         t in _STRONG_TAGS and not (amount and w.lower() in _currency_codes()) for w, t in zip(words, tags, strict=True)
     ]
+
+    def goes_with(k):
+        """An acronym the engine knows, kept or not, goes with the person next to it; a kept company doesn't."""
+        low = words[k].lower()
+        return tags[k] == "acronym" or (
+            tags[k] == "kept" and words[k].isupper() and (_known_acronym(words[k], (), True) or low in _ACRONYM_BODIES)
+        )
+
     out = []
     i = 0
     while i < len(words):
@@ -3012,6 +3033,12 @@ def _judge_run(words, line, run, amount=False):
         )
         if person and 1 <= j - i <= 4:
             a, b = i, j
+            # an acronym next to a person goes with them, one kept as written too ("Ama CEO", "PEP OKOH", "Kemi
+            # SWIFT", "PRA OKAFOR")
+            while a and goes_with(a - 1):
+                a -= 1
+            while b < len(tags) and goes_with(b):
+                b += 1
             # a bank's name next to a person is a first name with them ("Chase OKOH", "Chase CEO")
             if a and tags[a - 1] == "bank":
                 a -= 1
@@ -3026,7 +3053,7 @@ def _judge_run(words, line, run, amount=False):
             and words[k + 1].lower() not in _REGION_CODES | _currency_codes()
             and not any(a <= k < b for a, b in out)
         ):
-            out.append((k, k + 1))
+            out.append((k, k + 2))
     return out
 
 
@@ -3080,8 +3107,9 @@ def _peel(value, run, written=None):
     return start, start + end
 
 
-def residual_candidates(text, run):
-    """Title-case phrases that no layer explained and the keep list does not cover."""
+def residual_candidates(text, run, judged=None):
+    """Title-case phrases that no layer explained and the keep list does not cover. The ones `_judge_run` found a
+    person are added to the set `judged` when one is given, to be registered as they are."""
     found = Counter()
     clean = TOKEN_RE.sub(" ", text)
     # a name in capitals in a line that isn't all capitals ("ZED QUILLFEATHER paid.") is read as title case; a
@@ -3148,8 +3176,12 @@ def residual_candidates(text, run):
             continue  # what's left is all in title case: TITLE_SEQ_RE's
 
         amount = bool(re.match(r"[ \t]*\d", clean[m.end() :]))
-        if 2 <= len(words) <= 4 and _judge_run(words, line, run, amount) and re.search(r"[a-z]", line):
-            runs.append((m.group(0), " ".join(title_case(w) for w in words)))  # counted by its last words
+        if 2 <= len(words) <= 4 and re.search(r"[a-z]", line):
+            for a, b in _judge_run(words, line, run, amount):
+                span = " ".join(words[a:b])
+                found[span] += 1
+                if judged is not None:
+                    judged.add(span)
     runs += _caps_line_names(clean, run)
     for m in _CAPS_BARREL_RE.finditer(clean):
         parts = m.group(0).split("-")
@@ -3220,7 +3252,7 @@ def residual_candidates(text, run):
         word = m.group(0)
         if (
             not j
-            or clean[j - 1] in ".!?:\n\"'("
+            or clean[j - 1] in ".!?:\n\"'(#*•"
             or word.lower() in CITIES
             or word.lower() in COUNTRIES
             or word.lower() in COMMON_TITLE_WORDS
