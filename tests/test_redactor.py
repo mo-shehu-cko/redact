@@ -2078,6 +2078,10 @@ def test_a_long_name_with_a_short_surname_in_capitals_is_hidden(text):
         "Bericht BIC\nDer Bericht gilt.",
         "Annexe UBO\nL'annexe décrit.",
         "Kbis SARL\nLe Kbis décrit.",
+        "Bilan SA\nLe bilan décrit.",
+        "Contrato SL\nEl contrato vale.",
+        "Uittreksel KVK\nHet uittreksel geldt.",
+        "Visura CCIAA\nLa visura vale.",
     ],
 )
 def test_a_title_with_an_acronym_the_engine_knows_stays(text):

@@ -2190,11 +2190,12 @@ _LAW_ACRONYMS = frozenset(
     "lcb lbc ft lcft lbcft wwft pld pbc pbcft cnil rgpd gdpr dsgvo gwg bafin cft ctf cdd edd pep peps sar str mlr "
     "amld".split()
 )
-# acronyms of banking, company forms, and everyday business a title or a sentence names ("Anlage IBAN", "Kbis SARL",
-# "New ATM rollout")
+# acronyms of banking, company forms, company registers, and everyday business a title or a sentence names ("Anlage
+# IBAN", "Kbis SARL", "Uittreksel KVK", "New ATM rollout")
 _BUSINESS_ACRONYMS = frozenset(
-    "iban bic swift ubo sepa bacs chaps sarl sas srl spa gmbh ag bv nv llc ltd plc atm uk us usa eu uae un pdf faq ceo "
-    "cfo coo cto cco mlro api url sms otp crm erp pos vat hr it id qr pin cvv sme ipo kpi sla".split()
+    "iban bic swift ubo sepa bacs chaps sarl sas srl spa sa sl gmbh ag bv nv llc ltd plc kvk cciaa "
+    "atm uk us usa eu uae un pdf faq ceo cfo coo cto cco mlro api url sms otp crm erp pos vat hr it id qr pin cvv sme "
+    "ipo kpi sla".split()
 )
 
 
