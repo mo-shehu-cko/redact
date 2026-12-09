@@ -727,7 +727,9 @@ GREETING_RE = re.compile(
 TITLE_SEQ_RE = re.compile(r"\b[A-Z][a-z]{2,}(?:[ \t]+[A-Z][a-z]{2,})+\b")
 # a run of two words or more in capitals, a word in title case among them, with any part after a hyphen
 # ("IFEOMA ADEYEMI-CLARKE", "Ifeoma ADEYEMI-CLARKE"); a run with no word in capitals is TITLE_SEQ_RE's
-_CAPS_WORD = r"(?:[A-Z]{2,}|[A-Z][a-z]{2,})(?:-(?:[A-Z]{2,}|[A-Z][a-z]{2,}))*"
+# capitals with an accent count ("SÁ", "MÜLLER")
+_UP = "A-ZÀ-ÖØ-Þ"
+_CAPS_WORD = rf"(?:[A-Z][{_UP}]+|[A-Z][a-z]{{2,}})(?:-(?:[A-Z][{_UP}]+|[A-Z][a-z]{{2,}}))*"
 _CAPS_RUN_RE = re.compile(rf"\b{_CAPS_WORD}(?:[ \t]+{_CAPS_WORD})+\b")
 # the rest of a double-barrelled surname after a word ("-Hale" of "Rowan-Hale")
 _BARREL_AFTER_RE = re.compile(r"(?:-[A-Z][a-z]{2,})+(?![^\W\d_])")
@@ -2190,10 +2192,13 @@ _LAW_ACRONYMS = frozenset(
     "lcb lbc ft lcft lbcft wwft pld pbc pbcft cnil rgpd gdpr dsgvo gwg bafin cft ctf cdd edd pep peps sar str mlr "
     "amld".split()
 )
-# acronyms of banking, company forms, company registers, and everyday business a title or a sentence names ("Anlage
-# IBAN", "Kbis SARL", "Uittreksel KVK", "New ATM rollout")
+# acronyms of banking, company forms, and company registers a title names ("Anlage IBAN", "Kbis SARL", "Uittreksel
+# KVK"); some are surnames too ("Joao SA", "Kofi BIC"), so with the law acronyms they count only on a heading's line
+_REGISTER_ACRONYMS = frozenset(
+    "iban bic swift ubo sepa bacs chaps sarl sas srl spa sa sl gmbh ag bv nv llc ltd plc kvk cciaa".split()
+)
+# acronyms of everyday business a sentence names ("New ATM rollout", "Top UK banks")
 _BUSINESS_ACRONYMS = frozenset(
-    "iban bic swift ubo sepa bacs chaps sarl sas srl spa sa sl gmbh ag bv nv llc ltd plc kvk cciaa "
     "atm uk us usa eu uae un pdf faq ceo cfo coo cto cco mlro api url sms otp crm erp pos vat hr it id qr pin cvv sme "
     "ipo kpi sla".split()
 )
@@ -2201,14 +2206,16 @@ _BUSINESS_ACRONYMS = frozenset(
 
 @functools.cache
 def _acronyms():
-    """Currency codes and the law and business acronyms, lower-cased; public bodies are in the keep list already."""
+    """Currency codes and the everyday business acronyms, lower-cased; public bodies are in the keep list already."""
     from redact.hide import _CODES, _CRYPTO_CODES  # hide reads this module, so not at the top
 
-    return frozenset(c.lower() for c in _CODES + _CRYPTO_CODES) | _LAW_ACRONYMS | _BUSINESS_ACRONYMS
+    return frozenset(c.lower() for c in _CODES + _CRYPTO_CODES) | _BUSINESS_ACRONYMS
 
 
-def _known_acronym(word, keep):
-    return word.lower() in keep or word.lower() in _acronyms()
+def _known_acronym(word, keep, heading=False):
+    """An acronym the caller keeps or the engine knows; a law or register acronym only on a `heading`'s line."""
+    low = word.lower()
+    return low in keep or low in _acronyms() or (heading and low in _LAW_ACRONYMS | _REGISTER_ACRONYMS)
 
 
 def _cased_regex(term, mid_sentence=False, verb_start=False, tok=None):
@@ -2832,7 +2839,7 @@ def residual_candidates(text, run):
     breaks = [i for i, ch in enumerate(clean) if ch == "\n"]
     for m in _CAPS_RUN_RE.finditer(clean):
         words = m.group(0).split()
-        if not any(re.fullmatch(r"[A-Z\-]+", w) for w in words):
+        if not any(re.fullmatch(rf"[{_UP}\-]+", w) for w in words):
             continue  # all in title case: TITLE_SEQ_RE's
         k = bisect.bisect_left(breaks, m.start())
         line = clean[breaks[k - 1] + 1 if k else 0 : breaks[k] if k < len(breaks) else len(clean)]
@@ -2843,7 +2850,7 @@ def residual_candidates(text, run):
         lead = 0
         while (
             lead < len(words) - 1
-            and not re.fullmatch(r"[A-Z\-]+", words[lead])
+            and not re.fullmatch(rf"[{_UP}\-]+", words[lead])
             and (words[lead].lower() in COMMON_TITLE_WORDS or words[lead].lower() in SHORT_WORDS)
         ):
             lead += 1
@@ -2855,12 +2862,12 @@ def residual_candidates(text, run):
                     for i in range(len(words) - 1)
                     if re.fullmatch(r"[A-Z]{2,}", words[i])
                     and words[i].lower() in _ACRONYM_BODIES
-                    and (not re.fullmatch(r"[A-Z\-]+", words[i + 1]) or len(words) - i > 2)
+                    and (not re.fullmatch(rf"[{_UP}\-]+", words[i + 1]) or len(words) - i > 2)
                 ),
             ]
         )
         words = words[cut:]
-        if len(words) < 2 or not any(re.fullmatch(r"[A-Z\-]+", w) for w in words):
+        if len(words) < 2 or not any(re.fullmatch(rf"[{_UP}\-]+", w) for w in words):
             continue  # what's left is all in title case: TITLE_SEQ_RE's
 
         # with a word of 5 letters or more in no word list, so codes and acronyms ("AWS EKS", "GBP EUR") stay; with a
@@ -2869,20 +2876,22 @@ def residual_candidates(text, run):
         def long_unknown(w):
             return any(len(p) >= 5 and not known_word(p, run.vocabulary or None) for p in w.split("-"))
 
-        titled = [w for w in words if not re.fullmatch(r"[A-Z\-]+", w)]
+        titled = [w for w in words if not re.fullmatch(rf"[{_UP}\-]+", w)]
+        # a run alone on its line, a heading's marks aside ("## Politique LCB:")
+        heading = line.strip(" \t:.*#") == m.group(0)
         long_word = any(
-            long_unknown(w) and not _known_acronym(w, run.keep)
+            long_unknown(w) and not _known_acronym(w, run.keep, heading)
             for w in words
-            if not titled or re.fullmatch(r"[A-Z\-]+", w)
+            if not titled or re.fullmatch(rf"[{_UP}\-]+", w)
         )
         # or a word in title case in no word list, or one of 3 or 4 letters, with a short surname in capitals
         # ("Chukwuemeka OBI", "Kemi OBI", "Zed OBI", "Ama EZE"), unless each word in capitals is an acronym the engine
         # knows ("Politique AML", "Zahlung EUR", "New ATM"); a longer ordinary word before one stays ("Policy XQZ")
-        caps = [w for w in words if re.fullmatch(r"[A-Z\-]+", w)]
+        caps = [w for w in words if re.fullmatch(rf"[{_UP}\-]+", w)]
         long_word = long_word or (
             any(not known_word(w, run.vocabulary or None) or len(w) in (3, 4) for w in titled)
-            and all(re.fullmatch(r"[A-Z]{2,4}", w) for w in caps)
-            and not all(_known_acronym(w, run.keep) for w in caps)
+            and all(re.fullmatch(rf"[{_UP}]{{2,4}}", w) for w in caps)
+            and not all(_known_acronym(w, run.keep, heading) for w in caps)
         )
         if 2 <= len(words) <= 4 and long_word and re.search(r"[a-z]", line):
             runs.append((m.group(0), " ".join(title_case(w) for w in words)))  # counted by its last words

@@ -2054,11 +2054,22 @@ def test_an_interjection_before_a_place_or_a_day_stays(text):
         "Chukwuemeka OBI KYC approved it.",
         "Zed OBI approved it.",
         "Signed by Ama EZE today.",
+        # a law or register acronym is a surname outside a heading ("Sá", "Bic")
+        "Joao SA approved it.",
+        "Kemi SL approved it.",
+        "Ama KVK signed.",
+        "Kofi BIC signed.",
+        "Kemi LCB signed.",
+        # with an accent
+        "Ines SÁ signed.",
+        "Zed MÜLLER signed.",
     ],
 )
 def test_a_long_name_with_a_short_surname_in_capitals_is_hidden(text):
     out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text))
-    assert "OBI" not in out and "Chukwuemeka" not in out and "Adaeze" not in out and " NG" not in out, out
+    surnames = [w.strip(".,") for w in text.split() if w.strip(".,").isupper() and w.strip(".,") != "KYC"]
+    assert "Chukwuemeka" not in out and "Adaeze" not in out, out
+    assert not any(re.search(rf"\b{s}\b", out) for s in surnames), out
 
 
 @pytest.mark.parametrize(
@@ -2082,6 +2093,7 @@ def test_a_long_name_with_a_short_surname_in_capitals_is_hidden(text):
         "Contrato SL\nEl contrato vale.",
         "Uittreksel KVK\nHet uittreksel geldt.",
         "Visura CCIAA\nLa visura vale.",
+        "## Politique LCB:\nLa politique décrit.",
     ],
 )
 def test_a_title_with_an_acronym_the_engine_knows_stays(text):
