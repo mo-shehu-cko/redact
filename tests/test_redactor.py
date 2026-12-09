@@ -11,7 +11,7 @@ import sys
 import pytest
 
 from redact import CaseRedactor, Redacted, Redactor, ner
-from redact.engine import common_words, name_words, residual_candidates
+from redact.engine import common_words, name_words, residual_candidates, site_brand_source
 
 needs_model = pytest.mark.skipif(not ner.ready(), reason="the name model isn't on this machine")
 
@@ -2198,3 +2198,46 @@ def test_a_hyphenated_place_after_a_capitalised_word_stays():
 )
 def test_a_name_after_a_company_the_case_doesnt_give_is_hidden(text, out):
     assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == out
+
+
+@pytest.mark.parametrize(
+    "site, source",
+    [
+        ("shopify.com", ""),
+        ("etsy.com", ""),
+        ("wrenly.myshopify.com", "wrenly.myshopify.com"),
+        ("https://www.instagram.com/@wrenly/", "wrenly.instagram.com"),
+        ("www.etsy.com/shop/wrenly", "wrenly.etsy.com"),
+        ("linkedin.com/company/wrenly", "wrenly.linkedin.com"),
+        ("kadri@wrenly.ee", "wrenly.ee"),
+        ("https://wrenly.co.uk/about", "wrenly.co.uk"),
+    ],
+)
+def test_a_site_on_a_platform_gives_the_shop_as_its_brand(site, source):
+    assert site_brand_source(site) == source
+
+
+@pytest.mark.parametrize(
+    "sites, text, out",
+    [
+        (
+            ["shopify.com"],
+            "We use Stripe, and Shopify. Wrenly signed.",
+            "We use Stripe, and Shopify. [MERCHANT] signed.",
+        ),
+        (["wrenly.squarespace.com"], "We use Squarespace. Wrenly signed.", "We use Squarespace. [MERCHANT] signed."),
+        (["instagram.com/wrenly"], "We sell on Instagram. Wrenly signed.", "We sell on Instagram. [MERCHANT] signed."),
+        (["wrenly.ee"], "We use Wrenly. Wrenly signed.", "We use [MERCHANT]. [MERCHANT] signed."),
+    ],
+)
+def test_a_platform_is_never_the_merchant_and_a_token_stops_at_a_sentence_end(sites, text, out):
+    got = str(
+        Redactor(name_model="off", vocabulary=common_words()).case(merchant="Wrenly OU", sites=sites).redact(text)
+    )
+    assert got == out
+
+
+@pytest.mark.parametrize("site", ["wrenly.myshopify.com", "instagram.com/wrenly", "www.etsy.com/shop/wrenly"])
+def test_a_shop_on_a_platform_is_the_merchant_without_its_name(site):
+    got = str(Redactor(name_model="off", vocabulary=common_words()).case(sites=[site]).redact("Wrenly signed."))
+    assert got == "[MERCHANT] signed."

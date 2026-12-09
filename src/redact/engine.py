@@ -297,6 +297,62 @@ VENDOR_DOMAINS = {
 }
 
 
+# shop builders, social networks and marketplaces a merchant's site can be hosted on: the platform's name is never the
+# merchant's, so the brand is the shop's own label or path ("wrenly" of "wrenly.myshopify.com", "instagram.com/wrenly")
+PLATFORM_DOMAINS = {
+    "shopify.com",
+    "myshopify.com",
+    "squarespace.com",
+    "wix.com",
+    "wixsite.com",
+    "webflow.io",
+    "webflow.com",
+    "bigcommerce.com",
+    "mybigcommerce.com",
+    "wordpress.com",
+    "blogspot.com",
+    "weebly.com",
+    "square.site",
+    "godaddysites.com",
+    "carrd.co",
+    "bigcartel.com",
+    "gumroad.com",
+    "etsy.com",
+    "instagram.com",
+    "facebook.com",
+    "fb.com",
+    "tiktok.com",
+    "linkedin.com",
+    "youtube.com",
+    "amazon.com",
+    "ebay.com",
+    "linktr.ee",
+    "x.com",
+    "twitter.com",
+    "wa.me",
+}
+# a label or path part on a platform that names no shop ("www.etsy.com", "etsy.com/shop/…", "linkedin.com/company/…")
+_PLATFORM_HOST_WORDS = {"www", "m", "shop", "store", "web", "app", "company", "in", "pages", "c", "channel", "user"}
+
+
+def site_brand_source(site):
+    """The domain a site's brand is read from: the site itself, or, on a platform the merchant's site is hosted on,
+    the shop's own label ("wrenly.myshopify.com") or its first path part as a domain ("instagram.com/wrenly" gives
+    "wrenly.instagram.com"); "" for the platform alone ("shopify.com")."""
+    site = re.sub(r"^[a-z][a-z0-9+.\-]*://", "", site.strip().lower())
+    host, _, path = site.partition("/")
+    host = host.rpartition("@")[2].split(":")[0].strip(".")
+    platform = next((d for d in PLATFORM_DOMAINS if host == d or host.endswith("." + d)), None)
+    if platform is None:
+        return host
+    labels = [x for x in host[: -len(platform)].strip(".").split(".") if x and x not in _PLATFORM_HOST_WORDS]
+    if labels:
+        return labels[-1] + "." + platform
+    parts = [re.sub(r"[^a-z0-9\-]", "", x.lstrip("@")) for x in path.split("/")]
+    part = next((x for x in parts if x and x not in _PLATFORM_HOST_WORDS), "")
+    return part + "." + platform if part else ""
+
+
 def readable_domain(domain, keep=()):
     d = domain.lower()
     return any(d == k or d.endswith("." + k) for k in OWN_DOMAINS | VENDOR_DOMAINS) or d in keep
@@ -1449,7 +1505,8 @@ class Run:
         company the model finds the merchant."""
         if readable_domain(domain, self.keep):
             return
-        label = domain_brand(domain)
+        platform = any(domain == d or domain.endswith("." + d) for d in PLATFORM_DOMAINS)
+        label = domain.split(".")[0] if platform else domain_brand(domain)
         if label in self.brands or not usable_brand(label, self.vocabulary) or self.third_party(label, own=True):
             return
         self.brands.add(label)
@@ -2725,8 +2782,8 @@ def redact_text(text, run):
         for a, b in spans:
             between = text[last:a]
             # two parts of the merchant's name next to each other ("NORDVIK SPELAUTOMATFÖRENING", each found on
-            # its own) are one name, so one token
-            if last > 0 and re.fullmatch(r"[ \t_&.\-]{1,3}", between):
+            # its own) are one name, so one token; not across a sentence's end ("Wrenly. Wrenly signed.")
+            if last > 0 and re.fullmatch(r"(?:[ \t_&\-]|\.(?![ \t])){1,3}", between):
                 between = ""
             out.append(between)
             if not (text[:a].endswith("[MERCHANT]") or (between == "" and last > 0)):

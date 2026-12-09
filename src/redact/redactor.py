@@ -57,6 +57,7 @@ from redact.engine import (
     read_back,
     redact_text,
     residual_candidates,
+    site_brand_source,
 )
 from redact.engine import known_word as engine_known
 from redact.hide import Hider, covered, hide_types
@@ -403,7 +404,8 @@ class Redactor:
         case.give_names(institution=institutions, provider=providers, regulator=regulators)
         for site in [sites] if isinstance(sites, str) else sites:
             if site and site.strip():
-                case._run.learn_brand(site.strip().rpartition("@")[2])
+                # on a platform's domain, the shop's own label or path ("wrenly.myshopify.com", "instagram.com/wrenly")
+                case._run.learn_brand(site_brand_source(site))
         return case
 
 
