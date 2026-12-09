@@ -476,6 +476,8 @@ class CaseRedactor:
                             run.person("name:" + low, [piece])
                         finally:
                             run.rule = "pattern"
+        # person labels first, so what a label leaves readable holds against the model too ("Director: Vacant")
+        run.read_labels(text)
         if self._model is not None:
             self._model_names(text)
         if self.vocabulary is not None:

@@ -2,6 +2,7 @@
 
 ## 9 Dec 2026
 
+- After a person label, a role's title ("Approved by: Head of Risk", "Contact: Account Manager"), a known acronym in capitals ("Reviewed by: MLRO"), a platform ("Agent: Shopify", "Referred by: Instagram"), and "Vacant", "Unassigned", or "Nobody" stay readable, and the name model no longer hides them; at bdcbd72 they gave [PERSON-1]. A text's own bracket opened right before a placeholder is refused only when it isn't closed on its line, so "[[MERCHANT] web store]" passes, which bdcbd72 refused.
 - The value after a person label is a person in any case and whatever its words: "Introducer: [PERSON-1]" for "Introducer: ROSE", "SOFIA", or "Sofia", and the same after Contact, Director, Signed, Approved, Referrer, Signatory, Beneficiary, UBO, and Agent, all readable at 0a72765 in PACT shape. A bank, a kept or public body, a team, the merchant, or "Yes" stays ("Contact: Barclays"), and so does a value after Country, Office, Market, or Month. The labels are in `data/field-labels.txt`. The read-back also refuses a bracket opened right before a placeholder and never closed ("[[PERSON-1] signed.").
 
 ## 8 Dec 2026

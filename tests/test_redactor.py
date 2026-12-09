@@ -2337,6 +2337,13 @@ def test_the_read_back_refuses_a_broken_placeholder(text):
     assert read_back(text, run)["broken_placeholder"] == 1
 
 
+def test_a_placeholder_first_in_the_texts_own_brackets_is_fine():
+    from redact.engine import read_back
+
+    run = Redactor(name_model="off", vocabulary=common_words()).case()._run
+    assert not read_back("See [[MERCHANT] web store] today.", run)
+
+
 def test_a_placeholder_in_the_texts_own_brackets_is_fine():
     case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Zorvane Ltd")
     assert str(case.redact("See [Zorvane Ltd](https://example.org).")).startswith("See [[MERCHANT]]")
@@ -2367,6 +2374,18 @@ def test_a_placeholder_in_the_texts_own_brackets_is_fine():
         ("Contact: Northern Fraud Task Force", "Contact: Northern Fraud Task Force"),
         ("Contact: Velstrand Pay Ltd", "Contact: [MERCHANT]"),
         ("Approved: Yes", "Approved: Yes"),
+        ("Assigned to: Unassigned", "Assigned to: Unassigned"),
+        # a role's title, a known acronym, or a platform stays; a first name with a role word doesn't
+        ("Approved by: Head of Risk", "Approved by: Head of Risk"),
+        ("Contact: Account Manager", "Contact: Account Manager"),
+        ("Approved by: Compliance Officer", "Approved by: Compliance Officer"),
+        ("Contact: Kofi Manager", "Contact: [PERSON-1]"),
+        ("Contact: Ama Owusu of Halden Bank", "Contact: [PERSON-1] of Halden Bank"),
+        ("Reviewed by: MLRO", "Reviewed by: MLRO"),
+        ("Agent: Shopify", "Agent: Shopify"),
+        ("Referred by: Instagram", "Referred by: Instagram"),
+        ("Introducer: Visa Kemi", "Introducer: Visa [PERSON-1]"),
+        ("Director: Vacant", "Director: Vacant"),
         # a place, a date, or another label's value stays
         ("Country: KENYA", "Country: KENYA"),
         ("COUNTRY: JORDAN", "COUNTRY: JORDAN"),

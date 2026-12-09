@@ -332,6 +332,8 @@ PLATFORM_DOMAINS = {
     "wa.me",
 }
 # a label or path part on a platform that names no shop ("www.etsy.com", "etsy.com/shop/…", "linkedin.com/company/…")
+# the platforms' names, from their domains ("shopify", "instagram")
+_PLATFORM_NAMES = frozenset(d.split(".")[0] for d in PLATFORM_DOMAINS if len(d.split(".")[0]) >= 4) - {"square"}
 _PLATFORM_HOST_WORDS = {"www", "m", "shop", "store", "web", "app", "company", "in", "pages", "c", "channel", "user"}
 
 
@@ -1042,7 +1044,7 @@ def _field_labels():
 
 FIELD_LABELS = _field_labels()
 # a field's answer that names nobody ("Approved: Yes", "Contact: N/A")
-_NO_VALUE = frozenset("yes no none n/a na nil tbc tbd pending unknown".split())
+_NO_VALUE = frozenset("yes no none n/a na nil tbc tbd tba pending unknown unassigned nobody anyone vacant".split())
 
 
 def _label_alternation(labels):
@@ -1289,6 +1291,10 @@ class Run:
         self.places = places
         self.addresses = set()  # street addresses found by the name model (redact.ner), replaced as [ADDRESS]
         self.judge_kept = {}  # phrase -> the keep type the judge gave it, for `redact.hide`
+        # values a person label leaves readable ("Director: Vacant", "Introducer: Google Ads"): no other cue or the
+        # model makes them, or a word of them, a person
+        self.label_readable = set()
+        self._labels_read = set()
         self.dob_values = set()  # dates (or a cell's text) given for a date-of-birth label, replaced as [DOB]
         self.case_ids = {}
         self._explicit = (-1, None)
@@ -1403,6 +1409,9 @@ class Run:
         key = key.lower()
         if explicit and key.startswith("name:"):
             self._unkeep(names)
+        if not explicit and not labelled and key.startswith("name:") and self._label_left(key[5:]):
+            self.why["person.skip.label_readable"] += 1
+            return None
         # after a person label only a short word, an email word, or a team's is no one ("Contact: Compliance")
         low_name = key[5:].strip(" .:").lower()
         if key.startswith("name:") and (
@@ -1481,6 +1490,23 @@ class Run:
                 (self.cased_terms if plain_name(n) else self.private_terms).add(n)
         return tok
 
+    def read_labels(self, text):
+        """Each person label's value (`_labelled_person`); the spans of those with ":". Once per text."""
+        spans = [m.span() for m in LABEL_PERSON_RE.finditer(text) if m.group(1) is not None]
+        key = hash(text)
+        if key not in self._labels_read:
+            self._labels_read.add(key)
+            for m in LABEL_PERSON_RE.finditer(text):
+                self._labelled_person(m)
+        return spans
+
+    def _label_left(self, name):
+        """`name` is a value a person label left readable, or one word of one."""
+        low = " ".join(name.lower().split())
+        return low in self.label_readable or (
+            " " not in low and any(low in v.split() for v in self.label_readable if " " in v)
+        )
+
     def _labelled_person(self, m):
         """The value after a person label (`LABEL_PERSON_RE`). After ":" it's a person whatever its words, in capitals
         or not ("Introducer: ROSE", "Contact: Sofia"), unless it's a kept or given name, a bank, a public body, the
@@ -1490,14 +1516,49 @@ class Run:
         words = value.split()
         if not 1 <= len(words) <= 4 or not all(w[:1].isupper() for w in words) or re.search(r"\d|@", value):
             return
+        # a role's title goes on past "of" ("Head of Risk")
+        more = re.match(r"[ \t]+of[ \t]+[A-Z][\w'’\-]*(?:[ \t]+[A-Z][\w'’\-]*)?", m.string[m.end() :])
+        if more and JOB_TITLE_RE.fullmatch(value + more.group(0)):
+            value, words = value + more.group(0), (value + more.group(0)).split()
         low = value.lower()
-        if (
+        # the label's value is no one: it stays, and no other cue or the model takes it, or a word of it, for a person
+        no_one = (
             low in _NO_VALUE
-            or kept_word(low, self.keep)
+            or kept_word(value, self.keep)
             or low in _FINANCE_BRANDS
-            or low in PUBLIC_BODIES
-            or self.third_party(low)
-            or words[-1].lower().strip(".") in LEGAL_ONLY
+            # a body's acronym only as written in capitals ("Approved: Pra" is a name)
+            or (
+                (low in PUBLIC_BODIES or self.third_party(low))
+                and (low not in _ACRONYM_BODIES or written_as_acronym(value))
+            )
+            # a role's title of ordinary words ("Head of Risk", "Compliance Officer"), never with a first name in it
+            or (
+                JOB_TITLE_RE.fullmatch(value)
+                and all(known_word(w) and w.lower() not in name_words() for w in words if w != "of")
+            )
+            # an acronym the engine knows ("MLRO"), not a register's, which can be a surname ("SA")
+            or (
+                len(words) == 1
+                and len(value) >= 3
+                and value.isupper()
+                and _known_acronym(value, self.keep, True)
+                and low not in _REGISTER_ACRONYMS
+            )
+            # a shop builder, marketplace, or social network ("Shopify", "Instagram")
+            or low in _PLATFORM_NAMES
+            # a kept company's product of ordinary words ("Google Ads"), never with a name after it ("Visa Kemi")
+            or (
+                len(words) > 1
+                and kept_word(words[0], self.keep)
+                and all(known_word(w) and w.lower() not in name_words() for w in words[1:])
+            )
+        )
+        if no_one:
+            self.label_readable.add(low)
+            return
+        # a company with its legal ending, or the merchant's name, is left to the company and merchant rules
+        if (
+            words[-1].lower().strip(".") in LEGAL_ONLY
             or self._merchant_named([value])
             or any((a, b) == (0, len(value)) for a, b in self.merchant_spans(value))
         ):
@@ -1684,9 +1745,7 @@ class Run:
         for m in TITLE_CAPS_RE.finditer(text):
             self.person("name:" + m.group(1).lower(), [m.group(1)], strong=True)
         # a person label decides its value, so no other cue reads it again ("Contact: Barclays" stays)
-        labelled = [m.span() for m in LABEL_PERSON_RE.finditer(text) if m.group(1) is not None]
-        for m in LABEL_PERSON_RE.finditer(text):
-            self._labelled_person(m)
+        labelled = self.read_labels(text)
 
         def on_label(m):
             return any(a <= m.start() < b for a, b in labelled)
@@ -3245,8 +3304,9 @@ def residual_candidates(text, run):
 # one in the text's own brackets is fine ("[[MERCHANT]](https://…)")
 BROKEN_TOKEN_RE = re.compile(
     r"\[[A-Z_-]+\[[A-Z]+(?:-\d+)?\][A-Z\d_-]*\]|\[[A-Z_-]*\[[A-Z]+(?:-\d+)?\][A-Z\d_-]+\]"
-    # or a bracket of the text's, opened right before one and never closed after it ("[[PERSON-1] signed.")
-    r"|\[\[[A-Z]+(?:-\d+)?\](?!\])"
+    # or a bracket of the text's, opened right before one and not closed on its line ("[[PERSON-1] signed.");
+    # "[[MERCHANT] web store]" is fine
+    r"|\[\[[A-Z]+(?:-\d+)?\](?![^\[\]\n]*\])"
 )
 
 
