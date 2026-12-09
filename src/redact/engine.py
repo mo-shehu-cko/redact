@@ -774,6 +774,7 @@ CITIES = {
     "dakar",
     "dallas",
     "delhi",
+    "den haag",
     "denver",
     "dhaka",
     "doha",
@@ -2616,8 +2617,10 @@ def redact_text(text, run):
             all_ordinary = plain_name(n)
             weak = n in run.weak_names
             listed = run.made_by.get(tok) == "listed"
-            # only a heading gave it: never a listed person's name, nor one also seen in a sentence
-            heading = not listed and n.lower() in run.heading_names and n.lower() not in run.body_names
+            # a heading mixing title case and capitals gave it ("Politique ANTIBLANCHIMENT"), alone on its line in
+            # every file: never a listed person's name, one seen in a sentence, nor a list of names ("Zed Quillfeather")
+            mixed = any(p.isupper() for p in parts)
+            heading = mixed and not listed and n.lower() in run.heading_names and n.lower() not in run.body_names
             # each half of a double-barrelled part too ("Adeyemi" of "Ifeoma Adeyemi-Clarke")
             halves = [h for p in parts if "-" in p for h in p.split("-") if h]
             for part in parts + halves + [ascii_fold(p) for p in parts + halves if ascii_fold(p) != p]:
@@ -2639,7 +2642,8 @@ def redact_text(text, run):
                     continue
                 # any other part of such a phrase stays in lower case after a determiner, in any language the
                 # engine reads ("Politique ANTIBLANCHIMENT" over "La politique décrit"); "ask quillfeather" goes
-                if heading and not _ordinary(part):
+                # (only its word in title case: "ANTIBLANCHIMENT" goes in any case)
+                if heading and not _ordinary(part) and not part.isupper():
                     replacements.append((part, tok, "heading"))
                     continue
                 # a lone part that is also a first name ("Will", "Grace", "Mark") goes only as written or in
@@ -2879,11 +2883,12 @@ def residual_candidates(text, run):
 
         titled = [w for w in words if not re.fullmatch(r"[A-Z\-]+", w)]
         long_word = any(long_unknown(w) for w in words if not titled or re.fullmatch(r"[A-Z\-]+", w))
-        # or a long word in title case in no word list with a short surname in capitals ("Chukwuemeka OBI"), unless
-        # each word in capitals is an acronym the engine knows ("Politique AML", "Zahlung EUR")
+        # or a word in title case in no word list with a short surname in capitals ("Chukwuemeka OBI", "Kemi OBI"),
+        # unless each word in capitals is an acronym the engine knows ("Politique AML", "Zahlung EUR"); an ordinary
+        # word before one stays ("New ATM", "Top UK")
         caps = [w for w in words if re.fullmatch(r"[A-Z\-]+", w)]
         long_word = long_word or (
-            any(long_unknown(w) for w in titled)
+            any(not known_word(w, run.vocabulary or None) for w in titled)
             and all(re.fullmatch(r"[A-Z]{2,4}", w) for w in caps)
             and not all(_known_acronym(w, run.keep) for w in caps)
         )
