@@ -2197,25 +2197,56 @@ _LAW_ACRONYMS = frozenset(
 _REGISTER_ACRONYMS = frozenset(
     "iban bic swift ubo sepa bacs chaps sarl sas srl spa sa sl gmbh ag bv nv llc ltd plc kvk cciaa".split()
 )
-# acronyms of everyday business a sentence names ("New ATM rollout", "Top UK banks")
+# acronyms of everyday business ("New ATM rollout", "Top UK banks")
 _BUSINESS_ACRONYMS = frozenset(
     "atm uk us usa eu uae un pdf faq ceo cfo coo cto cco mlro api url sms otp crm erp pos vat hr it id qr pin cvv sme "
     "ipo kpi sla".split()
 )
 
 
+# nouns a document's title starts with in the languages the engine reads ("Bilan SA", "Anlage IBAN", "Politique LCB")
+_DOCUMENT_WORDS = frozenset(
+    "annexe anlage bericht bilan contrato uittreksel visura kbis handbuch politique beleid richtlinie leitfaden "
+    "manuale procedura procedure procédure statut statuts akte nachweis fiche liste projet rapport zahlung policy "
+    "report manual guide extract certificate annex appendix schedule register form verordnung gesetz règlement "
+    "reglement directive regulation loi ley wet besluit decreto reglamento".split()
+)
+
+
 @functools.cache
-def _acronyms():
-    """Currency codes and the everyday business acronyms, lower-cased; public bodies are in the keep list already."""
+def _currency_codes():
     from redact.hide import _CODES, _CRYPTO_CODES  # hide reads this module, so not at the top
 
-    return frozenset(c.lower() for c in _CODES + _CRYPTO_CODES) | _BUSINESS_ACRONYMS
+    return frozenset(c.lower() for c in _CODES + _CRYPTO_CODES)
 
 
-def _known_acronym(word, keep, heading=False):
-    """An acronym the caller keeps or the engine knows; a law or register acronym only on a `heading`'s line."""
+def _known_acronym(word, keep, title=False, amount=False):
+    """An acronym the caller keeps. Any other the engine knows, a public body's or a currency code too, only in a
+    `title` ("Bilan SA", "New ATM rollout", "Rapport FCA annuel"), and a currency code before an `amount` ("Zahlung EUR
+    500"): after a name, an acronym may be a surname ("Joao SA") or say nothing of the name before it ("Ama CEO",
+    "Kemi BAFIN"), so it never makes that name safe."""
     low = word.lower()
-    return low in keep or low in _acronyms() or (heading and low in _LAW_ACRONYMS | _REGISTER_ACRONYMS)
+    if low in keep and low not in DEFAULT_KEEP:
+        return True
+    if low in _currency_codes():
+        return title or amount
+    return title and (low in keep or low in _LAW_ACRONYMS | _REGISTER_ACRONYMS | _BUSINESS_ACRONYMS)
+
+
+def _a_title(words, line, vocabulary):
+    """Whether a run of `words` on its `line` is a document's title, a line with no full stop: the run alone on it, a
+    heading's marks aside, each word in title case a document's noun ("Bilan SA", "## Politique LCB:"), or the run
+    first, each word in title case an ordinary word, then words in lower case ("New ATM rollout", "Top UK
+    merchants")."""
+    titled = [w for w in words if not re.fullmatch(rf"[{_UP}\-]+", w)]
+    head = line.strip(" \t:*#")
+    if not titled or not head.startswith(" ".join(words)):
+        return False
+    if head == " ".join(words):
+        return all(w.lower() in _DOCUMENT_WORDS for w in titled)
+    return all(known_word(w, vocabulary) for w in titled) and bool(
+        re.fullmatch(r"(?:[ \t]+[a-z]+)+", head[len(" ".join(words)) :])
+    )
 
 
 def _cased_regex(term, mid_sentence=False, verb_start=False, tok=None):
@@ -2877,10 +2908,15 @@ def residual_candidates(text, run):
             return any(len(p) >= 5 and not known_word(p, run.vocabulary or None) for p in w.split("-"))
 
         titled = [w for w in words if not re.fullmatch(rf"[{_UP}\-]+", w)]
-        # a run alone on its line, a heading's marks aside ("## Politique LCB:")
-        heading = line.strip(" \t:.*#") == m.group(0)
+        # a title, or document nouns or ordinary words of 5 letters or more before the acronyms ("Politique KYC du
+        # groupe", "Rapport FCA annuel", "Policy AML applies"), never a name; a currency code before an amount
+        # ("Zahlung EUR 500")
+        title = _a_title(words, line, run.vocabulary or None) or all(
+            w.lower() in _DOCUMENT_WORDS or (len(w) >= 5 and known_word(w, run.vocabulary or None)) for w in titled
+        )
+        amount = bool(re.match(r"[ \t]*\d", clean[m.end() :]))
         long_word = any(
-            long_unknown(w) and not _known_acronym(w, run.keep, heading)
+            long_unknown(w) and not _known_acronym(w, run.keep, title, amount)
             for w in words
             if not titled or re.fullmatch(rf"[{_UP}\-]+", w)
         )
@@ -2890,8 +2926,16 @@ def residual_candidates(text, run):
         caps = [w for w in words if re.fullmatch(rf"[{_UP}\-]+", w)]
         long_word = long_word or (
             any(not known_word(w, run.vocabulary or None) or len(w) in (3, 4) for w in titled)
-            and all(re.fullmatch(rf"[{_UP}]{{2,4}}", w) for w in caps)
-            and not all(_known_acronym(w, run.keep, heading) for w in caps)
+            and all(re.fullmatch(rf"[{_UP}]{{2,4}}", w) or _known_acronym(w, run.keep, True) for w in caps)
+            and not all(_known_acronym(w, run.keep, title, amount) for w in caps)
+        )
+        # or, all in capitals, a word in no word list after an acronym ("PEP OKOH", "VAT OKAFOR"), not an ordinary
+        # word ("VAT RETURN")
+        long_word = long_word or (
+            not titled
+            and len(words) == 2
+            and _known_acronym(words[0], run.keep, True)
+            and not known_word(words[1], run.vocabulary or None)
         )
         if 2 <= len(words) <= 4 and long_word and re.search(r"[a-z]", line):
             runs.append((m.group(0), " ".join(title_case(w) for w in words)))  # counted by its last words

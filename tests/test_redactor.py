@@ -1998,7 +1998,7 @@ def test_two_letters_before_a_word_that_is_no_name_stay(text):
         ("Bo EZE signed.", "[PERSON-1] signed."),
         ("Le CEO signe.", "Le CEO signe."),
         ("In USA now.", "In USA now."),
-        ("Ex VAT total.", "Ex VAT total."),
+        ("Ex VAT total.", "[PERSON-1] total."),
     ],
 )
 def test_a_first_name_of_two_letters_goes_with_a_surname_in_capitals(text, out):
@@ -2060,6 +2060,14 @@ def test_an_interjection_before_a_place_or_a_day_stays(text):
         "Ama KVK signed.",
         "Kofi BIC signed.",
         "Kemi LCB signed.",
+        # any acronym after a name, outside a title: it never makes the name safe
+        "Ama CEO approved it.",
+        "Kemi BAFIN approved it.",
+        "Ngozi SAR approved it.",
+        "Kemi SWIFT approved it.",
+        "Joao SA\nHead of Ops",
+        "PEP OKOH signed.",
+        "Grace CEO update\nThe update follows.",
         # with an accent
         "Ines SÁ signed.",
         "Zed MÜLLER signed.",
@@ -2094,10 +2102,21 @@ def test_a_long_name_with_a_short_surname_in_capitals_is_hidden(text):
         "Uittreksel KVK\nHet uittreksel geldt.",
         "Visura CCIAA\nLa visura vale.",
         "## Politique LCB:\nLa politique décrit.",
+        "Verordnung EBA\nDie Verordnung gilt.",
+        "Policy AML applies.",
+        "KYC AML checks are done.",
+        "PEP LIST attached.",
+        "Voir la Politique KYC du groupe.",
     ],
 )
 def test_a_title_with_an_acronym_the_engine_knows_stays(text):
     assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == text
+
+
+@pytest.mark.parametrize("text", ["VAT RETURN filed.", "KYC AML checks are done.", "CEO MESSAGE\nThe year went well."])
+def test_an_acronym_before_a_word_in_capitals_stays_and_passes_the_read_back(text):
+    out = Redactor(name_model="off", vocabulary=common_words(), strict=True).case().redact(text)
+    assert str(out) == text
 
 
 def test_a_short_name_in_no_word_list_with_a_short_surname_in_capitals_is_hidden():
@@ -2106,7 +2125,14 @@ def test_a_short_name_in_no_word_list_with_a_short_surname_in_capitals_is_hidden
 
 
 @pytest.mark.parametrize(
-    "text", ["New ATM opened.", "Top UK banks.", "Den Haag office opened.", "Our XQZ team met.", "The XQZ file."]
+    "text",
+    [
+        "New ATM rollout\nThe rollout starts.",
+        "Top UK banks",
+        "Den Haag office opened.",
+        "Our XQZ team met.",
+        "The XQZ file.",
+    ],
 )
 def test_an_ordinary_word_or_a_city_before_capitals_stays(text):
     assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == text
