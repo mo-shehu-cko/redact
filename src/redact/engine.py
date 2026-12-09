@@ -3133,13 +3133,17 @@ def _judge_run(words, line, run, amount=False):
     return out
 
 
+_EN_DETERMINERS = frozenset("the a an this that these those our your their its my".split())
+
+
 def _peel(value, run, written=None):
     """The (start, end) word indices of what's left of a capitalised run once the parts known not to be a name come
     off its ends, to be judged as a name alone. From the front: an ordinary word before a day or month at a sentence's
-    start ("Since January Ama Owusu"), an article of another language ("Diese Richtlinie"), ordinary words before a
-    kept name ("Ask Google Drive Zed Quillfeather"), kept or given names of any length ("Visa", "Salesforce Service
-    Console"), and a company the case doesn't give ("Northwind Pay Okafor"). From the back: kept or given names in
-    title case ("Zed Quillfeather Visa"), and a country risk rating ("Ama Owusu High")."""
+    start ("Since January Ama Owusu"), an article ("Diese Richtlinie", "The Okafor file"), a place before one word
+    ("Hong Kong Okafor"), ordinary words before a kept name ("Ask Google Drive Zed Quillfeather"), kept or given names
+    of any length ("Visa", "Salesforce Service Console"), and a company the case doesn't give ("Northwind Pay Okafor").
+    From the back: kept or given names in title case ("Zed Quillfeather Visa"), and a country risk rating ("Ama Owusu
+    High")."""
     vocabulary = run.vocabulary or None
     run_words = value.split()
     if len(run_words) >= 4 and run_words[1].lower() in _CALENDAR_WORDS and known_word(run_words[0], vocabulary):
@@ -3147,6 +3151,12 @@ def _peel(value, run, written=None):
     # one that is also a given name stays ("Esta Quillfeather")
     if run_words[0].lower() in _ARTICLES - _NAME_ARTICLES:
         run_words = run_words[1:]
+    # an English determiner before a name ("The Hong Kong Okafor team")
+    if len(run_words) > 1 and run_words[0].lower() in _EN_DETERMINERS:
+        run_words = run_words[1:]
+    # a place before one word only: a longer run may be a body's name ("Malta Gaming Board")
+    if len(run_words) > 1 and " ".join(run_words[:-1]).lower() in COUNTRIES | CITIES:
+        run_words = run_words[-1:]
     lead_at = next(
         (
             i
@@ -3317,7 +3327,13 @@ def residual_candidates(text, run, judged=None):
         # counted by its words in the text: a run in capitals is written with any words before the part read
         written_words = written.split()
         back = len(value.split()) - end
-        found[" ".join(written_words[len(written_words) - back - len(words) : len(written_words) - back])] += 1
+        span = " ".join(written_words[len(written_words) - back - len(words) : len(written_words) - back])
+        found[span] += 1
+        # one word in no word list left once known parts came off is a name on its own ("The Hong Kong Okafor team",
+        # "Stripe Owusu"); a noun after another language's article isn't one ("Die Akte", "Cette Politique").
+        lead = value.split()[0].lower()
+        if judged is not None and len(words) == 1 < len(value.split()) and lead not in _ARTICLES - _NAME_ARTICLES:
+            judged.add(span)
     # one word before a legal ending is a first name with it, at a line's start too ("Signed: Kemi LTD", "Kofi PLC
     # approved it."), when it's in no word list or of 3 letters ("Zed Ltd"); a kept word, a bank, a place, or a longer
     # ordinary word stays ("Stripe Ltd", "Barclays PLC", "Acme Ltd"), and so does a document's name ("Akte GmbH")

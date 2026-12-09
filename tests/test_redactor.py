@@ -2241,6 +2241,9 @@ def test_a_country_table_row_is_readable_and_a_code_after_a_first_name_is_hidden
         ("Paid Hong Kong Zed Quillfeather today.", ["Zed", "Quillfeather"]),
         ("Ask Hong Kong Ama Owusu to sign.", ["Ama", "Owusu"]),
         ("Sent to Antigua & Barbuda Kemi today.", ["Kemi"]),
+        ("The Hong Kong Okafor team.", ["Okafor"]),
+        ("Kenya Kemi signed.", ["Kemi"]),
+        ("Our Lagos Okafor desk.", ["Okafor"]),
     ],
 )
 def test_a_name_next_to_a_place_written_whole_is_still_hidden(text, hidden):
