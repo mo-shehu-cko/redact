@@ -2191,6 +2191,40 @@ def test_a_name_before_a_kept_word_is_hidden_and_the_word_stays(text, given, out
 @pytest.mark.parametrize(
     "text, out",
     [
+        ("Kenya KEN High", "Kenya KEN High"),
+        ("Hong Kong HKG Medium", "Hong Kong HKG Medium"),
+        ("Bosnia-Herzegovina BIH Prohibited", "Bosnia-Herzegovina BIH Prohibited"),
+        ("Antigua & Barbuda ATG High", "Antigua & Barbuda ATG High"),
+        ("St Lucia\tLCA\tLow", "St Lucia\tLCA\tLow"),
+        ("MNP High", "MNP High"),
+        ("Jordan JOR High", "Jordan JOR High"),
+        # a code after a first name is judged as a name, and a risk rating after one stays
+        ("Kemi KEN approved it.", "[PERSON-1] approved it."),
+        ("Kemi KEN High", "[PERSON-1] High"),
+        ("Ama Owusu High", "[PERSON-1] High"),
+        ("Jordan Okafor signed.", "[PERSON-1] signed."),
+    ],
+)
+def test_a_country_table_row_is_readable_and_a_code_after_a_first_name_is_hidden(text, out):
+    redacted = Redactor(name_model="off", vocabulary=common_words()).case().redact(text)
+    assert str(redacted) == out
+    assert not redacted.report.suspected
+
+
+def test_every_country_in_a_risk_table_is_readable():
+    from redact.engine import DATA
+
+    rows = [ln.split("\t") for ln in (DATA / "iso3166.tsv").read_text().splitlines() if not ln.startswith("#")]
+    risks = ["High", "Medium", "Low", "Prohibited"]
+    text = "\n".join(f"{name}\t{a3}\t{risks[k % 4]}" for k, (_, a3, name) in enumerate(rows))
+    redacted = Redactor(name_model="off", vocabulary=common_words()).case().redact(text)
+    assert str(redacted) == text
+    assert not redacted.report.suspected
+
+
+@pytest.mark.parametrize(
+    "text, out",
+    [
         ("Ama UAE approved it.", "[PERSON-1] approved it."),
         ("Ngozi UK approved it.", "[PERSON-1] approved it."),
         ("Kemi WISE approved it.", "[PERSON-1] approved it."),

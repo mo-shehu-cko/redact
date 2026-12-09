@@ -1005,6 +1005,47 @@ def _country_names() -> frozenset[str]:
 
 
 COUNTRIES |= _country_names()
+
+
+def _iso_rows() -> list[list[str]]:
+    """data/iso3166.tsv: every country's ISO 3166 alpha-2 code, alpha-3 code, and short name."""
+    try:
+        text = (DATA / "iso3166.tsv").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    return [ln.split("\t") for ln in text.splitlines() if ln.strip() and not ln.startswith("#")]
+
+
+ISO_CODES = frozenset(c.lower() for row in _iso_rows() for c in row[:2])
+# each code's country, by its one-word name, for a country that is also a given name ("Jordan JOR", "Chad TD")
+_CODE_COUNTRY = {
+    c.lower(): row[2].lower() for row in _iso_rows() if len(row) > 2 and " " not in row[2] for c in row[:2]
+}
+
+
+@functools.cache
+def _place_names_re() -> re.Pattern:
+    """A place's name of two words or more or with a hyphen, written whole, in any of its usual forms: "&" or "and",
+    "St" or "Saint", with or without its bracketed part ("Antigua & Barbuda", "St Lucia", "Cocos (Keeling) Islands",
+    "Guinea-Bissau", "New York")."""
+    names = {n for n in COUNTRIES | CITIES if " " in n or "-" in n} | {r[2].lower() for r in _iso_rows() if len(r) > 2}
+    forms = set()
+    for name in names:
+        for form in (name, re.sub(r"\s*\([^)]*\)", "", name).strip()):
+            forms |= {form, ascii_fold(form)}
+    word = {"&": r"(?:&|and)", "and": r"(?:&|and)", "st": r"(?:saint|st\.?)", "saint": r"(?:saint|st\.?)"}
+    word |= {"is": r"(?:is\.?|islands)", "islands": r"(?:is\.?|islands)"}
+    parts = []
+    for form in sorted(forms, key=len, reverse=True):
+        words = form.replace("’", "'").split()
+        if len(words) < 2 and "-" not in form:
+            continue
+        parts.append(r"[\s,]+".join(word.get(w, re.escape(w).replace("'", "['’]")) for w in words))
+    return re.compile(r"(?<![\w&])(?:" + "|".join(parts) + r")(?![\w])", re.IGNORECASE)
+
+
+# a country risk rating, as a country table gives it ("Kenya KEN High")
+RISK_WORDS = frozenset({"high", "medium", "low", "prohibited"})
 LOCATION_CUE_RE = re.compile(
     r"\b(?:based|located|headquartered|incorporated|registered|established|operating|operates|offices?|branch|"
     r"resident|residing|living|lives|moved|relocated)\s+(?:in|at|to|from)\s+(?:the\s+)?"
@@ -2824,13 +2865,18 @@ _MIDDLE_NAME_RE = re.compile(
 )
 
 
+_NOT_MIDDLE_NAMES = PUBLIC_BODIES | COUNTRIES | CITIES | _CALENDAR_WORDS | RISK_WORDS
+
+
 def _join_middle_names(text, run):
     """ "Grace Kemi Okafor" with "Grace Okafor" known: "[PERSON-1] Kemi [PERSON-1]" becomes "[PERSON-1]"."""
 
     def join(m):
         words = m.group(2).split()
-        if any(w.lower() in run.keep or w.lower() in PUBLIC_BODIES for w in words):
-            return m.group(0)  # a kept name or a public body between them ("Okafor FCA Okafor") stays
+        # a kept name, a public body, a place, a day, or a risk rating between them stays ("Okafor FCA Okafor",
+        # "OKAFOR Kenya OKAFOR")
+        if any(w.lower() in run.keep or w.lower() in _NOT_MIDDLE_NAMES for w in words):
+            return m.group(0)
         for w in words:
             run.private_terms.add(w)
             run.person_names.setdefault(m.group(1), set()).add(w)
@@ -2844,11 +2890,6 @@ def _join_middle_names(text, run):
 
 
 MERCHANT_PASSES = 6  # each pass can only reveal a form that touches a token made by the pass before
-
-
-@functools.cache
-def _multi_word_places() -> tuple[str, ...]:
-    return tuple(sorted({ascii_fold(p) for p in COUNTRIES | CITIES if " " in p}))
 
 
 def title_case(word):
@@ -2920,13 +2961,22 @@ _NAME_BEFORE_FORM_RE = re.compile(r"(?<![\w&'’-])([A-Z][a-z]+)[ \t]+(?:Ltd|LTD
 _STRONG_TAGS = frozenset({"kept", "acronym", "title", "bank"})
 
 
+def _a_place(word):
+    """A country written with a hyphen ("Bosnia-Herzegovina", "Guinea-Bissau")."""
+    parts = word.split("-")
+    return len(parts) > 1 and (
+        all(p in COUNTRIES | CITIES for p in parts) or " and ".join(parts) in COUNTRIES or " ".join(parts) in COUNTRIES
+    )
+
+
 def _tag_run(words, run, amount=False):
     """One tag for each word of a capitalised run, saying what it is: "kept" (a kept or given name, of any length),
     "bank" (a bank's or payment company's name), "place", "acronym" (one the engine knows, a currency, a region),
     "title" (Mr, Dr), "form" (Ltd, GmbH), "day" (a day or month), "ordinary" (a word in a word list, an article, a
     document noun), "short" (an ordinary word of 3 or 4 letters, which may be a first name: "Zed", "Ama"), "caps" (a
     word in capitals in no word list: a surname or a code), "code" (a country's code in capitals: "UK", "UAE"), or
-    "name" (a word in title case in no word list)."""
+    "name" (a word in title case in no word list), "risk" (a country risk rating: High, Prohibited), or "iso" (another
+    country's ISO code in capitals: "KEN", "HKG")."""
     vocabulary = run.vocabulary or None
     low = [w.lower().strip(".,'’") for w in words]
     tags = [""] * len(words)
@@ -2955,13 +3005,17 @@ def _tag_run(words, run, amount=False):
             tags[i] = "bank"
         elif upper and len(lw) <= 3 and lw in COUNTRIES:
             tags[i] = "code"
-        elif lw in COUNTRIES or lw in CITIES:
+        elif lw in COUNTRIES or lw in CITIES or _a_place(lw):
             tags[i] = "place"
+        elif all(p in RISK_WORDS for p in lw.split("-")):
+            tags[i] = "risk"
         # a form of two letters in capitals reads as a surname after a first name ("Joao SA"), as an acronym does
         elif lw in LEGAL_ONLY and not (upper and len(lw) <= 2):
             tags[i] = "form"
         elif upper and (_known_acronym(w, run.keep, True, amount) or lw in _REGION_CODES):
             tags[i] = "acronym"
+        elif upper and len(lw) in (2, 3) and lw in ISO_CODES:
+            tags[i] = "iso"
         elif w in TITLES:
             tags[i] = "title"
         elif lw in _CALENDAR_WORDS:
@@ -2990,20 +3044,34 @@ def _judge_run(words, line, run, amount=False):
     tags = _tag_run(words, run, amount)
     # a country's code, or a bank's name in capitals, is a surname after a first name ("Ama UAE", "Kemi WISE"); a
     # code is a place anywhere else ("Stripe UK")
+    # a country that is also a given name is the country before its own code ("Jordan JOR High")
+    for k in range(1, len(tags)):
+        if tags[k] == "iso" and _CODE_COUNTRY.get(words[k].lower()) == words[k - 1].lower():
+            tags[k - 1] = "place"
     tags = [
         "caps"
-        if (t == "code" or t == "bank" and words[k].isupper()) and k and tags[k - 1] in ("name", "short")
+        if (t in ("code", "iso") or t == "bank" and words[k].isupper()) and k and tags[k - 1] in ("name", "short")
         else "place"
         if t == "code"
         else t
         for k, t in enumerate(tags)
     ]
+    # an ISO code is a place next to a place, a risk rating, or another code ("Kenya KEN High", "MNP High"), and is
+    # judged as a name anywhere else
+    for _ in range(2):
+        tags = [
+            "place"
+            if t == "iso" and any(tags[n] in ("place", "risk", "iso") for n in (k - 1, k + 1) if 0 <= n < len(tags))
+            else t
+            for k, t in enumerate(tags)
+        ]
+    tags = ["caps" if t == "iso" else t for t in tags]
     vocabulary = run.vocabulary or None
     titled_tags = [t for w, t in zip(words, tags, strict=True) if not re.fullmatch(rf"[{_UP}\-]+", w)]
     nameish = {"name", "short", "caps"}
     banks_ok = all(t != "bank" or (k + 1 < len(tags) and tags[k + 1] == "acronym") for k, t in enumerate(tags))
     title = _a_title(words, line, vocabulary) or (
-        bool(titled_tags) and all(t in ("ordinary", "place", "bank") for t in titled_tags) and banks_ok
+        bool(titled_tags) and all(t in ("ordinary", "place", "bank", "risk") for t in titled_tags) and banks_ok
     )
     # a currency before an amount says nothing of the word before it ("Paid SAR 500")
     strong = [
@@ -3069,7 +3137,7 @@ def _peel(value, run, written=None):
     start ("Since January Ama Owusu"), an article of another language ("Diese Richtlinie"), ordinary words before a
     kept name ("Ask Google Drive Zed Quillfeather"), kept or given names of any length ("Visa", "Salesforce Service
     Console"), and a company the case doesn't give ("Northwind Pay Okafor"). From the back: kept or given names in
-    title case ("Zed Quillfeather Visa")."""
+    title case ("Zed Quillfeather Visa"), and a country risk rating ("Ama Owusu High")."""
     vocabulary = run.vocabulary or None
     run_words = value.split()
     if len(run_words) >= 4 and run_words[1].lower() in _CALENDAR_WORDS and known_word(run_words[0], vocabulary):
@@ -3094,6 +3162,10 @@ def _peel(value, run, written=None):
     end = len(words)
     while end >= 2:
         low = [w.lower().strip(".,'’") for w in words[:end]]
+        # a country risk rating after a name ("Ama Owusu High")
+        if low[-1] in RISK_WORDS:
+            end -= 1
+            continue
         tail = end
         while tail > 1 and low[tail - 1] in GENERIC_COMPANY_WORDS:
             tail -= 1
@@ -3117,7 +3189,8 @@ def residual_candidates(text, run, judged=None):
     """Title-case phrases that no layer explained and the keep list does not cover. The ones `_judge_run` found a
     person are added to the set `judged` when one is given, to be registered as they are."""
     found = Counter()
-    clean = TOKEN_RE.sub(" ", text)
+    # a country's name of two words or more is a place, whichever path reads it ("Antigua & Barbuda ATG High")
+    clean = _place_names_re().sub(" ", TOKEN_RE.sub(" ", text))
     # a name in capitals in a line that isn't all capitals ("ZED QUILLFEATHER paid.") is read as title case; a
     # heading or a document in capitals is left
     # with a double-barrelled part after it when a day, a month, or a kept word leads ("Monday Rowan-Hale"); a place's
@@ -3243,14 +3316,6 @@ def residual_candidates(text, run, judged=None):
             found[m.group(0)] += 1
     # a single capitalised word in the middle of a sentence may be a first name or a nickname
     kept_words = {w for phrase in run.keep for w in phrase.split()}
-    # the words of a place written in more than one word ("Czech Republic", "Åland Islands") aren't names alone
-    folded = ascii_fold(clean).lower()
-    kept_words |= {
-        w
-        for place in _multi_word_places()
-        if place in folded and re.search(rf"(?<![^\W\d_]){re.escape(place)}(?![^\W\d_])", folded)
-        for w in place.split()
-    }
     for m in SINGLE_CAP_RE.finditer(clean):
         # the character before it past spaces and tabs, found without copying the text before it
         j = m.start()
@@ -3262,6 +3327,7 @@ def residual_candidates(text, run, judged=None):
             or clean[j - 1] in ".!?:\n\"'(#*•"
             or word.lower() in CITIES
             or word.lower() in COUNTRIES
+            or word.lower() in RISK_WORDS
             or word.lower() in COMMON_TITLE_WORDS
             or word.lower() in SUSPECT_IGNORE
             or word.lower() in kept_words
