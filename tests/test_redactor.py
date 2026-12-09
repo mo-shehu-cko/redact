@@ -1546,8 +1546,11 @@ def test_a_name_in_capitals_is_suspected_as_written_and_ordinary_words_in_capita
         ("director: Rowan Summers (25%)", "Rowan Summers"),
         # a role on both sides: the line as written
         ("director: compliance officer", "director: compliance officer"),
-        # no role on either side: the line as written
-        ("Kestrel Holdings: Rowan Summers", "Kestrel Holdings: Rowan Summers"),
+        # no role on either side: a label before a colon leads the name, and a line without one is as written
+        ("Name: Rowan Summers", "Rowan Summers"),
+        ("Account holder: Rowan Summers", "Rowan Summers"),
+        ("Main contact: Ama Owusu", "Ama Owusu"),
+        ("Ama Owusu - Mensah", "Ama Owusu - Mensah"),
         ("Ama Owusu (née Mensah)", "Ama Owusu (née Mensah)"),
         ("Rowan Summers", "Rowan Summers"),
     ],
@@ -1652,3 +1655,63 @@ def test_a_given_names_distinctive_first_word_alone_is_that_name():
     out = str(case.redact("Barclays confirms it. First, sign here."))
     assert out == "Barclays confirms it. First, sign here.", out
     assert "barclays" in case._run.keep and "first" not in case._run.keep
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Our contact is IFEOMA ADEYEMI-CLARKE.",
+        "Our contact is Ifeoma ADEYEMI-CLARKE.",
+        "Our contact is Ifeoma Adeyemi-CLARKE.",
+        "Our contact is ADEYEMI-CLARKE.",
+        "Our contact is ZED QUILLFEATHER-HALE.",
+    ],
+)
+def test_a_double_barrelled_surname_in_capitals_goes_whole(text):
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text))
+    assert out == "Our contact is [PERSON-1].", out
+
+
+def test_a_hyphenated_word_in_capitals_that_isnt_a_name_stays():
+    text = "The CROSS-BORDER fee and the KYC-AML check apply."
+    assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == text
+
+
+@pytest.mark.parametrize(
+    "text, out",
+    [
+        ("On Monday April Rowan-Hale approved the file.", "On Monday [PERSON-1] approved the file."),
+        ("On Monday Rowan-Hale signed.", "On Monday [PERSON-1] signed."),
+        ("On Monday May Quillfeather signed.", "On Monday [PERSON-1] signed."),
+        ("In April the team met.", "In April the team met."),
+    ],
+)
+def test_a_month_before_a_name_is_its_first_name_and_a_day_never_is(text, out):
+    assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == out
+
+
+def test_a_listed_word_inside_a_double_barrelled_name_takes_all_of_it():
+    case = Redactor(name_model="off", vocabulary=common_words()).case(people="Rowan Summers")
+    out = str(case.redact("Rowan Summers asked. Then Rowan-Hale answered."))
+    assert "Hale" not in out and "Rowan" not in out and "]-" not in out, out
+
+
+def test_a_hyphenated_place_after_a_capitalised_word_stays():
+    text = "Payouts to North Rhine-Westphalia are slow."
+    assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == text
+
+
+@pytest.mark.parametrize(
+    "text, out",
+    [
+        ("Northwind Pay Kemi Okafor sent it.", "Northwind Pay [PERSON-1] sent it."),
+        ("Northwind Pay Okafor signed.", "Northwind Pay [PERSON-1] signed."),
+        ("Kestrel Capital Tobias Lindqvist called.", "Kestrel Capital [PERSON-1] called."),
+        # a product, a team, or a region after the company is part of it
+        ("We use Northwind Pay Plus now.", "We use Northwind Pay Plus now."),
+        ("The Acme Payments Team Lead agreed.", "The Acme Payments Team Lead agreed."),
+        ("We use Worldline Pay Benelux here.", "We use Worldline Pay Benelux here."),
+    ],
+)
+def test_a_name_after_a_company_the_case_doesnt_give_is_hidden(text, out):
+    assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == out

@@ -720,7 +720,14 @@ GREETING_RE = re.compile(
     r"^\s*(?i:hi|hello|dear|hey)\s+(?:(?i:mr|mrs|ms|dr|miss)\.?\s+)?([A-Z][a-z'’\-]+(?:\s[A-Z][a-z'’\-]+)?)", re.M
 )
 TITLE_SEQ_RE = re.compile(r"\b[A-Z][a-z]{2,}(?:[ \t]+[A-Z][a-z]{2,})+\b")
-_CAPS_RUN_RE = re.compile(r"\b[A-Z]{2,}(?:[ \t]+[A-Z]{2,})+\b")
+# a run of two words or more in capitals, a word in title case among them, with any part after a hyphen
+# ("IFEOMA ADEYEMI-CLARKE", "Ifeoma ADEYEMI-CLARKE"); a run with no word in capitals is TITLE_SEQ_RE's
+_CAPS_WORD = r"(?:[A-Z]{2,}|[A-Z][a-z]{2,})(?:-(?:[A-Z]{2,}|[A-Z][a-z]{2,}))*"
+_CAPS_RUN_RE = re.compile(rf"\b{_CAPS_WORD}(?:[ \t]+{_CAPS_WORD})+\b")
+# the rest of a double-barrelled surname after a word ("-Hale" of "Rowan-Hale")
+_BARREL_AFTER_RE = re.compile(r"(?:-[A-Z][a-z]{2,})+(?![^\W\d_])")
+# a double-barrelled surname alone in capitals ("ADEYEMI-CLARKE")
+_CAPS_BARREL_RE = re.compile(r"\b[A-Z]{3,}(?:-[A-Z]{3,})+\b")
 CITIES = {
     "abu dhabi",
     "abuja",
@@ -1934,7 +1941,8 @@ _ROLE_WORDS = {
 }
 
 
-# the days and months the date reader knows, written out
+# the days and months the date reader knows, written out; a day is never a first name, a month can be ("April")
+_DAY_WORDS = frozenset("monday tuesday wednesday thursday friday saturday sunday".split())
 _CALENDAR_WORDS = frozenset(
     "monday tuesday wednesday thursday friday saturday sunday january february march april may june july august "
     "september october november december".split()
@@ -1963,6 +1971,10 @@ def role_line_name(line):
         return " ".join(right.split())
     if left and right and _is_role(right) and not _is_role(left):
         return " ".join(left.split())
+    # neither side a role: a short label before a colon ("Name:", "Contact:", "Account holder:") leads the name
+    label, colon, rest = line.partition(":")
+    if colon and rest.strip() and re.fullmatch(r"[^\W\d_][\w .'’&/()%-]{0,40}", label.strip()) and not _is_role(right):
+        return " ".join(rest.split())
     return line
 
 
@@ -1976,9 +1988,10 @@ def kept_lead(value, keep=()):
         # a body's acronym is part of the name ("PRA Okafor")
         if low[k] in _ACRONYM_BODIES:
             break
-        # a day or month in front ("On Monday Ama Owusu"), with a name of two words or more after it: one word
-        # after it may be the rest of a name ("June Carter")
-        if low[k] in _CALENDAR_WORDS and len(words) - k > 2:
+        # a day in front ("On Monday Ama Owusu", "On Monday Rowan-Hale"), and a month with a name of two words or
+        # more after it ("In March Zed Quillfeather"): a month with one word after it may be a first name ("April
+        # Rowan-Hale", "June Carter")
+        if (low[k] in _DAY_WORDS and len(words) - k >= 2) or (low[k] in _CALENDAR_WORDS and len(words) - k > 2):
             k += 1
             continue
         # the longest kept phrase from here, a given provider of more than one word too ("Northwind Pay")
@@ -1989,13 +2002,13 @@ def kept_lead(value, keep=()):
     return " ".join(words[:k]), " ".join(words[k:])
 
 
-def after_kept_lead(word, text, keep=()) -> bool:
+def after_kept_lead(word, text, keep=(), vocabulary=None) -> bool:
     """True when `word` follows a kept word or given name in a capitalised run, alone ("Stripe Owusu", "Northwind Pay
-    Owusu")."""
+    Owusu"), or a company the case doesn't give ("Northwind Pay Okafor")."""
     for m in TITLE_SEQ_RE.finditer(text):
         if word in m.group(0).split():
-            # a run is two words or more, so the rest is one word only when a kept lead was split off
-            if kept_lead(m.group(0), keep)[1] == word:
+            # a run is two words or more, so the rest is one word only when a lead was split off
+            if _after_company(kept_lead(m.group(0), keep)[1], vocabulary) == word:
                 return True
     return False
 
@@ -2529,6 +2542,13 @@ def redact_text(text, run):
                 # a lone part that is also a first name ("Will", "Grace", "Mark") goes only as written or in
                 # capitals, so "we will" stays; any other part ("Adeola", "kemi") goes in any case
                 replacements.append((part, tok, "part" if _ordinary(part) else False))
+
+    def lone(rx, term):
+        # one word of a name in a double-barrelled one takes the whole of it ("Rowan-Hale"), so no half is left
+        if re.search(r"[\s\-_]", term):
+            return rx
+        return re.compile(rf"(?:(?<![^\W\d_])[^\W\d_]+-)*(?:{rx.pattern})(?:-[^\W\d_]+(?![^\W\d_]))*", rx.flags)
+
     for term, tok, cased in sorted(set(replacements), key=lambda x: (-len(x[0]), x[0], x[1], str(x[2]))):
         if kept_word(term, run.keep) or len(term) < 2:
             continue
@@ -2537,13 +2557,14 @@ def redact_text(text, run):
             # as in "Price list attached"; a listed person's goes there too ("Grace approved it")
             listed = run.made_by.get(tok) == "listed"
             rx = _cased_regex(term, mid_sentence=not listed, verb_start=listed, tok=tok)
-            text = sub_count(rx, tok, text, run, "person")
+            text = sub_count(lone(rx, term), tok, text, run, "person")
             if listed:
                 run.listed_part_terms.add((term, tok))
             else:
                 run.part_terms.add(term)
         else:
-            text = sub_count(_cased_regex(term) if cased else name_regex(term), tok, text, run, "person")
+            rx = _cased_regex(term) if cased else name_regex(term)
+            text = sub_count(lone(rx, term), tok, text, run, "person")
             (run.cased_terms if cased else run.private_terms).add(term)
     # Some forms only show once an earlier part is replaced ("Quokka & wren" becomes "[MERCHANT] & wren"), and the
     # read-back runs the same patterns on the output, so repeat until nothing new matches. A match straight after
@@ -2618,6 +2639,35 @@ def _multi_word_places() -> tuple[str, ...]:
     return tuple(sorted({ascii_fold(p) for p in COUNTRIES | CITIES if " " in p}))
 
 
+def title_case(word):
+    """A word in title case, each part after a hyphen too: "Adeyemi-Clarke" of "ADEYEMI-CLARKE"."""
+    return "-".join(p.capitalize() for p in word.split("-"))
+
+
+_REGION_WORDS = frozenset(
+    "europe africa asia americas america oceania benelux nordics nordic dach emea apac latam mena gcc cee iberia "
+    "baltics balkans caribbean".split()
+)
+_COMPANY_WORDS = (GENERIC_COMPANY_WORDS | ORG_ENDINGS) - {"and", "of", "the", "eu", "uk", "us", "kingdom", "state"}
+
+
+def _after_company(phrase, vocabulary=None):
+    """A name after a company the case doesn't give, split off at the company's last word ("Kemi Okafor" of
+    "Northwind Pay Kemi Okafor"), when two words or more are left or one in no word list ("Northwind Pay Okafor");
+    the phrase otherwise ("Northwind Pay Checkout")."""
+    words = phrase.split()
+    for j in range(len(words) - 2, 0, -1):
+        if words[j].lower() in _COMPANY_WORDS:
+            rest = words[j + 1 :]
+            low = rest[0].lower()
+            # a place or region after the company is part of its name ("Global Payments Europe")
+            place = low in COUNTRIES or low in CITIES or low in _REGION_WORDS
+            if len(rest) >= 2 or not (known_word(rest[0], vocabulary) or place):
+                return " ".join(rest)
+            return phrase
+    return phrase
+
+
 def _caps_line_names(text, run):
     """In a line all in capitals, where every word is capitalised, a word of 5 letters or more in no word list with the
     one or two words before it that could be a name: "ZED QUILLFEATHER" of "PAYMENT SENT VIA VISA ZED QUILLFEATHER
@@ -2643,7 +2693,7 @@ def _caps_line_names(text, run):
             if k < i:
                 written = " ".join(words[k : i + 1])
                 if written in line:
-                    out.append((written, " ".join(x.capitalize() for x in words[k : i + 1])))
+                    out.append((written, " ".join(title_case(x) for x in words[k : i + 1])))
     return out
 
 
@@ -2653,15 +2703,30 @@ def residual_candidates(text, run):
     clean = TOKEN_RE.sub(" ", text)
     # a name in capitals in a line that isn't all capitals ("ZED QUILLFEATHER paid.") is read as title case; a
     # heading or a document in capitals is left
-    runs = [(m.group(0), m.group(0)) for m in TITLE_SEQ_RE.finditer(clean)]
+    # with a double-barrelled part after it when a day, a month, or a kept word leads ("Monday Rowan-Hale"); a place's
+    # name has hyphens too ("North Rhine-Westphalia")
+    runs = []
+    kept_words = {w for phrase in run.keep for w in phrase.split()}
+    for m in TITLE_SEQ_RE.finditer(clean):
+        first = m.group(0).split()[0].lower()
+        barrel = _BARREL_AFTER_RE.match(clean, m.end()) if first in _CALENDAR_WORDS or first in kept_words else None
+        whole = m.group(0) + (barrel.group(0) if barrel else "")
+        runs.append((whole, whole))
     for m in _CAPS_RUN_RE.finditer(clean):
         line = clean[clean.rfind("\n", 0, m.start()) + 1 : (clean.find("\n", m.end()) + 1 or len(clean) + 1) - 1]
         words = m.group(0).split()
+        if not any(re.fullmatch(r"[A-Z\-]+", w) for w in words):
+            continue  # all in title case: TITLE_SEQ_RE's
         # with a word of 5 letters or more in no word list, so codes and acronyms ("AWS EKS", "GBP EUR") stay
         long_word = any(len(w) >= 5 and not known_word(w, run.vocabulary or None) for w in words)
         if 2 <= len(words) <= 4 and long_word and re.search(r"[a-z]", line):
-            runs.append((m.group(0), " ".join(w.capitalize() for w in m.group(0).split())))
+            runs.append((m.group(0), " ".join(title_case(w) for w in m.group(0).split())))
     runs += _caps_line_names(clean, run)
+    for m in _CAPS_BARREL_RE.finditer(clean):
+        parts = m.group(0).split("-")
+        # each part in no word list, one of 5 letters or more, so codes ("KYC-AML") stay
+        if all(len(p) >= 3 and not known_word(p, run.vocabulary or None) for p in parts) and max(map(len, parts)) >= 5:
+            runs.append((m.group(0), title_case(m.group(0))))
     for written, value in runs:
         # a kept word in front ("Visa Zed Quillfeather") is split off, and the rest is checked alone
         run_words = value.split()
@@ -2673,6 +2738,7 @@ def residual_candidates(text, run):
         ):
             run_words = run_words[1:]
         phrase = kept_lead(" ".join(run_words), run.keep)[1]
+        phrase = _after_company(phrase, run.vocabulary or None)
         words = [w.lower() for w in phrase.split()]
         # one word after a kept lead is a surname ("Stripe Owusu") unless it's an ordinary word, a kept company's
         # product ("Visa Direct", "Okta Verify")
@@ -2684,8 +2750,9 @@ def residual_candidates(text, run):
             continue
         if phrase.lower() in CITIES or phrase.lower() in COUNTRIES:
             continue  # a place, left readable on purpose (Run.places)
-        # a day or month between two words is a middle name ("Zed April Quillfeather"), not a common word
-        common = [w for i, w in enumerate(words) if not (0 < i < len(words) - 1 and w in _CALENDAR_WORDS)]
+        # a month with a name is part of it, first or middle ("April Rowan-Hale", "Zed April Quillfeather"), not a
+        # common word
+        common = [w for w in words if not (len(words) >= 2 and w in _CALENDAR_WORDS)]
         if phrase.lower() in run.keep or any(w in COMMON_TITLE_WORDS or w in SUSPECT_IGNORE for w in common):
             continue
         if all(w in run.keep for w in words):

@@ -486,9 +486,17 @@ class CaseRedactor:
                     for i, w in enumerate(words)
                 ]
                 # one word counts after a kept lead ("Northwind Pay Owusu"), never alone
-                if (len(words) >= 2 or after_kept_lead(phrase, text, run.keep)) and not all(ok):
+                # a double-barrelled surname alone counts as two words ("ADEYEMI-CLARKE")
+                barrelled = len(words) == 1 and re.fullmatch(
+                    r"[A-Z]{3,}(?:-[A-Z]{3,})+|[A-Z][a-z]{2,}(?:-[A-Z][a-z]{2,})+", phrase
+                )
+                if (
+                    len(words) >= 2 or barrelled or after_kept_lead(phrase, text, run.keep, self.vocabulary or None)
+                ) and not all(ok):
                     # a double-barrelled surname goes with the name ("Ifeoma Adeyemi-Clarke")
-                    barrel = re.search(rf"(?<![^\W\d_]){re.escape(phrase)}(?:-[A-Z][a-z]{{2,}})+(?![^\W\d_])", text)
+                    barrel = re.search(
+                        rf"(?<![^\W\d_]){re.escape(phrase)}(?:-(?:[A-Z][a-z]{{2,}}|[A-Z]{{3,}}))+(?![^\W\d_])", text
+                    )
                     phrase = barrel.group(0) if barrel else phrase
                     if run.person("name:" + phrase.lower(), [phrase]):
                         run.weak_names.add(phrase)
