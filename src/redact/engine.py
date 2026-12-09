@@ -721,7 +721,7 @@ SENDER_LINE_RE = re.compile(r"(?im)^[ \t>*]*(?:from|sender|reply-to)[ \t]*:[^\n]
 DISPLAY_NAME_RE = re.compile(r"([A-Z][\w'’\-]+(?:\s+[A-Z][\w'’\-]+){0,3})\s*<[^<>@\s]+@[^<>\s]+>")
 GREETING_RE = re.compile(
     r"^\s*(?i:hi|hello|dear|hey)\s+(?:(?i:mr|mrs|ms|dr|miss)\.?\s+)?(?!(?:Mr|Mrs|Ms|Dr|Miss)\b)"
-    r"([A-Z][a-z'’\-]+(?:\s[A-Z][a-z'’\-]+)?)",
+    r"([A-Z][a-z'’\-]+(?:[ \t][A-Z][a-z'’\-]+)?)",
     re.M,
 )
 TITLE_SEQ_RE = re.compile(r"\b[A-Z][a-z]{2,}(?:[ \t]+[A-Z][a-z]{2,})+\b")
@@ -733,9 +733,11 @@ _CAPS_RUN_RE = re.compile(rf"\b{_CAPS_WORD}(?:[ \t]+{_CAPS_WORD})+\b")
 _BARREL_AFTER_RE = re.compile(r"(?:-[A-Z][a-z]{2,})+(?![^\W\d_])")
 # short words said before a name to address someone ("Ok Quillfeather, thanks")
 _INTERJECTIONS = frozenset({"ok", "oh"})
-# a first name of two letters before a word in title case ("Lo Quillfeather", "Al Vandermeer"), not at the start of a
-# longer phrase ("De Nederlandsche Bank")
-_SHORT_FIRST_RE = re.compile(r"\b([A-Z][a-z])[ \t]+([A-Z][a-z]{2,}(?:-[A-Z][a-z]{2,})*)\b(?![ \t]+[A-Z])")
+# a first name of two letters before a word in title case or capitals ("Lo Quillfeather", "Jo OKOH"), not at the start
+# of a longer phrase ("De Nederlandsche Bank")
+_SHORT_FIRST_RE = re.compile(
+    r"\b([A-Z][a-z])[ \t]+([A-Z][a-z]{2,}(?:-[A-Z][a-z]{2,})*|[A-Z]{3,}(?:-[A-Z]{3,})*)\b(?![ \t]+[A-Z])"
+)
 # a double-barrelled surname alone in capitals ("ADEYEMI-CLARKE")
 _CAPS_BARREL_RE = re.compile(r"\b[A-Z]{3,}(?:-[A-Z]{3,})+\b")
 CITIES = {
@@ -1528,7 +1530,8 @@ class Run:
         for m in GREETING_RE.finditer(text):
             name = m.group(1)
             if name.lower() not in NOT_NAMES:
-                self.person("name:" + name.lower(), [name])
+                # a greeted name is a person's, even an ordinary word ("Hello Ama,", "Hi Zed")
+                self.person("name:" + name.lower(), [name], strong=True)
         for m in TITLE_NAME_RE.finditer(text):
             self.person("name:" + m.group(1).lower(), [m.group(1)], strong=True)
         # a body's acronym after a title is someone's name ("Ms MAS", "Dr PRA"), so the title goes with it
@@ -2808,16 +2811,20 @@ def residual_candidates(text, run):
         whole = m.group(0) + (barrel.group(0) if barrel else "")
         runs.append((whole, whole))
     for m in _SHORT_FIRST_RE.finditer(clean):
-        # not a short word ("It", "No"), a title ("Mr"), or a determiner ("La Politique"), with a surname of 4 letters
-        # or more in no word list ("Okoh", "Rowan-Hale"); an interjection only before a name and a comma ("Ok
-        # Quillfeather, thanks"), so "Ok Zorvane confirmed." stays
+        # not a short word ("It", "No") other than an interjection ("Ok Quillfeather signed it."), a title ("Mr"), or a
+        # determiner ("La Politique"), with a surname of 4 letters or more in no word list ("Okoh", "Rowan-Hale"), or
+        # one in capitals of 3 or more that isn't an acronym the engine knows ("Jo OKOH", "Bo EZE"); a place or a day
+        # after one stays ("Ok Lagos", "Oh Monday")
         first, last = m.group(1), m.group(2)
         if (
             first.lower() not in (SHORT_WORDS - _INTERJECTIONS) | (_DETERMINERS - _NAME_ARTICLES)
-            and (first.lower() not in _INTERJECTIONS or clean[m.end() : m.end() + 1] == ",")
             and first not in TITLES
-            and len(last) >= 4
-            and not known_word(last, run.vocabulary or None)
+            and (
+                not _known_acronym(last, run.keep)
+                if last.isupper()
+                else len(last) >= 4 and not known_word(last, run.vocabulary or None)
+            )
+            and last.lower() not in CITIES | _CALENDAR_WORDS
         ):
             runs.append((m.group(0), m.group(0)))
     # line edges found once, so a long text without line breaks isn't read again for each run

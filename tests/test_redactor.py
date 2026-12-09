@@ -1960,6 +1960,7 @@ def test_an_article_that_is_also_a_given_name_stays_with_the_name(text):
         "Al Vandermeer signed it.",
         "Ed Okoh signed it.",
         "Ok Quillfeather, thanks.",
+        "Ok Quillfeather signed it.",
         "Oh Vandermeer, hello.",
         "Jo Okonkwo signed it.",
         "We met Ed Rowan-Hale today.",
@@ -1990,6 +1991,35 @@ def test_two_letters_before_a_word_that_is_no_name_stay(text):
     assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == text
 
 
+@pytest.mark.parametrize(
+    "text, out",
+    [
+        ("Jo OKOH signed.", "[PERSON-1] signed."),
+        ("Bo EZE signed.", "[PERSON-1] signed."),
+        ("Le CEO signe.", "Le CEO signe."),
+        ("In USA now.", "In USA now."),
+        ("Ex VAT total.", "Ex VAT total."),
+    ],
+)
+def test_a_first_name_of_two_letters_goes_with_a_surname_in_capitals(text, out):
+    assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == out
+
+
+@pytest.mark.parametrize(
+    "text, out",
+    [
+        ("Hello Ama, see attached.", "Hello [PERSON-1], see attached."),
+        ("Hi Zed, thanks.", "Hi [PERSON-1], thanks."),
+        ("Hi Zed\nThe file is attached.", "Hi [PERSON-1]\nThe file is attached."),
+        ("Hi team, thanks.", "Hi team, thanks."),
+        ("Hello Policy holders, welcome.", "Hello Policy holders, welcome."),
+        ("Dear Compliance Team, thanks.", "Dear Compliance Team, thanks."),
+    ],
+)
+def test_a_greeted_name_that_is_also_a_word_is_hidden(text, out):
+    assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == out
+
+
 def test_a_title_stays_out_of_a_name_after_it():
     out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact("Mr Quillfeather signed."))
     assert out == "Mr [PERSON-1] signed.", out
@@ -2010,8 +2040,8 @@ def test_a_surname_in_capitals_after_a_title_is_hidden(text, out):
     assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == out
 
 
-@pytest.mark.parametrize("text", ["Ok Zorvane confirmed.", "Ok Lagos it is.", "Oh Monday then."])
-def test_an_interjection_before_a_word_without_a_comma_stays(text):
+@pytest.mark.parametrize("text", ["Ok Lagos it is.", "Oh Monday then.", "Oh Lagos, lovely."])
+def test_an_interjection_before_a_place_or_a_day_stays(text):
     assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == text
 
 
