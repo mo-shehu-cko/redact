@@ -2560,7 +2560,9 @@ def redact_text(text, run):
             all_ordinary = plain_name(n)
             weak = n in run.weak_names
             listed = run.made_by.get(tok) == "listed"
-            for part in parts + [ascii_fold(p) for p in parts if ascii_fold(p) != p]:
+            # each half of a double-barrelled part too ("Adeyemi" of "Ifeoma Adeyemi-Clarke")
+            halves = [h for p in parts if "-" in p for h in p.split("-") if h]
+            for part in parts + halves + [ascii_fold(p) for p in parts + halves if ascii_fold(p) != p]:
                 low = part.lower().strip(".")
                 title_word = low in COMMON_TITLE_WORDS and not (listed and low in _MONTH_NAMES)
                 if len(low) < 3 or title_word or kept_word(part, run.keep) or low in CITIES or low in COUNTRIES:
@@ -2759,7 +2761,7 @@ def residual_candidates(text, run):
             continue  # all in title case: TITLE_SEQ_RE's
         k = bisect.bisect_left(breaks, m.start())
         line = clean[breaks[k - 1] + 1 if k else 0 : breaks[k] if k < len(breaks) else len(clean)]
-        # an ordinary word in title case in front isn't part of a name ("The PRA OKAFOR file"), and neither is a
+        # a common word in title case in front isn't part of a name ("The PRA OKAFOR file"), and neither is a
         # body's acronym before a name in title case or of two words ("the FCA Zed Quillfeather", "Per HMRC KEMI
         # OKAFOR"); one word in capitals after it is a name with it ("PRA OKAFOR"), and a kept word in front is split
         # off later (`kept_lead`)
@@ -2767,11 +2769,7 @@ def residual_candidates(text, run):
         while (
             lead < len(words) - 1
             and not re.fullmatch(r"[A-Z\-]+", words[lead])
-            and (
-                words[lead].lower() in COMMON_TITLE_WORDS
-                or words[lead].lower() in SHORT_WORDS
-                or known_word(words[lead], run.vocabulary or None)
-            )
+            and (words[lead].lower() in COMMON_TITLE_WORDS or words[lead].lower() in SHORT_WORDS)
         ):
             lead += 1
         cut = max(
@@ -2789,8 +2787,15 @@ def residual_candidates(text, run):
         words = words[cut:]
         if len(words) < 2 or not any(re.fullmatch(r"[A-Z\-]+", w) for w in words):
             continue  # what's left is all in title case: TITLE_SEQ_RE's
-        # with a word of 5 letters or more in no word list, so codes and acronyms ("AWS EKS", "GBP EUR") stay
-        long_word = any(len(w) >= 5 and not known_word(w, run.vocabulary or None) for w in words)
+
+        # with a word of 5 letters or more in no word list, so codes and acronyms ("AWS EKS", "GBP EUR") stay; with a
+        # word in title case, that word is one in capitals ("Zed QUILLFEATHER"), so a title and its acronym stay
+        # ("Politique LCB-FT", "Manuale AML")
+        def long_unknown(w):
+            return any(len(p) >= 5 and not known_word(p, run.vocabulary or None) for p in w.split("-"))
+
+        titled = [w for w in words if not re.fullmatch(r"[A-Z\-]+", w)]
+        long_word = any(long_unknown(w) for w in words if not titled or re.fullmatch(r"[A-Z\-]+", w))
         if 2 <= len(words) <= 4 and long_word and re.search(r"[a-z]", line):
             runs.append((m.group(0), " ".join(title_case(w) for w in words)))  # counted by its last words
     runs += _caps_line_names(clean, run)

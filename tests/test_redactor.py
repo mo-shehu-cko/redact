@@ -1727,6 +1727,8 @@ def test_a_brand_with_bank_in_it_from_the_merchants_own_address_is_the_merchants
         ({"providers": ["Owusu Payments Ltd"]}, "Grace Owusu signed."),
         ({"institutions": ["Adeyemi Trust Bank"], "people": "Kemi Adeyemi"}, "Adeyemi signed it. adeyemi agreed."),
         ({"institutions": ["Adeyemi Trust Bank"]}, "Signed by Ifeoma Adeyemi-Clarke and Adeyemi."),
+        ({"institutions": ["Adeyemi Trust Bank"], "people": "Ifeoma Adeyemi-Clarke"}, "Adeyemi signed it."),
+        ({"people": "Ifeoma Adeyemi-Clarke"}, "Clarke signed it. Adeyemi agreed."),
     ],
 )
 def test_a_person_beats_a_given_names_word_they_share(kw, text):
@@ -1844,6 +1846,25 @@ def test_a_listed_word_after_a_hyphen_takes_the_part_before_it_too():
 )
 def test_a_bodys_acronym_before_a_name_stays_out_of_it(text, out):
     assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Politique LCB-FT\nLa présente politique décrit le dispositif du groupe.",
+        "Beleid AML-CFT\nDit beleid beschrijft.",
+        "Manuale AML\nIl manuale descrive.",
+        "Politique KYC\nLa politique KYC décrit.",
+        "Rapport LCB-FT annuel\nLe rapport décrit.",
+    ],
+)
+def test_a_title_and_its_acronym_stay(text):
+    assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == text
+
+
+def test_a_first_name_that_is_a_word_before_a_surname_in_capitals_is_hidden_with_it():
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact("Zed QUILLFEATHER approved it."))
+    assert out == "[PERSON-1] approved it.", out
 
 
 def test_a_kept_word_in_capitals_before_a_name_stays_out_of_it():
