@@ -1884,12 +1884,43 @@ def test_a_title_and_its_acronym_stay(text):
         ("Will QUILLFEATHER\nWe will sign.", "[PERSON-1]\nWe will sign."),
         ("Politique ANTIBLANCHIMENT\nCette politique décrit.", "[PERSON-1]\nCette politique décrit."),
         ("Zed QUILLFEATHER\nThe quillfeather tool runs.", "[PERSON-1]\nThe quillfeather tool runs."),
+        # a hyphenated word counts whole, in the replacement and the read-back alike
+        ("Zed QUILLFEATHER\nThe anti-quillfeather file.", "[PERSON-1]\nThe anti-quillfeather file."),
+        ("Zed QUILLFEATHER-HALE\nThe hale-quillfeather file.", "[PERSON-1]\nThe hale-quillfeather file."),
+        # a heading's marks around it
+        ("## Politique ANTIBLANCHIMENT\nLa politique décrit.", "## [PERSON-1]\nLa politique décrit."),
+        ("Politique ANTIBLANCHIMENT:\nLa politique décrit.", "[PERSON-1]:\nLa politique décrit."),
     ],
 )
 def test_a_name_only_a_heading_gave_stays_in_lower_case_after_a_determiner(text, out):
     # strict: the read-back passes what stays, so the file isn't refused
     got = str(Redactor(name_model="off", vocabulary=common_words(), strict=True).case().redact(text))
     assert re.sub(r"PERSON-\d", "PERSON-1", got) == out, got
+
+
+@pytest.mark.parametrize(
+    "text, gone",
+    [
+        ("Zed Quillfeather signed it. Ask the quillfeather team.", "quillfeather"),
+        ("Ngozi Okonkwo-Eze approved. Our okonkwo-eze contact replied.", "okonkwo"),
+        ("Adaeze Nwachukwu signed. Call this adaeze person.", "adaeze"),
+        ("Signé par Ifeoma Quillfeather. La quillfeather a signé.", "quillfeather"),
+        ("SIGNED BY ZED QUILLFEATHER\nthe quillfeather file is attached.", "quillfeather"),
+        ("Zed QUILLFEATHER\nZed Quillfeather signed. The quillfeather file.", "quillfeather"),
+        ("Ngozi OKONKWO-EZE\nOur okonkwo-eze contact replied.", "eze"),
+    ],
+)
+def test_a_name_seen_in_a_sentence_goes_in_lower_case_after_a_determiner(text, gone):
+    # strict: the read-back agrees, so the file is released
+    out = str(Redactor(name_model="off", vocabulary=common_words(), strict=True).case().redact(text))
+    assert not re.search(rf"(?i)(?<![^\W\d_]){gone}(?![^\W\d_])", out), out
+
+
+def test_a_name_seen_in_a_sentence_of_another_file_goes_in_lower_case_after_a_determiner():
+    case = Redactor(name_model="off", vocabulary=common_words(), strict=True).case()
+    texts = ["Zed Quillfeather signed.", "Zed QUILLFEATHER\nThe quillfeather file."]
+    case.prepare(texts)
+    assert "uillfeather" not in str(case.redact(texts[1]))
 
 
 def test_a_listed_name_still_goes_in_lower_case_after_a_determiner():

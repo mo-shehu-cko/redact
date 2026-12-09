@@ -1207,6 +1207,9 @@ class Run:
         self.vocabulary: frozenset[str] = frozenset()
         # names a weak layer registered (an unexplained capitalised phrase): their ordinary words never go alone
         self.weak_names: set[str] = set()
+        # of those, lower-cased: the ones seen alone on a line (a heading), and the ones seen in other text
+        self.heading_names: set[str] = set()
+        self.body_names: set[str] = set()
         # a second opinion on detected people (`redact.judge`), the text being read for it, and its answers
         self.judge = None
         self.context = ""
@@ -2172,8 +2175,22 @@ _BEFORE_A_MONTH = (
 _DETERMINERS = _ARTICLES | frozenset("the a an this that these those our your their its my la le el il un".split())
 
 
+def alone_on_line(phrase, text):
+    """Whether every place `phrase` is written in `text` fills its line, as a heading does ("Politique
+    ANTIBLANCHIMENT"), so a name the phrase gave was never seen in a sentence."""
+    for m in name_regex(phrase).finditer(text):
+        a = text.rfind("\n", 0, m.start()) + 1
+        b = text.find("\n", m.end())
+        if (text[a : m.start()] + text[m.end() : b if b >= 0 else len(text)]).strip(" \t:.*#"):
+            return False
+    return True
+
+
 def _noun_use(text, start, end):
-    """A lower-case word after a determiner ("la politique", "the quillfeather tool")."""
+    """A lower-case word after a determiner ("la politique", "the quillfeather tool"). A hyphenated word counts
+    whole, so "eze" in "our okonkwo-eze contact" is read from "okonkwo", as the replacement reads it."""
+    while re.search(r"[^\W\d_]-$", text[max(0, start - 2) : start]):
+        start = re.search(r"[^\W\d_]+-$", text[max(0, start - 40) : start]).start() + max(0, start - 40)
     if not text[start:end].islower():
         return False
     m = re.search(r"(?<![^\W\d_])([^\W\d_]+)[ \t]+$", text[max(0, start - 24) : start])
@@ -2587,6 +2604,8 @@ def redact_text(text, run):
             all_ordinary = plain_name(n)
             weak = n in run.weak_names
             listed = run.made_by.get(tok) == "listed"
+            # only a heading gave it: never a listed person's name, nor one also seen in a sentence
+            heading = not listed and n.lower() in run.heading_names and n.lower() not in run.body_names
             # each half of a double-barrelled part too ("Adeyemi" of "Ifeoma Adeyemi-Clarke")
             halves = [h for p in parts if "-" in p for h in p.split("-") if h]
             for part in parts + halves + [ascii_fold(p) for p in parts + halves if ascii_fold(p) != p]:
@@ -2608,7 +2627,7 @@ def redact_text(text, run):
                     continue
                 # any other part of such a phrase stays in lower case after a determiner, in any language the
                 # engine reads ("Politique ANTIBLANCHIMENT" over "La politique décrit"); "ask quillfeather" goes
-                if weak and not _ordinary(part):
+                if heading and not _ordinary(part):
                     replacements.append((part, tok, "heading"))
                     continue
                 # a lone part that is also a first name ("Will", "Grace", "Mark") goes only as written or in
