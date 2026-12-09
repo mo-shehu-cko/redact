@@ -2,6 +2,8 @@
 # [person]: the value is a person, whatever its words ("Introducer: ROSE", "Contact: Sofia"), unless it's the
 # merchant's name, a kept or given name, a bank, or a public body ("Contact: Barclays").
 # [place]: the value is a place or a date when it's on the place or month tables ("Country: JORDAN", "Month: APRIL").
+# [column]: a table's column heading. A person label's value made only of these, or of other labels, is a header
+# row and names no one ("Name<tab>Email<tab>Country").
 # Any other label leaves its value to the usual rules ("Status: ACTIVE").
 [person]
 account holder
@@ -47,3 +49,43 @@ market
 month
 office
 region
+[column]
+address
+amount
+balance
+business
+category
+comment
+comments
+company
+currency
+description
+dob
+e-mail
+email
+fee
+fees
+id
+mobile
+nationality
+notes
+number
+ownership
+percentage
+phone
+position
+ref
+reference
+role
+share
+shares
+status
+tel
+telephone
+title
+total
+type
+url
+value
+volume
+website

@@ -245,6 +245,7 @@ class Hider:
     def __init__(self, judged: dict[str, str] | None = None):
         self.tokens: dict[tuple[str, str], str] = {}
         self.numbers: Counter = Counter()
+        self.made: set[str] = set()  # every placeholder it wrote
         self.judged = {} if judged is None else judged  # phrase -> keep type the judge gave it
         self.listed: dict[str, list[str]] = {}  # type -> names the case gave as that type
         # a given name's distinctive first word -> (type, the name): "barclays" -> ("institution", "Barclays Bank UK
@@ -253,6 +254,11 @@ class Hider:
         self._kind = ""  # the type being hidden now
 
     def token(self, kind: str, phrase: str) -> str:
+        tok = self._token(kind, phrase)
+        self.made.add(tok)
+        return tok
+
+    def _token(self, kind: str, phrase: str) -> str:
         if kind in _FIXED:
             return _FIXED[kind]
         alias = self.aliases.get(phrase.lower())

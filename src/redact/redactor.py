@@ -822,6 +822,7 @@ class CaseRedactor:
         self._gather(text)
         output = self._judge_leftovers(text, redact_text(text, run))
         output, hidden = self._hider.hide(output, self.hide, run.why)
+        run.emitted |= self._hider.made
         problems = read_back(output, run)
         if problems:
             raise RedactionRefused(source, dict(problems))
@@ -843,6 +844,7 @@ class CaseRedactor:
         self._gather(text)
         output = self._judge_leftovers(text, redact_text(text, run))
         output, hidden = self._hider.hide(output, self.hide, run.why)
+        run.emitted |= self._hider.made
         candidates = residual_candidates(output, run)
         return Result(
             output=output,

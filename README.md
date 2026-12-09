@@ -16,7 +16,7 @@ out.report.suspected  # name-like phrases it left in and couldn't classify
 ```
 
 - Within one case, the same person gets the same token in every text. Tokens never carry from one case to the next. The map from tokens to originals stays in memory and isn't returned.
-- `redact()` raises `RedactionRefused` and returns nothing when its read-back finds something it should have replaced, or a placeholder inside another's brackets (`broken_placeholder`, such as "[[MERCHANT]-12]"). With `strict=True` it also refuses when name-like phrases are left.
+- `redact()` raises `RedactionRefused` and returns nothing when its read-back finds something it should have replaced, or a broken placeholder (`broken_placeholder`): a numbered one it never made, or one with a piece of another glued to it ("[[MERCHANT]-12]"). A text's own brackets around a placeholder are fine ("[[MERCHANT] web store]"). With `strict=True` it also refuses when name-like phrases are left.
 - `case.document(path)` reads a file (email, Word, Excel, PDF, text) and redacts it segment by segment.
 - Pass a vocabulary, such as `common_words()` or your app's own word set. Without one, the rule that redacts unexplained capitalised phrases is off, and the model alone can miss part of a name.
 
@@ -43,7 +43,7 @@ The engine carries short lists of well-known names so they aren't read as people
 | Law and data-protection acronyms | AML, KYC, GDPR, RGPD, DSGVO | In a title ("Politique AML") |
 | Banking, company-form, and register acronyms | IBAN, SARL, GmbH, KVK | On a heading line only, since some are surnames |
 | Business acronyms | ATM, UK, CEO, VAT | After an ordinary word ("New ATM") |
-| Person field labels (`data/field-labels.txt`) | Introducer, Contact, Director, Signed, UBO | Never: the value after "Label:" is a person in any case ("Introducer: ROSE"), unless it's a bank, a kept or public body, a team, a role's title, a platform, or the merchant |
+| Person field labels (`data/field-labels.txt`) | Introducer, Contact, Director, Signed, UBO | Never: the name after "Label:", or in the cell after a row's first cell, is one person in any case ("Introducer: ROSE", "Contact: OWUSU, Ama"), unless it's a bank, a kept or public body, a team, a role's title, a platform, the merchant, or a header row's column words ("Name<tab>Email") |
 | Place and date field labels | Country, Office, Market, Month | The value stays readable ("Country: JORDAN") |
 
 A listed person or the case's merchant is always hidden, whatever list a word is on.

@@ -1025,8 +1025,8 @@ ENTITY_ID_RE = re.compile(r"\b(?:ent|cli|pay|act|src|tok|sid|evt|wid|pro|cus|ps|
 
 
 def _field_labels():
-    """data/field-labels.txt: {"person": labels, "place": labels}."""
-    out, kind = {"person": set(), "place": set()}, None
+    """data/field-labels.txt: {"person": labels, "place": labels, "column": headings}."""
+    out, kind = {"person": set(), "place": set(), "column": set()}, None
     try:
         lines = (DATA / "field-labels.txt").read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -1051,15 +1051,22 @@ def _label_alternation(labels):
     return "|".join(r"[ \t]+".join(map(re.escape, lab.split())) for lab in sorted(labels, key=len, reverse=True))
 
 
-# a word of a labelled value: an initial ("J.") or letters, never across a sentence's end ("Victoria Payne. Payouts")
-_LABEL_WORD = r"(?:[^\W\d_]\.(?![ \t]+[A-Z][a-z]+[ \t]+[a-z])|[^\W\d_][\w'’\-]*)"
-# a person label at a line's start, a table cell's, or after a bullet, then ":" or a dash, then one to four words
-# each starting with a capital ("Introducer: ROSE", "Signed: Florence", "| Contact: Sofia Marquez |"); without the
-# colon, the value is the whole rest of the line ("Director Amara Osei")
+# a word of a labelled name: an initial ("J.") or letters, never across a sentence's end ("Victoria Payne. Payouts"),
+# a bracket, or the next field's label ("Ama Owusu Email: ..."); it starts with a capital where the script has case
+_LABEL_WORD = r"(?-i:(?![a-z]))(?:[^\W\d_]\.(?![ \t]+[A-Z][a-z]+[ \t]+[a-z])|[^\W\d_][\w'’\-]*(?![\w'’\-]))(?![ \t]*:)"
+_PERSON_LABEL = r"[ \t\u2022*\-]*(?:" + _label_alternation(FIELD_LABELS["person"]) + r")"
+# a person label and its name: the label at a line's start, a table cell's, or after a bullet, then ":"; or the
+# label as a row's first cell, then the cell's edge, a tab or "|" ("Contact<tab>Sofia", "| Contact | Sofia |"). The
+# name is one to four words, or one word, a comma, and up to three more ("OYELARAN, Folasade"). Words join by
+# spaces only, so a tab or "|" ends the field, and so do "/", ";", a bracket, and a sentence's end
 LABEL_PERSON_RE = re.compile(
-    r"(?im)(?:^|(?<=\t)|(?<=\|))[ \t\u2022*\-]*(?:" + _label_alternation(FIELD_LABELS["person"]) + r")"
-    r"(?:[ \t]*[:\-–][ \t]*((?-i:(?![a-z]))" + _LABEL_WORD + r"(?:[ \t]+(?-i:(?![a-z]))" + _LABEL_WORD + r"){0,3})"
-    r"|[ \t]+([^\n@:]{2,60}?)[ \t]*$)"
+    r"(?im)(?:(?:^|(?<=\t)|(?<=\|))" + _PERSON_LABEL + r"[ \t]*:|^[ \t]*\|?" + _PERSON_LABEL + r"[ \t]*[\t|])[ \t]*"
+    r"(" + _LABEL_WORD + r",[ \u00a0]*" + _LABEL_WORD + r"(?:[ \u00a0]+" + _LABEL_WORD + r"){0,2}"
+    r"|" + _LABEL_WORD + r"(?:[ \u00a0]+" + _LABEL_WORD + r"){0,3})"
+)
+# words that make a header row, never a person, as a label's value ("Name<tab>Email", "| Name | Role |")
+_HEADER_WORDS = frozenset(
+    w for kind in ("person", "place", "column") for label in FIELD_LABELS[kind] for w in label.split()
 )
 _ROLES = (
     r"mlro|money laundering reporting officer|compliance officer|compliance lead|head of compliance|"
@@ -1294,6 +1301,9 @@ class Run:
         # values a person label leaves readable ("Director: Vacant", "Introducer: Google Ads"): no other cue or the
         # model makes them, or a word of them, a person
         self.label_readable = set()
+        # every numbered placeholder the engine minted ("[PERSON-3]", "[CASE-1]"), and every placeholder in the text
+        # it was given; the read-back refuses a numbered one outside this set
+        self.emitted = set()
         self._labels_read = set()
         self.dob_values = set()  # dates (or a cell's text) given for a date-of-birth label, replaced as [DOB]
         self.case_ids = {}
@@ -1363,6 +1373,7 @@ class Run:
         """The same case number gets the same token, [CASE-1], [CASE-2], through the whole thread."""
         if number not in self.case_ids:
             self.case_ids[number] = f"[CASE-{len(self.case_ids) + 1}]"
+            self.emitted.add(self.case_ids[number])
         return self.case_ids[number]
 
     def explicit_index(self):
@@ -1478,6 +1489,7 @@ class Run:
                 self.n_person += 1
                 tok = f"[PERSON-{self.n_person}]"
             self.people[key] = tok
+            self.emitted.add(tok)
             self.person_names[tok] = set()
             self.made_by[tok] = "listed" if explicit else self.rule
             self.why[f"person.new.{self.made_by[tok]}"] += 1
@@ -1491,8 +1503,8 @@ class Run:
         return tok
 
     def read_labels(self, text):
-        """Each person label's value (`_labelled_person`); the spans of those with ":". Once per text."""
-        spans = [m.span() for m in LABEL_PERSON_RE.finditer(text) if m.group(1) is not None]
+        """Each person label's value (`_labelled_person`), once per text; the labels' spans."""
+        spans = [m.span() for m in LABEL_PERSON_RE.finditer(text)]
         key = hash(text)
         if key not in self._labels_read:
             self._labels_read.add(key)
@@ -1508,13 +1520,15 @@ class Run:
         )
 
     def _labelled_person(self, m):
-        """The value after a person label (`LABEL_PERSON_RE`). After ":" it's a person whatever its words, in capitals
-        or not ("Introducer: ROSE", "Contact: Sofia"), unless it's a kept or given name, a bank, a public body, the
-        merchant's, or a company with its legal ending ("Contact: Barclays", "Name: Zorvane Ltd"). Without ":" it
-        must look like a name ("Director Amara Osei")."""
-        value = (m.group(1) or m.group(2) or "").strip(" \t.,;")
-        words = value.split()
-        if not 1 <= len(words) <= 4 or not all(w[:1].isupper() for w in words) or re.search(r"\d|@", value):
+        """The name after a person label (`LABEL_PERSON_RE`) is one person whatever its words, in capitals or not
+        ("Introducer: ROSE", "Contact: Owusu, Ama"), unless it's a header row's words ("Name<tab>Email"), a kept or
+        given name, a bank, a public body, the merchant's, or a company with its legal ending ("Contact: Barclays",
+        "Name: Zorvane Ltd")."""
+        value = m.group(1).strip(" \t.,;")
+        words = value.replace(",", " ").split()
+        if not 1 <= len(words) <= 5 or not all(w[:1].isupper() for w in words) or re.search(r"\d|@", value):
+            return
+        if all(w.lower() in _HEADER_WORDS for w in words):
             return
         # a role's title goes on past "of" ("Head of Risk")
         more = re.match(r"[ \t]+of[ \t]+[A-Z][\w'’\-]*(?:[ \t]+[A-Z][\w'’\-]*)?", m.string[m.end() :])
@@ -1563,11 +1577,8 @@ class Run:
             or any((a, b) == (0, len(value)) for a, b in self.merchant_spans(value))
         ):
             return
-        if m.group(1) is None:
-            self.person("name:" + low, [value])
-            return
-        # a value in capitals is the same name in title case too ("ROSE" is "Rose")
-        names = [value, value.title()] if value.isupper() else [value]
+        # a name in capitals is the same name in title case too ("ROSE" is "Rose", "OKAFOR, Kemi" "Okafor, Kemi")
+        names = [value, value.title()] if any(len(w) > 1 and w.isupper() for w in words) else [value]
         self.person("name:" + low, names, labelled=True)
 
     def _unkeep(self, names):
@@ -2781,6 +2792,7 @@ def _spelled_email(run):
 
 
 def redact_text(text, run):
+    run.emitted.update(TOKEN_RE.findall(text))  # placeholders an earlier redaction left
     text = strip_signatures(text, run)
     run.harvest(text)
     text = redact_headers(text, run)
@@ -3083,6 +3095,12 @@ def _caps_line_names(text, run):
 _NAME_BEFORE_FORM_RE = re.compile(r"(?<![\w&'’-])([A-Z][a-z]+)[ \t]+(?:Ltd|LTD|LLC|Plc|PLC|GmbH|GMBH)(?![\w-])\.?")
 
 
+def _starts_a_field(text, i):
+    """The word at `i` is a field's label: a label or column word, then ":" ("Email: ...")."""
+    m = re.match(r"([^\W\d_]+)[ \t]*:", text[i:])
+    return bool(m) and m.group(1).lower() in _HEADER_WORDS
+
+
 def residual_candidates(text, run):
     """Title-case phrases that no layer explained and the keep list does not cover."""
     found = Counter()
@@ -3094,9 +3112,20 @@ def residual_candidates(text, run):
     runs = []
     kept_words = {w for phrase in run.keep for w in phrase.split()}
     for m in TITLE_SEQ_RE.finditer(clean):
-        first = m.group(0).split()[0].lower()
-        barrel = _BARREL_AFTER_RE.match(clean, m.end()) if first in _CALENDAR_WORDS or first in kept_words else None
-        whole = m.group(0) + (barrel.group(0) if barrel else "")
+        # a run ends before the next field's label ("Sofia Marquez Email: ...")
+        label = next(
+            (w for w in re.finditer(r"\S+", m.group(0)) if _starts_a_field(clean, m.start() + w.start())), None
+        )
+        run_text = m.group(0)[: label.start()].rstrip() if label else m.group(0)
+        if len(run_text.split()) < 2:
+            continue
+        first = run_text.split()[0].lower()
+        barrel = (
+            _BARREL_AFTER_RE.match(clean, m.end())
+            if not label and (first in _CALENDAR_WORDS or first in kept_words)
+            else None
+        )
+        whole = run_text + (barrel.group(0) if barrel else "")
         runs.append((whole, whole))
     for m in _SHORT_FIRST_RE.finditer(clean):
         # not a short word ("It", "No") other than an interjection ("Ok Quillfeather signed it."), a title ("Mr"), or a
@@ -3300,20 +3329,29 @@ def residual_candidates(text, run):
     return found
 
 
-# a placeholder a later pass cut into, so it's now inside another's brackets ("[[MERCHANT]-12]", "[ACT[PHONE]]"),
-# one in the text's own brackets is fine ("[[MERCHANT]](https://…)")
-BROKEN_TOKEN_RE = re.compile(
-    r"\[[A-Z_-]+\[[A-Z]+(?:-\d+)?\][A-Z\d_-]*\]|\[[A-Z_-]*\[[A-Z]+(?:-\d+)?\][A-Z\d_-]+\]"
-    # or a bracket of the text's, opened right before one and not closed on its line ("[[PERSON-1] signed.");
-    # "[[MERCHANT] web store]" is fine
-    r"|\[\[[A-Z]+(?:-\d+)?\](?![^\[\]\n]*\])"
-)
+def broken_placeholders(text, run):
+    """How many placeholders are broken: a numbered one the engine never minted, or one with a piece of another
+    placeholder glued to it ("[[MERCHANT]-12]" keeps the "-12]" of [PERSON-12]). No pass replaces inside a
+    placeholder (`token_cuts`), so this only catches an engine fault; a text's own brackets around a placeholder
+    are fine ("[[PERSON-1]]", "[[MERCHANT] web store]")."""
+    found = list(TOKEN_RE.finditer(text))
+    known = run.emitted | {m.group(0) for m in found}
+    heads = {t[:i] for t in known for i in range(2, len(t))}  # "[PE" of "[PERSON-1]"
+    tails = {t[i:] for t in known for i in range(1, len(t) - 1)}  # "-1]" of "[PERSON-1]"
+    broken = 0
+    for m in found:
+        t, before, after = m.group(0), text[max(0, m.start() - 24) : m.start()], text[m.end() : m.end() + 24]
+        unminted = "-" in t and t not in run.emitted
+        glued = any(before.endswith(h) for h in heads) or any(after.startswith(x) for x in tails)
+        broken += unminted or glued
+    return broken
 
 
 def read_back(text, run):
-    """Return the kinds of identifier still present (counts only), and any placeholder broken by a later pass."""
+    """Return the kinds of identifier still present (counts only), and any broken placeholder
+    (`broken_placeholders`)."""
     problems = Counter()
-    problems["broken_placeholder"] += len(BROKEN_TOKEN_RE.findall(text))
+    problems["broken_placeholder"] += broken_placeholders(text, run)
     if not problems["broken_placeholder"]:
         del problems["broken_placeholder"]
     for pat, label in (

@@ -2328,20 +2328,42 @@ def test_a_merchant_word_never_cuts_into_a_placeholder(word, text, out):
 
 
 @pytest.mark.parametrize(
-    "text", ["[[MERCHANT]-12] paid.", "Call [ACT[PHONE]].", "[[PERSON-1]-3] signed.", "See [[PERSON-1] signed."]
+    "text",
+    [
+        "[[MERCHANT]-12] paid.",  # the "-12]" of [PERSON-12] glued to a [MERCHANT]
+        "[[PERSON-1]-12] signed.",
+        "[PERS[PERSON-1] signed.",
+        "[PERSON-7] signed.",  # a number the engine never minted
+    ],
 )
 def test_the_read_back_refuses_a_broken_placeholder(text):
     from redact.engine import read_back
 
     run = Redactor(name_model="off", vocabulary=common_words()).case()._run
+    run.emitted |= {"[PERSON-1]", "[PERSON-12]"}
     assert read_back(text, run)["broken_placeholder"] == 1
 
 
-def test_a_placeholder_first_in_the_texts_own_brackets_is_fine():
-    from redact.engine import read_back
-
-    run = Redactor(name_model="off", vocabulary=common_words()).case()._run
-    assert not read_back("See [[MERCHANT] web store] today.", run)
+@pytest.mark.parametrize(
+    "text, out",
+    [
+        # a text's own bracket around or before a placeholder, closed or not, is fine
+        (
+            "Our policy:\n[Quokka Wren Payments undertakes to comply",
+            "Our policy:\n[[MERCHANT] undertakes to comply",
+        ),
+        ("See [Quokka Wren Payments web store] today.", "See [[MERCHANT] web store] today."),
+        ("[Ama Owusu] signed.", "[[PERSON-1]] signed."),
+        ("Notes [[PERSON-1]] from before.", "Notes [[PERSON-1]] from before."),
+        ("List: [Wrenly, Kofi Mensah, Ghana]", "List: [[MERCHANT], [PERSON-2], Ghana]"),
+        ("Note [Wrenly\nnext line]", "Note [[MERCHANT]\nnext line]"),
+        ("Contact [Ama Owusu", "Contact [[PERSON-1]"),
+    ],
+)
+def test_a_texts_own_brackets_by_a_placeholder_are_fine(text, out):
+    merchant = "Wrenly OU" if "Wrenly" in text else "Quokka Wren Payments Ltd"
+    case = Redactor(name_model="off", vocabulary=common_words()).case(merchant=merchant, people="Ama Owusu")
+    assert str(case.redact(text)) == out
 
 
 def test_a_placeholder_in_the_texts_own_brackets_is_fine():
@@ -2402,3 +2424,50 @@ def test_a_placeholder_in_the_texts_own_brackets_is_fine():
 def test_a_person_labels_value_is_a_person(text, out):
     case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Velstrand Pay Ltd")
     assert str(case.redact(text)) == out
+
+
+@pytest.mark.parametrize(
+    "text, out",
+    [
+        # a surname, a comma, and the given name are one person
+        (
+            "Applicant: OYELARAN, Folasade. Status: pending enhanced due diligence.",
+            "Applicant: [PERSON-1]. Status: pending enhanced due diligence.",
+        ),
+        ("Contact: Owusu, Ama", "Contact: [PERSON-1]"),
+        ("Director: OKAFOR, Kemi", "Director: [PERSON-1]"),
+        ("UBO: MENSAH, Grace, 40%", "UBO: [PERSON-1], 40%"),
+        ("Signed: QUILLFEATHER, Zed (CEO)", "Signed: [PERSON-1] (CEO)"),
+        ("Introducer: SOLHEIM, Ingrid", "Introducer: [PERSON-1]"),
+        # the field ends at the next label, a cell's edge, or a bracket
+        ("Contact: Sofia Marquez Email: sofia@x.example", "Contact: [PERSON-1] Email: [EXTERNAL-1]"),
+        ("Contact\tSofia Marquez", "Contact\t[PERSON-1]"),
+        ("| Contact | Sofia Marquez |", "| Contact | [PERSON-1] |"),
+        ("See [Annex A]. Ama Owusu signed.", "See [Annex A]. [PERSON-1] signed."),
+    ],
+)
+def test_a_labelled_name_is_the_whole_field(text, out):
+    case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Tamm Holdings OU")
+    assert str(case.redact(text)) == out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Name\tEmail\tCountry\tVolume",
+        "Name,Email,Country",
+        "Name / Email / Country / Volume",
+        "| Name | Role | Country |",
+        "Director\tCountry",
+        "Name:\nEmail: [EMAIL]",
+    ],
+)
+def test_a_header_row_is_not_a_person(text):
+    case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Tamm Holdings OU")
+    assert str(case.redact(text)) == text
+
+
+def test_a_label_mid_row_is_a_value_not_a_label():
+    case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Tamm Holdings OU")
+    out = str(case.redact("| Name | Role | Country |\n| Kwame Asante | Director | Ghana |"))
+    assert out == "| Name | Role | Country |\n| [PERSON-1] | Director | Ghana |"
