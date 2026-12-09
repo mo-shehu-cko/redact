@@ -1732,6 +1732,8 @@ def test_a_brand_with_bank_in_it_from_the_merchants_own_address_is_the_merchants
         ({"institutions": ["Adeyemi Trust Bank"]}, "Signed by Ifeoma Adeyemi-Clarke and Adeyemi."),
         ({"institutions": ["Adeyemi Trust Bank"], "people": "Ifeoma Adeyemi-Clarke"}, "Adeyemi signed it."),
         ({"people": "Ifeoma Adeyemi-Clarke"}, "Clarke signed it. Adeyemi agreed."),
+        # a half written without its accent too
+        ({"people": "Ifeoma Adéyemi-Clarke"}, "Adeyemi agreed."),
     ],
 )
 def test_a_person_beats_a_given_names_word_they_share(kw, text):
@@ -1866,6 +1868,34 @@ def test_a_bodys_acronym_before_a_name_stays_out_of_it(text, out):
 )
 def test_a_title_and_its_acronym_stay(text):
     assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == text
+
+
+@pytest.mark.parametrize(
+    "text, out",
+    [
+        ("Zed QUILLFEATHER\nPlease ask quillfeather today.", "[PERSON-1]\nPlease ask [PERSON-1] today."),
+        ("Zed QUILLFEATHER\nQuillfeather signed.", "[PERSON-1]\n[PERSON-1] signed."),
+        ("Zed QUILLFEATHER\nThe Quillfeather file.", "[PERSON-1]\nThe [PERSON-1] file."),
+        ("Politique ANTIBLANCHIMENT\nLa Politique décrit.", "[PERSON-1]\nLa [PERSON-1] décrit."),
+        ("Politique ANTIBLANCHIMENT\nLa politique décrit.", "[PERSON-1]\nLa politique décrit."),
+        ("POLITIQUE ANTIBLANCHIMENT\nLa politique décrit.", "[PERSON-1]\nLa politique décrit."),
+        ("Politique ANTIBLANCHIMENT\nVoir l'antiblanchiment.", "[PERSON-1]\nVoir l'antiblanchiment."),
+        ("Zed QUILLFEATHER\nWe paid quillfeather today.", "[PERSON-1]\nWe paid [PERSON-1] today."),
+        ("Will QUILLFEATHER\nWe will sign.", "[PERSON-1]\nWe will sign."),
+        ("Politique ANTIBLANCHIMENT\nCette politique décrit.", "[PERSON-1]\nCette politique décrit."),
+        ("Zed QUILLFEATHER\nThe quillfeather tool runs.", "[PERSON-1]\nThe quillfeather tool runs."),
+    ],
+)
+def test_a_name_only_a_heading_gave_stays_in_lower_case_after_a_determiner(text, out):
+    # strict: the read-back passes what stays, so the file isn't refused
+    got = str(Redactor(name_model="off", vocabulary=common_words(), strict=True).case().redact(text))
+    assert re.sub(r"PERSON-\d", "PERSON-1", got) == out, got
+
+
+def test_a_listed_name_still_goes_in_lower_case_after_a_determiner():
+    case = Redactor(name_model="off", vocabulary=common_words()).case(people="Zed Quillfeather")
+    out = str(case.redact("Zed QUILLFEATHER\nThe quillfeather file."))
+    assert "uillfeather" not in out and "Zed" not in out, out
 
 
 def test_an_article_of_another_language_before_a_name_stays_out_of_it():

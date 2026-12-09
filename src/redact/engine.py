@@ -1191,6 +1191,7 @@ class Run:
         self.cased_terms = set()  # names made of ordinary words: checked only as written
         self.part_terms = set()  # lone parts that are ordinary words: checked as written, mid-sentence
         self.listed_part_terms = set()  # (part, token) of a listed person: checked as they were replaced
+        self.heading_part_terms = set()  # parts of a name only a heading gave: lower case after a determiner stays
         user_keep = {k.lower() for k in keep}
         self.user_keep = user_keep
         self.keep = user_keep | DEFAULT_KEEP
@@ -2162,6 +2163,18 @@ _BEFORE_A_MONTH = (
 )
 
 
+# words before a noun in the languages the engine reads; a lower-case word after one is a noun, not a name
+_DETERMINERS = _ARTICLES | frozenset("the a an this that these those our your their its my la le el il un".split())
+
+
+def _noun_use(text, start, end):
+    """A lower-case word after a determiner ("la politique", "the quillfeather tool")."""
+    if not text[start:end].islower():
+        return False
+    m = re.search(r"(?<![^\W\d_])([^\W\d_]+)[ \t]+$", text[max(0, start - 24) : start])
+    return bool(m) and m.group(1).lower() in _DETERMINERS
+
+
 def _cased_regex(term, mid_sentence=False, verb_start=False, tok=None):
     """`term` as written or in capitals. `mid_sentence`: not where a sentence starts. `verb_start`: anywhere, except
     at a sentence start before a pronoun, a determiner, or "be"/"not", where it reads as a verb ("Will you sign?",
@@ -2588,6 +2601,11 @@ def redact_text(text, run):
                 # a phrase only the capitalised-phrase rule took for a person: its ordinary and app words stay
                 if weak and low not in name_words() and (_ordinary(part) or low in run.vocabulary):
                     continue
+                # any other part of such a phrase stays in lower case after a determiner, in any language the
+                # engine reads ("Politique ANTIBLANCHIMENT" over "La politique décrit"); "ask quillfeather" goes
+                if weak and not _ordinary(part):
+                    replacements.append((part, tok, "heading"))
+                    continue
                 # a lone part that is also a first name ("Will", "Grace", "Mark") goes only as written or in
                 # capitals, so "we will" stays; any other part ("Adeola", "kemi") goes in any case
                 replacements.append((part, tok, "part" if _ordinary(part) else False))
@@ -2611,6 +2629,15 @@ def redact_text(text, run):
                 run.listed_part_terms.add((term, tok))
             else:
                 run.part_terms.add(term)
+        elif cased == "heading":
+            text = sub_count(
+                lone(name_regex(term), term),
+                lambda m, t=tok: m.group(0) if _noun_use(m.string, *m.span()) else t,
+                text,
+                run,
+                "person",
+            )
+            run.heading_part_terms.add(term)
         else:
             rx = _cased_regex(term) if cased else name_regex(term)
             text = sub_count(lone(rx, term), tok, text, run, "person")
@@ -2947,6 +2974,11 @@ def read_back(text, run):
             problems["known_name_or_address"] += 1
     for term, tok in run.listed_part_terms:
         if not kept_word(term, run.keep) and _cased_regex(term, verb_start=True, tok=tok).search(text):
+            problems["known_name_or_address"] += 1
+    for term in run.heading_part_terms:
+        if not kept_word(term, run.keep) and any(
+            not _noun_use(text, *m.span()) for m in name_regex(term).finditer(text)
+        ):
             problems["known_name_or_address"] += 1
     return problems
 
