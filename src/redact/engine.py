@@ -1193,6 +1193,9 @@ class Run:
         user_keep = {k.lower() for k in keep}
         self.user_keep = user_keep
         self.keep = user_keep | DEFAULT_KEEP
+        # a given name's first word, kept alone ("barclays" of "Barclays Bank UK PLC"): a person's name with it in
+        # wins ("Kemi Adeyemi" over "Adeyemi Trust Bank")
+        self.first_words = set()
         self.n_external = self.n_checkout = self.n_person = 0
         self.pending_people = []
         # the app's own words (`Redactor(vocabulary=...)`), read as ordinary words, never as coined names
@@ -1345,6 +1348,10 @@ class Run:
             self.why[f"person.new.{self.made_by[tok]}"] += 1
         tok = self.people[key]
         for n in names:
+            parts = {p.strip(".,") for p in (n or "").lower().split()}
+            if len(parts) >= 2 and parts & self.first_words:
+                self.keep -= parts & self.first_words
+                self.first_words -= parts
             if n and n.lower() not in NOT_NAMES:
                 self.person_names[tok].add(n)
                 (self.cased_terms if plain_name(n) else self.private_terms).add(n)
@@ -1409,11 +1416,17 @@ class Run:
             if " " not in t and len(t) >= 4 and t.lower() not in GENERIC_COMPANY_WORDS
         }
 
+    def name_part(self, word):
+        """A kept word that is a surname after a first name ("Owusu" of "Ama Owusu" with Owusu Payments Ltd given):
+        a given name's first word, kept alone only for the name."""
+        return word.lower().strip(".,'’") in self.first_words
+
     def third_party(self, label):
         """A domain label that names someone other than the merchant: a given or kept name ("hmrc" with HMRC given,
-        "barclays" with Barclays Bank UK PLC given), a public body, or a bank ("hsbcbank")."""
+        "barclays" with Barclays Bank UK PLC given), a public body, or a bank ("hsbcbank", "bank-zorvane"), never a
+        brand that only starts with the word ("bankvora")."""
         kept = {w for phrase in self.keep for w in phrase.split()}
-        return label in kept or label in PUBLIC_BODIES or "bank" in label
+        return label in kept or label in PUBLIC_BODIES or bool(re.search(r"bank$|(?:^|[-_])bank(?:[-_]|$)", label))
 
     def learn_brand(self, domain):
         """The main label of a domain the merchant writes from or names as its site is its brand ("wrenly" of

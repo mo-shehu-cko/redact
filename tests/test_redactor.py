@@ -1605,6 +1605,7 @@ def test_a_month_between_two_names_is_a_middle_name(text, out):
         ),
         ("From: Help <support@stripe.com>\nStripe replied.", {}, "Stripe replied."),
         ("From: Desk <desk@harbourbank.ee>\nHarbourbank replied.", {}, "Harbourbank replied."),
+        ("From: Desk <desk@bank-zorvane.ee>\nZorvane replied.", {}, "Zorvane replied."),
         # a public body with nothing given, and a vendor's domain the app reads
         ("From: Tax Office <info@hmrc.gov.uk>\nHmrc wrote.", {}, "Hmrc wrote."),
         ("From: Alerts <alerts@maxmind.com>\nMaxmind flagged it.", {}, "Maxmind flagged it."),
@@ -1655,6 +1656,62 @@ def test_a_given_names_distinctive_first_word_alone_is_that_name():
     out = str(case.redact("Barclays confirms it. First, sign here."))
     assert out == "Barclays confirms it. First, sign here.", out
     assert "barclays" in case._run.keep and "first" not in case._run.keep
+
+
+def test_a_given_names_first_word_of_two_letters_isnt_kept_alone():
+    case = Redactor(name_model="off", vocabulary=common_words()).case(institutions=["Qz Zorvane Capital"])
+    assert "qz" not in case._run.keep and "qz zorvane capital" in case._run.keep
+
+
+@pytest.mark.parametrize(
+    "texts, out",
+    [
+        (["From: Kadri <kadri@bankvora.ee>\nBankvora ships on Monday."], "[MERCHANT] ships on Monday."),
+        (["Bankvora ships on Monday."], "[MERCHANT] ships on Monday."),
+    ],
+)
+def test_a_brand_that_starts_with_bank_is_the_merchants(texts, out):
+    case = Redactor(name_model="off", vocabulary=common_words()).case(
+        merchant="Tamm Holdings OU", sites=["bankvora.ee"] if "From" not in texts[0] else ()
+    )
+    case.prepare(texts)
+    assert str(case.redact(texts[0])).splitlines()[-1] == out
+
+
+@pytest.mark.parametrize(
+    "kw, text",
+    [
+        (
+            {"institutions": ["Adeyemi Trust Bank"]},
+            "Signed by Kemi Adeyemi. Later Adeyemi Trust Bank wrote, and Adeyemi.",
+        ),
+        ({"providers": ["Owusu Payments Ltd"]}, "Kemi Owusu signed. Owusu Payments Ltd paid."),
+        ({"providers": ["Owusu Payments Ltd"]}, "Grace Owusu signed."),
+    ],
+)
+def test_a_person_beats_a_given_names_word_they_share(kw, text):
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case(**kw).redact(text))
+    assert "Adeyemi" not in out and "Owusu" not in out, out
+
+
+@pytest.mark.parametrize("given", ["Owusu Payments Ltd", "Northwind Owusu Payments"])
+def test_a_given_names_word_the_model_finds_after_a_first_name_is_the_surname(given):
+    case = Redactor(name_model="off", vocabulary=common_words()).case(providers=[given])
+    case._model = _TagsPattern(r"Ama Owusu")
+    out = str(case.redact("Ama Owusu signed."))
+    assert out == "[PERSON-1] signed.", out
+
+
+def test_a_word_the_caller_keeps_stays_kept_when_a_given_name_starts_with_it():
+    case = Redactor(name_model="off", vocabulary=common_words(), keep="Zorvane").case(institutions=["Zorvane Bank"])
+    out = str(case.redact("Tom Zorvane signed. Zorvane wrote."))
+    assert out.endswith(" Zorvane wrote."), out
+
+
+def test_a_given_name_after_an_ordinary_word_stays():
+    case = Redactor(name_model="off", vocabulary=common_words()).case(institutions=["Barclays Bank UK PLC"])
+    text = "Ask Barclays. Contact Barclays Bank. Barclays wrote."
+    assert str(case.redact(text)) == text
 
 
 @pytest.mark.parametrize(

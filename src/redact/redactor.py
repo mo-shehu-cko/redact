@@ -603,8 +603,15 @@ class CaseRedactor:
                 or (0 < k < len(found) - 1 and m.group(0) in _NAME_PARTICLES)
             ]
             # a kept word leaves the name, but a body's acronym inside a longer name is part of it ("PRA OKAFOR")
+            # and a kept word after a name word is its surname ("Ama Owusu" with Owusu Payments Ltd given)
             many = len(words) > 1
-            words = [w for w in words if not kept_word(w, run.keep) or (many and w.lower() in _ACRONYM_BODIES)]
+            words = [
+                w
+                for k, w in enumerate(words)
+                if not kept_word(w, run.keep)
+                or (many and w.lower() in _ACRONYM_BODIES)
+                or (run.name_part(w) and any(not kept_word(x, run.keep) for x in words[:k]))
+            ]
             # a role or body led by an article ("The BSA Officer", "Your Account Manager") is no one's name
             if len(words) >= 2 and words[0].lower() in ("the", "our", "your") and not_person(" ".join(words)):
                 run.why["model.skip.role"] += 1
@@ -708,11 +715,13 @@ class CaseRedactor:
                 self._run.keep |= {" ".join(n.lower().split()) for n in given}
                 # its first word alone too when that word is distinctive: "Barclays" of "Barclays Bank UK PLC" is the
                 # bank, never a person ("First" of "First Direct" is an ordinary word, so it isn't)
-                self._run.keep |= {
+                first = {
                     n.split()[0].lower().strip(".,")
                     for n in given
                     if len(n.split()) >= 2 and len(n.split()[0]) >= 3 and not engine_known(n.split()[0].lower())
                 }
+                self._run.first_words |= first - self._run.keep
+                self._run.keep |= first
 
     def _known_name(self, phrase: str) -> bool:
         """A phrase the case has already placed: its merchant, a kept or given name, or a person."""
