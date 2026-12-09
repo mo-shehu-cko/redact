@@ -402,7 +402,7 @@ class Redactor:
         case.give_names(institution=institutions, provider=providers, regulator=regulators)
         for site in [sites] if isinstance(sites, str) else sites:
             if site and site.strip():
-                case._run.learn_brand(site.strip().rpartition("@")[2], own_site=True)
+                case._run.learn_brand(site.strip().rpartition("@")[2])
         return case
 
 

@@ -1419,23 +1419,23 @@ class Run:
         a given name's first word, kept alone only for the name."""
         return word.lower().strip(".,'’") in self.first_words
 
-    def third_party(self, label, own_site=False):
+    def third_party(self, label, own=False):
         """A domain label that names someone other than the merchant: a given or kept name ("hmrc" with HMRC given,
         "barclays" with Barclays Bank UK PLC given), a public body, or a bank ("hsbcbank", "bank-zorvane"), never a
-        brand that only starts with the word ("bankvora"). A site the record gives as the merchant's own is never a
-        bank's by its name alone (`own_site`: "snackbank.ee")."""
+        brand that only starts with the word ("bankvora"). The merchant's own address or site is never a bank's by its
+        name alone (`own`: "snackbank.ee"), so a brand ending in "bank" is hidden; a bank the case gives stays."""
         kept = {w for phrase in self.keep for w in phrase.split()}
-        bank = not own_site and bool(re.search(r"bank$|(?:^|[-_])bank(?:[-_]|$)", label))
+        bank = not own and bool(re.search(r"bank$|(?:^|[-_])bank(?:[-_]|$)", label))
         return label in kept or label in PUBLIC_BODIES or bank
 
-    def learn_brand(self, domain, own_site=False):
+    def learn_brand(self, domain):
         """The main label of a domain the merchant writes from or names as its site is its brand ("wrenly" of
         "kadri@wrenly.ee"): hidden as the merchant, spaced too ("Wren Pay" of "wrenpay"), and its words make a
         company the model finds the merchant."""
         if readable_domain(domain, self.keep):
             return
         label = domain_brand(domain)
-        if label in self.brands or not usable_brand(label, self.vocabulary) or self.third_party(label, own_site):
+        if label in self.brands or not usable_brand(label, self.vocabulary) or self.third_party(label, own=True):
             return
         self.brands.add(label)
         self.why["merchant.brand_from_domain"] += 1

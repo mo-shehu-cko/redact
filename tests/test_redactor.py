@@ -1619,8 +1619,6 @@ def test_a_month_between_two_names_is_a_middle_name(text, out):
             "Barclays Bank UK PLC",
         ),
         ("From: Help <support@stripe.com>\nStripe replied.", {}, "Stripe replied."),
-        ("From: Desk <desk@harbourbank.ee>\nHarbourbank replied.", {}, "Harbourbank replied."),
-        ("From: Desk <desk@bank-zorvane.ee>\nZorvane replied.", {}, "Zorvane replied."),
         # a public body with nothing given, and a vendor's domain the app reads
         ("From: Tax Office <info@hmrc.gov.uk>\nHmrc wrote.", {}, "Hmrc wrote."),
         ("From: Alerts <alerts@maxmind.com>\nMaxmind flagged it.", {}, "Maxmind flagged it."),
@@ -1683,9 +1681,12 @@ def test_a_given_names_first_word_of_two_letters_isnt_kept_alone():
     [
         (["From: Kadri <kadri@bankvora.ee>\nBankvora ships on Monday."], "[MERCHANT] ships on Monday."),
         (["Bankvora ships on Monday."], "[MERCHANT] ships on Monday."),
+        # a brand ending in "bank" from the merchant's own sender line too: a bank turned [MERCHANT] is safe
+        (["From: Desk <desk@snackbank.ee>\nSnackbank ships on Monday."], "[MERCHANT] ships on Monday."),
+        (["From: Desk <desk@bank-zorvane.ee>\nZorvane ships on Monday."], "[MERCHANT] ships on Monday."),
     ],
 )
-def test_a_brand_that_starts_with_bank_is_the_merchants(texts, out):
+def test_a_brand_with_bank_in_it_from_the_merchants_own_address_is_the_merchants(texts, out):
     case = Redactor(name_model="off", vocabulary=common_words()).case(
         merchant="Tamm Holdings OU", sites=["bankvora.ee"] if "From" not in texts[0] else ()
     )
@@ -1717,6 +1718,12 @@ def test_a_given_names_word_the_model_finds_after_a_first_name_is_the_surname(gi
     case._model = _TagsPattern(r"Ama Owusu")
     out = str(case.redact("Ama Owusu signed."))
     assert out == "[PERSON-1] signed.", out
+
+
+def test_a_bank_written_to_from_another_address_never_becomes_the_merchant():
+    case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Tamm Holdings OU")
+    out = str(case.redact("We wrote to desk@harbourbank.ee. Harbourbank replied."))
+    assert "[MERCHANT]" not in out and "Harbourbank replied." in out, out
 
 
 def test_a_given_names_first_word_before_a_name_the_model_finds_stays_out_of_it():
