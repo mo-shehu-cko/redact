@@ -2327,7 +2327,9 @@ def test_a_merchant_word_never_cuts_into_a_placeholder(word, text, out):
     assert str(case.redact(text)) == out
 
 
-@pytest.mark.parametrize("text", ["[[MERCHANT]-12] paid.", "Call [ACT[PHONE]].", "[[PERSON-1]-3] signed."])
+@pytest.mark.parametrize(
+    "text", ["[[MERCHANT]-12] paid.", "Call [ACT[PHONE]].", "[[PERSON-1]-3] signed.", "See [[PERSON-1] signed."]
+)
 def test_the_read_back_refuses_a_broken_placeholder(text):
     from redact.engine import read_back
 
@@ -2338,3 +2340,46 @@ def test_the_read_back_refuses_a_broken_placeholder(text):
 def test_a_placeholder_in_the_texts_own_brackets_is_fine():
     case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Zorvane Ltd")
     assert str(case.redact("See [Zorvane Ltd](https://example.org).")).startswith("See [[MERCHANT]]")
+
+
+@pytest.mark.parametrize(
+    "text, out",
+    [
+        # after a person label the value is a person, in capitals or not, whatever its words
+        ("Introducer: SOFIA", "Introducer: [PERSON-1]"),
+        ("Introducer: ROSE", "Introducer: [PERSON-1]"),
+        ("Contact: Rose", "Contact: [PERSON-1]"),
+        ("Director: JORDAN", "Director: [PERSON-1]"),
+        ("Signed: Florence", "Signed: [PERSON-1]"),
+        ("Approved: INDIA", "Approved: [PERSON-1]"),
+        ("Referrer: GRACE", "Referrer: [PERSON-1]"),
+        ("UBO: APRIL", "UBO: [PERSON-1]"),
+        ("Beneficiary: KENYA", "Beneficiary: [PERSON-1]"),
+        ("Agent: SUMMIT", "Agent: [PERSON-1]"),
+        ("| Signatory: Sofia Marquez |", "| Signatory: [PERSON-1] |"),
+        ("Signatory: Paris Kim. Office in Paris.", "Signatory: [PERSON-1]. Office in Paris."),
+        ("Introducer: ROSE\nRose signed.", "Introducer: [PERSON-1]\n[PERSON-1] signed."),
+        # a bank, a kept or public body, a team, the merchant, or no answer stays as it is
+        ("Contact: Barclays", "Contact: Barclays"),
+        ("Contact: Visa", "Contact: Visa"),
+        ("Agent: HMRC", "Agent: HMRC"),
+        ("Contact: Compliance", "Contact: Compliance"),
+        ("Contact: Northern Fraud Task Force", "Contact: Northern Fraud Task Force"),
+        ("Contact: Velstrand Pay Ltd", "Contact: [MERCHANT]"),
+        ("Approved: Yes", "Approved: Yes"),
+        # a place, a date, or another label's value stays
+        ("Country: KENYA", "Country: KENYA"),
+        ("COUNTRY: JORDAN", "COUNTRY: JORDAN"),
+        ("Office: Florence", "Office: Florence"),
+        ("Market: INDIA", "Market: INDIA"),
+        ("MONTH: APRIL", "MONTH: APRIL"),
+        ("Event: Summit", "Event: Summit"),
+        ("STATUS: ACTIVE", "STATUS: ACTIVE"),
+        ("RISK: HIGH", "RISK: HIGH"),
+        ("PEP: NO", "PEP: NO"),
+        ("SANCTIONS: CLEAR", "SANCTIONS: CLEAR"),
+    ],
+)
+def test_a_person_labels_value_is_a_person(text, out):
+    case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Velstrand Pay Ltd")
+    assert str(case.redact(text)) == out

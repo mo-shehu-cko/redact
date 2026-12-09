@@ -43,6 +43,8 @@ The engine carries short lists of well-known names so they aren't read as people
 | Law and data-protection acronyms | AML, KYC, GDPR, RGPD, DSGVO | In a title ("Politique AML") |
 | Banking, company-form, and register acronyms | IBAN, SARL, GmbH, KVK | On a heading line only, since some are surnames |
 | Business acronyms | ATM, UK, CEO, VAT | After an ordinary word ("New ATM") |
+| Person field labels (`data/field-labels.txt`) | Introducer, Contact, Director, Signed, UBO | Never: the value after "Label:" is a person in any case ("Introducer: ROSE"), unless it's a bank, a kept or public body, a team, or the merchant |
+| Place and date field labels | Country, Office, Market, Month | The value stays readable ("Country: JORDAN") |
 
 A listed person or the case's merchant is always hidden, whatever list a word is on.
 

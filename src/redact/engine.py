@@ -1020,9 +1020,44 @@ PHONE_CUE_RE = re.compile(
     r"(\+?\d[\d \t\-()]{1,16}\d(?:[ \t]*\n[ \t]*\d[\d \t\-]{1,12}\d)?)\b"
 )
 ENTITY_ID_RE = re.compile(r"\b(?:ent|cli|pay|act|src|tok|sid|evt|wid|pro|cus|ps|sess|pi)_[A-Za-z0-9]{8,}\b")
+
+
+def _field_labels():
+    """data/field-labels.txt: {"person": labels, "place": labels}."""
+    out, kind = {"person": set(), "place": set()}, None
+    try:
+        lines = (DATA / "field-labels.txt").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
+    for ln in lines:
+        ln = ln.strip()
+        if not ln or ln.startswith("#"):
+            continue
+        if ln.startswith("["):
+            kind = ln.strip("[]")
+        elif kind in out:
+            out[kind].add(ln)
+    return {k: frozenset(v) for k, v in out.items()}
+
+
+FIELD_LABELS = _field_labels()
+# a field's answer that names nobody ("Approved: Yes", "Contact: N/A")
+_NO_VALUE = frozenset("yes no none n/a na nil tbc tbd pending unknown".split())
+
+
+def _label_alternation(labels):
+    return "|".join(r"[ \t]+".join(map(re.escape, lab.split())) for lab in sorted(labels, key=len, reverse=True))
+
+
+# a word of a labelled value: an initial ("J.") or letters, never across a sentence's end ("Victoria Payne. Payouts")
+_LABEL_WORD = r"(?:[^\W\d_]\.(?![ \t]+[A-Z][a-z]+[ \t]+[a-z])|[^\W\d_][\w'’\-]*)"
+# a person label at a line's start, a table cell's, or after a bullet, then ":" or a dash, then one to four words
+# each starting with a capital ("Introducer: ROSE", "Signed: Florence", "| Contact: Sofia Marquez |"); without the
+# colon, the value is the whole rest of the line ("Director Amara Osei")
 LABEL_PERSON_RE = re.compile(
-    r"(?im)^[ \t\u2022*\-]*(?:assigned to|case owner|owner|contact name|primary name|created by|last modified by|"
-    r"submitted by|requested by|signatory|director|ubo)[ \t]*:?[ \t]+([^\n@]{2,60}?)[ \t]*$"
+    r"(?im)(?:^|(?<=\t)|(?<=\|))[ \t\u2022*\-]*(?:" + _label_alternation(FIELD_LABELS["person"]) + r")"
+    r"(?:[ \t]*[:\-–][ \t]*((?-i:(?![a-z]))" + _LABEL_WORD + r"(?:[ \t]+(?-i:(?![a-z]))" + _LABEL_WORD + r"){0,3})"
+    r"|[ \t]+([^\n@:]{2,60}?)[ \t]*$)"
 )
 _ROLES = (
     r"mlro|money laundering reporting officer|compliance officer|compliance lead|head of compliance|"
@@ -1360,7 +1395,7 @@ class Run:
                     return tok
         return None
 
-    def person(self, key, names, domain=None, explicit=False, strong=False):
+    def person(self, key, names, domain=None, explicit=False, strong=False, labelled=False):
         """The token for one person. A detected phrase that names a team, a place or a kept company is skipped
         (`not_person`); a person the caller lists (`explicit`) never is. A single ordinary word that isn't also a
         first name ("Customer", "Policy", "COMPLIANCE") is skipped too, unless the cue is `strong`: a title
@@ -1368,10 +1403,22 @@ class Run:
         key = key.lower()
         if explicit and key.startswith("name:"):
             self._unkeep(names)
-        if key.startswith("name:") and _never_a_lone_name(key[5:]):
+        # after a person label only a short word, an email word, or a team's is no one ("Contact: Compliance")
+        low_name = key[5:].strip(" .:").lower()
+        if key.startswith("name:") and (
+            _never_a_lone_name(key[5:])
+            if not labelled
+            else " " not in low_name and low_name in SHORT_WORDS | _EMAIL_WORDS | TEAM_WORDS
+        ):
             self.why["person.skip.never_a_lone_name"] += 1
             return None  # "Re", "Be", "Pay": not a person's whole name, even when listed
-        if key.startswith("name:") and not explicit and not_person(next((n for n in names if n), key[5:]), self.keep):
+        if (
+            key.startswith("name:")
+            and not explicit
+            # after a person label a place's name is a person's ("Contact: Sofia"); a team's or a body's isn't
+            and not (labelled and (key[5:] in COUNTRIES or key[5:] in CITIES))
+            and not_person(next((n for n in names if n), key[5:]), self.keep)
+        ):
             # a company with one of the merchant's own words in it is the merchant, whatever their order or spelling
             # around it ("Wren Quokka Payments", "Quoka Wren Payments"), so no word of it is left
             phrase = next((n for n in names if n), key[5:]).strip()
@@ -1385,6 +1432,7 @@ class Run:
             key.startswith("name:")
             and not explicit
             and not strong
+            and not labelled
             and any(_lone_word(n, self.vocabulary) for n in names if n)
         ):
             self.why["person.skip.ordinary_word"] += 1
@@ -1393,7 +1441,13 @@ class Run:
             self.why["person.to_merchant"] += 1
             return None
         # asked before a phrase joins a person by a shared word too: "Sift Science" isn't "Kemi Science"
-        if key not in self.people and key.startswith("name:") and not explicit and self.judge is not None:
+        if (
+            key not in self.people
+            and key.startswith("name:")
+            and not explicit
+            and not labelled
+            and self.judge is not None
+        ):
             verdict = self.ask_judge(names[0] if names and names[0] else key[5:])
             if verdict and verdict[0] in KEEP_TYPES and verdict[1] >= (KEEP_AT_STRONG if strong else KEEP_AT):
                 self.why[f"judge.keep.{verdict[0]}"] += 1
@@ -1426,6 +1480,34 @@ class Run:
                 self.person_names[tok].add(n)
                 (self.cased_terms if plain_name(n) else self.private_terms).add(n)
         return tok
+
+    def _labelled_person(self, m):
+        """The value after a person label (`LABEL_PERSON_RE`). After ":" it's a person whatever its words, in capitals
+        or not ("Introducer: ROSE", "Contact: Sofia"), unless it's a kept or given name, a bank, a public body, the
+        merchant's, or a company with its legal ending ("Contact: Barclays", "Name: Zorvane Ltd"). Without ":" it
+        must look like a name ("Director Amara Osei")."""
+        value = (m.group(1) or m.group(2) or "").strip(" \t.,;")
+        words = value.split()
+        if not 1 <= len(words) <= 4 or not all(w[:1].isupper() for w in words) or re.search(r"\d|@", value):
+            return
+        low = value.lower()
+        if (
+            low in _NO_VALUE
+            or kept_word(low, self.keep)
+            or low in _FINANCE_BRANDS
+            or low in PUBLIC_BODIES
+            or self.third_party(low)
+            or words[-1].lower().strip(".") in LEGAL_ONLY
+            or self._merchant_named([value])
+            or any((a, b) == (0, len(value)) for a, b in self.merchant_spans(value))
+        ):
+            return
+        if m.group(1) is None:
+            self.person("name:" + low, [value])
+            return
+        # a value in capitals is the same name in title case too ("ROSE" is "Rose")
+        names = [value, value.title()] if value.isupper() else [value]
+        self.person("name:" + low, names, labelled=True)
 
     def _unkeep(self, names):
         """A person the caller lists beats a keep, the caller's own or one shared from other cases: the name, each of
@@ -1601,20 +1683,30 @@ class Run:
         # any other word in capitals after a title in title case is a surname ("Ms OBI", "Mr QUILLFEATHER")
         for m in TITLE_CAPS_RE.finditer(text):
             self.person("name:" + m.group(1).lower(), [m.group(1)], strong=True)
+        # a person label decides its value, so no other cue reads it again ("Contact: Barclays" stays)
+        labelled = [m.span() for m in LABEL_PERSON_RE.finditer(text) if m.group(1) is not None]
         for m in LABEL_PERSON_RE.finditer(text):
-            value = m.group(1).strip()
-            if 1 <= len(value.split()) <= 4 and all(w[:1].isupper() for w in value.split()):
-                self.person("name:" + value.lower(), [value])
+            self._labelled_person(m)
+
+        def on_label(m):
+            return any(a <= m.start() < b for a, b in labelled)
+
         for m in ROLE_NAME_RE.finditer(text):
+            if on_label(m):
+                continue
             value = m.group(1).strip()
             if value.lower() not in NOT_NAMES:
                 self.person("name:" + value.lower(), [value])
         for m in KV_NAME_RE.finditer(text):
+            if on_label(m):
+                continue
             value = m.group(2).strip()
             words = value.replace(",", " ").split()
             if 1 <= len(words) <= 4 and not re.search(r"\d|@", value) and value.lower() not in self.keep:
                 self.person("name:" + value.lower(), [value])
         for m in ACTION_CUE_RE.finditer(text):
+            if on_label(m):
+                continue
             name = cue_names(m.group(0), m.group(1), self.keep, self.vocabulary)
             if name:
                 self.person("name:" + name.lower(), [name])
@@ -3149,9 +3241,13 @@ def residual_candidates(text, run):
     return found
 
 
-# a placeholder a later pass cut into, so it's now inside another's brackets ("[[MERCHANT]-12]", "[ACT[PHONE]]");
+# a placeholder a later pass cut into, so it's now inside another's brackets ("[[MERCHANT]-12]", "[ACT[PHONE]]"),
 # one in the text's own brackets is fine ("[[MERCHANT]](https://…)")
-BROKEN_TOKEN_RE = re.compile(r"\[[A-Z_-]+\[[A-Z]+(?:-\d+)?\][A-Z\d_-]*\]|\[[A-Z_-]*\[[A-Z]+(?:-\d+)?\][A-Z\d_-]+\]")
+BROKEN_TOKEN_RE = re.compile(
+    r"\[[A-Z_-]+\[[A-Z]+(?:-\d+)?\][A-Z\d_-]*\]|\[[A-Z_-]*\[[A-Z]+(?:-\d+)?\][A-Z\d_-]+\]"
+    # or a bracket of the text's, opened right before one and never closed after it ("[[PERSON-1] signed.")
+    r"|\[\[[A-Z]+(?:-\d+)?\](?!\])"
+)
 
 
 def read_back(text, run):

@@ -1,0 +1,49 @@
+# Field labels: the word or words before ":" at a line's start. Lower case, one label per line.
+# [person]: the value is a person, whatever its words ("Introducer: ROSE", "Contact: Sofia"), unless it's the
+# merchant's name, a kept or given name, a bank, or a public body ("Contact: Barclays").
+# [place]: the value is a place or a date when it's on the place or month tables ("Country: JORDAN", "Month: APRIL").
+# Any other label leaves its value to the usual rules ("Status: ACTIVE").
+[person]
+account holder
+agent
+applicant
+approved
+approved by
+approver
+assigned to
+beneficial owner
+beneficiary
+case owner
+contact
+contact name
+contact person
+created by
+director
+full name
+guarantor
+introduced by
+introducer
+last modified by
+name
+owner
+prepared by
+primary name
+referred by
+referrer
+requested by
+reviewed by
+shareholder
+signatory
+signed
+signed by
+submitted by
+ubo
+[place]
+city
+country
+date
+jurisdiction
+market
+month
+office
+region
