@@ -2913,6 +2913,123 @@ def _caps_line_names(text, run):
 _NAME_BEFORE_FORM_RE = re.compile(r"(?<![\w&'’-])([A-Z][a-z]+)[ \t]+(?:Ltd|LTD|LLC|Plc|PLC|GmbH|GMBH)(?![\w-])\.?")
 
 
+# a person's neighbours that say the word next to them is a name, not part of a title: a kept or given name, an
+# acronym, a title, a company form ("Stripe OKAFOR", "Ama CEO", "Ms OBI", "Kemi LTD")
+_STRONG_TAGS = frozenset({"kept", "acronym", "title", "form", "bank"})
+
+
+def _tag_run(words, run, amount=False):
+    """One tag for each word of a capitalised run, saying what it is: "kept" (a kept or given name, of any length),
+    "bank" (a bank's or payment company's name), "place", "acronym" (one the engine knows, a currency, a region),
+    "title" (Mr, Dr), "form" (Ltd, GmbH), "day" (a day or month), "ordinary" (a word in a word list, an article, a
+    document noun), "short" (an ordinary word of 3 or 4 letters, which may be a first name: "Zed", "Ama"), "caps" (a
+    word in capitals in no word list: a surname or a code), or "name" (a word in title case in no word list)."""
+    vocabulary = run.vocabulary or None
+    low = [w.lower().strip(".,'’") for w in words]
+    tags = [""] * len(words)
+    i = 0
+    while i < len(words):
+        # the longest kept phrase from here, never a word of a listed person's name alone ("Owusu" of "Kemi Owusu")
+        j = next(
+            (
+                j
+                for j in range(len(words), i, -1)
+                if " ".join(low[i:j]) in run.keep and not (j - i == 1 and run.name_part(low[i]))
+            ),
+            i,
+        )
+        if j > i:
+            tags[i:j] = ["kept"] * (j - i)
+        i = max(j, i + 1)
+    for i, (w, lw) in enumerate(zip(words, low, strict=True)):
+        if tags[i]:
+            continue
+        upper = bool(re.fullmatch(rf"[{_UP}\-]+", w))
+        if lw in _FINANCE_BRANDS:
+            tags[i] = "bank"
+        elif lw in COUNTRIES or lw in CITIES:
+            tags[i] = "place"
+        elif upper and (_known_acronym(w, run.keep, True, amount) or lw in _REGION_CODES):
+            tags[i] = "acronym"
+        elif w in TITLES:
+            tags[i] = "title"
+        elif lw in LEGAL_ONLY:
+            tags[i] = "form"
+        elif lw in _CALENDAR_WORDS:
+            tags[i] = "day"
+        elif lw in _DOCUMENT_WORDS | _BEFORE_ACRONYM | COMMON_TITLE_WORDS | SUSPECT_IGNORE | _DETERMINERS:
+            tags[i] = "ordinary"
+        elif upper:
+            # a short word in capitals may be a surname even when it's a word ("OBI"); a longer one in a word list
+            # isn't ("VAT RETURN")
+            tags[i] = "caps" if len(lw) <= 4 or not known_word(w, vocabulary) else "ordinary"
+        elif not known_word(w, vocabulary):
+            tags[i] = "name"
+        else:
+            tags[i] = "short" if len(lw) in (3, 4) else "ordinary"
+    return tags
+
+
+def _judge_run(words, line, run, amount=False):
+    """The (start, end) word spans of a capitalised run on its `line` that are a person: a stretch of "name", "short",
+    and "caps" words (`_tag_run`) with a word in capitals of 5 letters or more ("Zed QUILLFEATHER"), a word in title
+    case and one in capitals ("Kemi OBI"), two words or more with one in no word list ("the FCA Zed Quillfeather"), or
+    one word next to a kept name, an acronym, a title, or a company form ("Stripe OKAFOR", "Ama CEO", "PEP OKOH").
+    A bank's name next to a person goes with them unless a region or currency follows it ("Chase OKOH"). A title
+    ("Politique KYC", "New ATM rollout", "Revolut EU replied") gives none, except a word in capitals of 5 letters or
+    more in no word list ("Politique ANTIBLANCHIMENT")."""
+    tags = _tag_run(words, run, amount)
+    vocabulary = run.vocabulary or None
+    titled_tags = [t for w, t in zip(words, tags, strict=True) if not re.fullmatch(rf"[{_UP}\-]+", w)]
+    nameish = {"name", "short", "caps"}
+    banks_ok = all(t != "bank" or (k + 1 < len(tags) and tags[k + 1] == "acronym") for k, t in enumerate(tags))
+    title = _a_title(words, line, vocabulary) or (
+        bool(titled_tags) and all(t in ("ordinary", "place", "bank") for t in titled_tags) and banks_ok
+    )
+    # a currency before an amount says nothing of the word before it ("Paid SAR 500")
+    strong = [
+        t in _STRONG_TAGS and not (amount and w.lower() in _currency_codes()) for w, t in zip(words, tags, strict=True)
+    ]
+    out = []
+    i = 0
+    while i < len(words):
+        if tags[i] not in nameish:
+            i += 1
+            continue
+        j = i
+        while j < len(words) and tags[j] in nameish:
+            j += 1
+        seg = list(zip(words[i:j], tags[i:j], strict=True))
+        long_caps = any(t == "caps" and any(len(p) >= 5 for p in w.split("-")) for w, t in seg)
+        titled = any(t in ("name", "short") for _, t in seg)
+        caps = any(t == "caps" for _, t in seg)
+        near = any(strong[k] for k in (i - 1, j) if 0 <= k < len(tags))
+        person = (
+            long_caps
+            or (not title and titled and caps)
+            or (not title and j - i >= 2 and any(t == "name" for _, t in seg))
+            or (not title and j - i == 1 and near)
+        )
+        if person and 1 <= j - i <= 4:
+            a, b = i, j
+            # a bank's name next to a person is a first name with them ("Chase OKOH", "Chase CEO")
+            if a and tags[a - 1] == "bank":
+                a -= 1
+            out.append((a, b))
+        i = j
+    # a bank's name before an acronym that isn't a region or currency is a first name ("Chase CEO approved it.")
+    for k, t in enumerate(tags):
+        if (
+            t == "bank"
+            and k + 1 < len(tags)
+            and tags[k + 1] == "acronym"
+            and words[k + 1].lower() not in _REGION_CODES | _currency_codes()
+            and not any(a <= k < b for a, b in out)
+        ):
+            out.append((k, k + 1))
+    return out
+
+
 def _peel(value, run, written=None):
     """The (start, end) word indices of what's left of a capitalised run once the parts known not to be a name come
     off its ends, to be judged as a name alone. From the front: an ordinary word before a day or month at a sentence's
@@ -3030,52 +3147,8 @@ def residual_candidates(text, run):
         if len(words) < 2 or not any(re.fullmatch(rf"[{_UP}\-]+", w) for w in words):
             continue  # what's left is all in title case: TITLE_SEQ_RE's
 
-        # with a word of 5 letters or more in no word list, so codes and acronyms ("AWS EKS", "GBP EUR") stay; with a
-        # word in title case, that word is one in capitals ("Zed QUILLFEATHER"), so a title and its acronym stay
-        # ("Politique LCB-FT", "Manuale AML")
-        def long_unknown(w):
-            return any(len(p) >= 5 and not known_word(p, run.vocabulary or None) for p in w.split("-"))
-
-        titled = [w for w in words if not re.fullmatch(rf"[{_UP}\-]+", w)]
-        caps = [w for w in words if re.fullmatch(rf"[{_UP}\-]+", w)]
-        # a bank's name is one only before a region or a currency ("Barclays UK", "Wise EUR"); before anything else it
-        # may be a first name ("Chase OKOH", "Chase CEO")
-        bank = all(w.lower() in _REGION_CODES | _currency_codes() | _FINANCE_BRANDS for w in caps)
-        # a title, or words before the acronyms that are never a name ("Politique KYC du groupe", "Rapport FCA
-        # annuel", "Per HMRC guidance", "Revolut EU replied", "The Lagos ATM"): document nouns, ordinary words of 5
-        # letters or more, short words said before an acronym, banks and payment companies, and places (a kept name
-        # in front is split off later); a currency code before an amount ("Zahlung EUR 500")
-        title = _a_title(words, line, run.vocabulary or None) or all(
-            w.lower() in _DOCUMENT_WORDS | _BEFORE_ACRONYM | CITIES | COUNTRIES
-            or (bank if w.lower() in _FINANCE_BRANDS else len(w) >= 5 and known_word(w, run.vocabulary or None))
-            for w in titled
-        )
         amount = bool(re.match(r"[ \t]*\d", clean[m.end() :]))
-        long_word = any(
-            long_unknown(w) and not _known_acronym(w, run.keep, title, amount)
-            for w in words
-            if not titled or re.fullmatch(rf"[{_UP}\-]+", w)
-        )
-        # or a word in title case in no word list, or one of 3 or 4 letters, with a short surname in capitals
-        # ("Chukwuemeka OBI", "Kemi OBI", "Zed OBI", "Ama EZE"), unless each word in capitals is an acronym the engine
-        # knows ("Politique AML", "Zahlung EUR", "New ATM"); a longer ordinary word before one stays ("Policy XQZ")
-        long_word = long_word or (
-            any(
-                not known_word(w, run.vocabulary or None) or len(w) in (3, 4) or w.lower() in _FINANCE_BRANDS
-                for w in titled
-            )
-            and all(re.fullmatch(rf"[{_UP}]{{2,4}}", w) or _known_acronym(w, run.keep, True) for w in caps)
-            and not all(_known_acronym(w, run.keep, title, amount) for w in caps)
-        )
-        # or, all in capitals, a word in no word list after an acronym ("PEP OKOH", "VAT OKAFOR"), not an ordinary
-        # word ("VAT RETURN")
-        long_word = long_word or (
-            not titled
-            and len(words) == 2
-            and (_known_acronym(words[0], run.keep, True) or (words[0].lower() in _FINANCE_BRANDS and not bank))
-            and not known_word(words[1], run.vocabulary or None)
-        )
-        if 2 <= len(words) <= 4 and long_word and re.search(r"[a-z]", line):
+        if 2 <= len(words) <= 4 and _judge_run(words, line, run, amount) and re.search(r"[a-z]", line):
             runs.append((m.group(0), " ".join(title_case(w) for w in words)))  # counted by its last words
     runs += _caps_line_names(clean, run)
     for m in _CAPS_BARREL_RE.finditer(clean):
