@@ -3187,12 +3187,33 @@ def _peel(value, run, written=None):
     return start, start + end
 
 
+def _without_places(text):
+    """`text` with each place's name of two words or more blanked out, so no path reads its words as a name ("Antigua &
+    Barbuda ATG High", "sent to Hong Kong today"). A place next to a capitalised word stays, unless that word is an
+    ISO code, a risk rating, or an article before it: "Paid Hong Kong Zed Quillfeather" is read as written, so no
+    name loses the words around it."""
+
+    def blank(m):
+        before = re.search(r"([^\s]+)[ \t]*$", text[max(0, m.start() - 40) : m.start()].rsplit("\n", 1)[-1])
+        after = re.match(r"[ \t]*([^\s]+)", text[m.end() : m.end() + 40].split("\n", 1)[0])
+        for side, word in (("before", before), ("after", after)):
+            w = word.group(1).strip(".,;:()'’\"") if word else ""
+            if not w[:1].isupper():
+                continue
+            low = w.lower()
+            if low in RISK_WORDS or (w.isupper() and low in ISO_CODES) or (side == "before" and low in _ARTICLES):
+                continue
+            return m.group(0)
+        return " " * len(m.group(0))
+
+    return _place_names_re().sub(blank, text)
+
+
 def residual_candidates(text, run, judged=None):
     """Title-case phrases that no layer explained and the keep list does not cover. The ones `_judge_run` found a
     person are added to the set `judged` when one is given, to be registered as they are."""
     found = Counter()
-    # a country's name of two words or more is a place, whichever path reads it ("Antigua & Barbuda ATG High")
-    clean = _place_names_re().sub(" ", TOKEN_RE.sub(" ", text))
+    clean = _without_places(TOKEN_RE.sub(" ", text))
     # a name in capitals in a line that isn't all capitals ("ZED QUILLFEATHER paid.") is read as title case; a
     # heading or a document in capitals is left
     # with a double-barrelled part after it when a day, a month, or a kept word leads ("Monday Rowan-Hale"); a place's

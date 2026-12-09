@@ -2214,6 +2214,24 @@ def test_a_country_table_row_is_readable_and_a_code_after_a_first_name_is_hidden
     assert not redacted.report.suspected
 
 
+@pytest.mark.parametrize(
+    "text, hidden",
+    [
+        ("Paid Hong Kong Zed Quillfeather today.", ["Zed", "Quillfeather"]),
+        ("Ask Hong Kong Ama Owusu to sign.", ["Ama", "Owusu"]),
+        ("Sent to Antigua & Barbuda Kemi today.", ["Kemi"]),
+    ],
+)
+def test_a_name_next_to_a_place_written_whole_is_still_hidden(text, hidden):
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text))
+    assert not [w for w in hidden if w in out]
+
+
+def test_a_place_written_whole_in_a_sentence_stays():
+    text = "The Hong Kong office replied. We moved it to Antigua & Barbuda in May."
+    assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == text
+
+
 def test_every_country_in_a_risk_table_is_readable():
     from redact.engine import DATA
 
