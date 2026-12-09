@@ -2136,6 +2136,14 @@ def test_a_bank_word_before_anything_but_a_region_or_a_currency_may_be_a_name(te
     assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == out
 
 
+@pytest.mark.parametrize("kind", ["providers", "institutions", "regulators"])
+def test_a_given_name_written_whole_passes_the_strict_read_back(kind):
+    text = "Tessaly Ravenhurst Group sends reports."
+    redactor = Redactor(name_model="off", vocabulary=common_words(), strict=True)
+    case = redactor.case(**{kind: ["Tessaly Ravenhurst Group"]})
+    assert str(case.redact(text)) == text
+
+
 @pytest.mark.parametrize("text", ["VAT RETURN filed.", "KYC AML checks are done.", "CEO MESSAGE\nThe year went well."])
 def test_an_acronym_before_a_word_in_capitals_stays_and_passes_the_read_back(text):
     out = Redactor(name_model="off", vocabulary=common_words(), strict=True).case().redact(text)

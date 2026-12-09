@@ -3030,6 +3030,9 @@ def residual_candidates(text, run):
         if all(len(p) >= 3 and not known_word(p, run.vocabulary or None) for p in parts) and max(map(len, parts)) >= 5:
             runs.append((m.group(0), title_case(m.group(0))))
     for written, value in runs:
+        # a name the case gives or keeps, written whole, stays ("Tessaly Ravenhurst Group" of `providers=`)
+        if " ".join(value.lower().split()) in run.keep:
+            continue
         # a kept word in front ("Visa Zed Quillfeather") is split off, and the rest is checked alone
         run_words = value.split()
         # an ordinary word before a day or month at the start of a sentence goes with it ("Since January Ama Owusu")
