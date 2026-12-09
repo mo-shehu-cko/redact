@@ -1874,27 +1874,19 @@ def test_a_title_and_its_acronym_stay(text):
     "text, out",
     [
         ("Zed QUILLFEATHER\nPlease ask quillfeather today.", "[PERSON-1]\nPlease ask [PERSON-1] today."),
-        ("Zed QUILLFEATHER\nQuillfeather signed.", "[PERSON-1]\n[PERSON-1] signed."),
         ("Zed QUILLFEATHER\nThe Quillfeather file.", "[PERSON-1]\nThe [PERSON-1] file."),
-        ("Politique ANTIBLANCHIMENT\nLa Politique décrit.", "[PERSON-1]\nLa [PERSON-1] décrit."),
-        ("Politique ANTIBLANCHIMENT\nLa politique décrit.", "[PERSON-1]\nLa politique décrit."),
-        ("POLITIQUE ANTIBLANCHIMENT\nLa politique décrit.", "[PERSON-1]\nLa [PERSON-1] décrit."),
-        ("Politique ANTIBLANCHIMENT\nVoir l'antiblanchiment.", "[PERSON-1]\nVoir l'antiblanchiment."),
-        ("Zed QUILLFEATHER\nWe paid quillfeather today.", "[PERSON-1]\nWe paid [PERSON-1] today."),
-        ("Will QUILLFEATHER\nWe will sign.", "[PERSON-1]\nWe will sign."),
-        ("Politique ANTIBLANCHIMENT\nCette politique décrit.", "[PERSON-1]\nCette politique décrit."),
         ("Zed QUILLFEATHER\nThe quillfeather tool runs.", "[PERSON-1]\nThe [PERSON-1] tool runs."),
-        ("Ifeoma ANTIBLANCHIMENT\nThe ifeoma tool runs.", "[PERSON-1]\nThe ifeoma tool runs."),
-        # a hyphenated word counts whole, in the replacement and the read-back alike
-        ("Politique ANTIBLANCHIMENT\nLa sous-politique décrit.", "[PERSON-1]\nLa sous-politique décrit."),
-        ("Politique-Cadre ANTIBLANCHIMENT\nLa politique-cadre décrit.", "[PERSON-1]\nLa politique-cadre décrit."),
-        # a heading's marks around it
-        ("## Politique ANTIBLANCHIMENT\nLa politique décrit.", "## [PERSON-1]\nLa politique décrit."),
-        ("Politique ANTIBLANCHIMENT:\nLa politique décrit.", "[PERSON-1]:\nLa politique décrit."),
+        ("Ifeoma ANTIBLANCHIMENT\nThe ifeoma tool runs.", "[PERSON-1]\nThe [PERSON-1] tool runs."),
+        ("Politique ANTIBLANCHIMENT\nLa politique décrit.", "[PERSON-1]\nLa [PERSON-1] décrit."),
+        ("## Politique ANTIBLANCHIMENT\nCette politique décrit.", "## [PERSON-1]\nCette [PERSON-1] décrit."),
+        ("Politique ANTIBLANCHIMENT\nLa sous-politique décrit.", "[PERSON-1]\nLa [PERSON-1] décrit."),
+        # an ordinary first name of such a heading keeps its case, and a contraction is no name
+        ("Will QUILLFEATHER\nWe will sign.", "[PERSON-1]\nWe will sign."),
+        ("Politique ANTIBLANCHIMENT\nVoir l'antiblanchiment.", "[PERSON-1]\nVoir l'antiblanchiment."),
     ],
 )
-def test_a_name_only_a_heading_gave_stays_in_lower_case_after_a_determiner(text, out):
-    # strict: the read-back passes what stays, so the file isn't refused
+def test_a_name_a_heading_gave_goes_in_lower_case_too(text, out):
+    # strict: the read-back agrees, so the file is released
     got = str(Redactor(name_model="off", vocabulary=common_words(), strict=True).case().redact(text))
     assert re.sub(r"PERSON-\d", "PERSON-1", got) == out, got
 
@@ -1925,7 +1917,7 @@ def test_a_name_seen_in_a_sentence_goes_in_lower_case_after_a_determiner(text, g
         "ZED QUILLFEATHER\nthe quillfeather file is attached.",
     ],
 )
-def test_a_name_alone_on_a_line_that_isnt_a_mixed_heading_goes_in_lower_case(text):
+def test_a_name_alone_on_a_line_goes_in_lower_case_after_a_determiner(text):
     out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text))
     assert "uillfeather" not in out, out
 
@@ -1966,6 +1958,9 @@ def test_an_article_that_is_also_a_given_name_stays_with_the_name(text):
     [
         "Lo Quillfeather signed it.",
         "Al Vandermeer signed it.",
+        "Ed Okoh signed it.",
+        "Ok Quillfeather, thanks.",
+        "Oh Vandermeer, hello.",
         "Jo Okonkwo signed it.",
         "We met Ed Rowan-Hale today.",
         "Da Quillfeather signed it.",
@@ -1974,8 +1969,8 @@ def test_an_article_that_is_also_a_given_name_stays_with_the_name(text):
 )
 def test_a_first_name_of_two_letters_goes_with_its_surname(text):
     out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text))
-    words = text.split()
-    surname = next(w for w in words if len(w) > 4 and w[0].isupper())
+    words = [w.strip(",.") for w in text.split()]
+    surname = next(w for w in words if len(w) >= 4 and w[0].isupper())
     first = words[words.index(surname) - 1]
     assert surname not in out and not re.search(rf"\b{first}\b", out), out
 
@@ -2022,6 +2017,11 @@ def test_a_long_name_with_a_short_surname_in_capitals_is_hidden(text):
         "Zahlung EUR 500 erhalten.",
         "Rapport FCA annuel.",
         "Politique AML-KYC\nLa politique décrit.",
+        "Politique LCB\nLa politique décrit.",
+        "Beleid WWFT\nDit beleid geldt.",
+        "Procedura PLD\nLa procedura vale.",
+        "Politique CNIL\nLa politique décrit.",
+        "Richtlinie DSGVO\nDiese Richtlinie gilt.",
     ],
 )
 def test_a_title_with_an_acronym_the_engine_knows_stays(text):

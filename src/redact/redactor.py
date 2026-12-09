@@ -44,7 +44,6 @@ from redact.engine import (
     Result,
     Run,
     after_kept_lead,
-    alone_on_line,
     ascii_fold,
     common_words,
     kept_lead,
@@ -499,7 +498,6 @@ class CaseRedactor:
                         rf"(?<![^\W\d_]){re.escape(phrase)}(?:-(?:[A-Z][a-z]{{2,}}|[A-Z]{{3,}}))+(?![^\W\d_])", text
                     )
                     phrase = barrel.group(0) if barrel else phrase
-                    (run.heading_names if alone_on_line(phrase, text) else run.body_names).add(phrase.lower())
                     if run.person("name:" + phrase.lower(), [phrase]):
                         run.weak_names.add(phrase)
 

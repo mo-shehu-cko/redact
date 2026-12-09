@@ -727,6 +727,8 @@ _CAPS_WORD = r"(?:[A-Z]{2,}|[A-Z][a-z]{2,})(?:-(?:[A-Z]{2,}|[A-Z][a-z]{2,}))*"
 _CAPS_RUN_RE = re.compile(rf"\b{_CAPS_WORD}(?:[ \t]+{_CAPS_WORD})+\b")
 # the rest of a double-barrelled surname after a word ("-Hale" of "Rowan-Hale")
 _BARREL_AFTER_RE = re.compile(r"(?:-[A-Z][a-z]{2,})+(?![^\W\d_])")
+# short words said before a name to address someone ("Ok Quillfeather, thanks")
+_INTERJECTIONS = frozenset({"ok", "oh"})
 # a first name of two letters before a word in title case ("Lo Quillfeather", "Al Vandermeer"), not at the start of a
 # longer phrase ("De Nederlandsche Bank")
 _SHORT_FIRST_RE = re.compile(r"\b([A-Z][a-z])[ \t]+([A-Z][a-z]{2,}(?:-[A-Z][a-z]{2,})*)\b(?![ \t]+[A-Z])")
@@ -1195,7 +1197,6 @@ class Run:
         self.cased_terms = set()  # names made of ordinary words: checked only as written
         self.part_terms = set()  # lone parts that are ordinary words: checked as written, mid-sentence
         self.listed_part_terms = set()  # (part, token) of a listed person: checked as they were replaced
-        self.heading_part_terms = set()  # parts of a name only a heading gave: lower case after a determiner stays
         user_keep = {k.lower() for k in keep}
         self.user_keep = user_keep
         self.keep = user_keep | DEFAULT_KEEP
@@ -1208,9 +1209,6 @@ class Run:
         self.vocabulary: frozenset[str] = frozenset()
         # names a weak layer registered (an unexplained capitalised phrase): their ordinary words never go alone
         self.weak_names: set[str] = set()
-        # of those, lower-cased: the ones seen alone on a line (a heading), and the ones seen in other text
-        self.heading_names: set[str] = set()
-        self.body_names: set[str] = set()
         # a second opinion on detected people (`redact.judge`), the text being read for it, and its answers
         self.judge = None
         self.context = ""
@@ -2172,42 +2170,28 @@ _BEFORE_A_MONTH = (
 )
 
 
-# words before a noun in the languages the engine reads; a lower-case word after one is a noun, not a name
+# words before a noun in the languages the engine reads, never a first name of two letters ("La Politique")
 _DETERMINERS = _ARTICLES | frozenset("the a an this that these those our your their its my la le el il un".split())
+
+
+# acronyms of anti-money-laundering and data-protection laws and bodies in the languages the engine reads, which a
+# policy title names ("Politique LCB", "Beleid WWFT", "Procedura PLD", "Richtlinie DSGVO")
+_LAW_ACRONYMS = frozenset(
+    "lcb lbc ft lcft lbcft wwft pld pbc pbcft cnil rgpd gdpr dsgvo gwg bafin cft ctf cdd edd pep peps sar str mlr "
+    "amld".split()
+)
 
 
 @functools.cache
 def _acronyms():
-    """Currency codes, lower-cased; public bodies are in the keep list already."""
+    """Currency codes and the law acronyms, lower-cased; public bodies are in the keep list already."""
     from redact.hide import _CODES, _CRYPTO_CODES  # hide reads this module, so not at the top
 
-    return frozenset(c.lower() for c in _CODES + _CRYPTO_CODES)
+    return frozenset(c.lower() for c in _CODES + _CRYPTO_CODES) | _LAW_ACRONYMS
 
 
 def _known_acronym(word, keep):
     return word.lower() in keep or word.lower() in _acronyms()
-
-
-def alone_on_line(phrase, text):
-    """Whether every place `phrase` is written in `text` fills its line, as a heading does ("Politique
-    ANTIBLANCHIMENT"), so a name the phrase gave was never seen in a sentence."""
-    for m in name_regex(phrase).finditer(text):
-        a = text.rfind("\n", 0, m.start()) + 1
-        b = text.find("\n", m.end())
-        if (text[a : m.start()] + text[m.end() : b if b >= 0 else len(text)]).strip(" \t:.*#"):
-            return False
-    return True
-
-
-def _noun_use(text, start, end):
-    """A lower-case word after a determiner ("la politique", "the quillfeather tool"). A hyphenated word counts
-    whole, so "eze" in "our okonkwo-eze contact" is read from "okonkwo", as the replacement reads it."""
-    while re.search(r"[^\W\d_]-$", text[max(0, start - 2) : start]):
-        start = re.search(r"[^\W\d_]+-$", text[max(0, start - 40) : start]).start() + max(0, start - 40)
-    if not text[start:end].islower():
-        return False
-    m = re.search(r"(?<![^\W\d_])([^\W\d_]+)[ \t]+$", text[max(0, start - 24) : start])
-    return bool(m) and m.group(1).lower() in _DETERMINERS
 
 
 def _cased_regex(term, mid_sentence=False, verb_start=False, tok=None):
@@ -2617,10 +2601,6 @@ def redact_text(text, run):
             all_ordinary = plain_name(n)
             weak = n in run.weak_names
             listed = run.made_by.get(tok) == "listed"
-            # a heading mixing title case and capitals gave it ("Politique ANTIBLANCHIMENT"), alone on its line in
-            # every file: never a listed person's name, one seen in a sentence, nor a list of names ("Zed Quillfeather")
-            mixed = any(p.isupper() for p in parts)
-            heading = mixed and not listed and n.lower() in run.heading_names and n.lower() not in run.body_names
             # each half of a double-barrelled part too ("Adeyemi" of "Ifeoma Adeyemi-Clarke")
             halves = [h for p in parts if "-" in p for h in p.split("-") if h]
             for part in parts + halves + [ascii_fold(p) for p in parts + halves if ascii_fold(p) != p]:
@@ -2639,12 +2619,6 @@ def redact_text(text, run):
                     continue
                 # a phrase only the capitalised-phrase rule took for a person: its ordinary and app words stay
                 if weak and low not in name_words() and (_ordinary(part) or low in run.vocabulary):
-                    continue
-                # any other part of such a phrase stays in lower case after a determiner, in any language the
-                # engine reads ("Politique ANTIBLANCHIMENT" over "La politique décrit"); "ask quillfeather" goes
-                # (only its word in title case: "ANTIBLANCHIMENT" goes in any case)
-                if heading and not _ordinary(part) and not part.isupper():
-                    replacements.append((part, tok, "heading"))
                     continue
                 # a lone part that is also a first name ("Will", "Grace", "Mark") goes only as written or in
                 # capitals, so "we will" stays; any other part ("Adeola", "kemi") goes in any case
@@ -2669,15 +2643,6 @@ def redact_text(text, run):
                 run.listed_part_terms.add((term, tok))
             else:
                 run.part_terms.add(term)
-        elif cased == "heading":
-            text = sub_count(
-                lone(name_regex(term), term),
-                lambda m, t=tok: m.group(0) if _noun_use(m.string, *m.span()) else t,
-                text,
-                run,
-                "person",
-            )
-            run.heading_part_terms.add(term)
         else:
             rx = _cased_regex(term) if cased else name_regex(term)
             text = sub_count(lone(rx, term), tok, text, run, "person")
@@ -2830,13 +2795,13 @@ def residual_candidates(text, run):
         whole = m.group(0) + (barrel.group(0) if barrel else "")
         runs.append((whole, whole))
     for m in _SHORT_FIRST_RE.finditer(clean):
-        # not a short word ("It", "No"), a title ("Mr"), or a determiner ("La Politique"), with a surname of 5
-        # letters or more in no word list ("Quillfeather", "Rowan-Hale")
+        # not a short word ("It", "No") other than an interjection ("Ok Quillfeather, thanks"), a title ("Mr"), or a
+        # determiner ("La Politique"), with a surname of 4 letters or more in no word list ("Okoh", "Rowan-Hale")
         first, last = m.group(1), m.group(2)
         if (
-            first.lower() not in SHORT_WORDS | (_DETERMINERS - _NAME_ARTICLES)
+            first.lower() not in (SHORT_WORDS - _INTERJECTIONS) | (_DETERMINERS - _NAME_ARTICLES)
             and first not in TITLES
-            and len(last) >= 5
+            and len(last) >= 4
             and not known_word(last, run.vocabulary or None)
         ):
             runs.append((m.group(0), m.group(0)))
@@ -2882,7 +2847,11 @@ def residual_candidates(text, run):
             return any(len(p) >= 5 and not known_word(p, run.vocabulary or None) for p in w.split("-"))
 
         titled = [w for w in words if not re.fullmatch(r"[A-Z\-]+", w)]
-        long_word = any(long_unknown(w) for w in words if not titled or re.fullmatch(r"[A-Z\-]+", w))
+        long_word = any(
+            long_unknown(w) and not _known_acronym(w, run.keep)
+            for w in words
+            if not titled or re.fullmatch(r"[A-Z\-]+", w)
+        )
         # or a word in title case in no word list with a short surname in capitals ("Chukwuemeka OBI", "Kemi OBI"),
         # unless each word in capitals is an acronym the engine knows ("Politique AML", "Zahlung EUR"); an ordinary
         # word before one stays ("New ATM", "Top UK")
@@ -3034,11 +3003,6 @@ def read_back(text, run):
             problems["known_name_or_address"] += 1
     for term, tok in run.listed_part_terms:
         if not kept_word(term, run.keep) and _cased_regex(term, verb_start=True, tok=tok).search(text):
-            problems["known_name_or_address"] += 1
-    for term in run.heading_part_terms:
-        if not kept_word(term, run.keep) and any(
-            not _noun_use(text, *m.span()) for m in name_regex(term).finditer(text)
-        ):
             problems["known_name_or_address"] += 1
     return problems
 
