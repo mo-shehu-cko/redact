@@ -2467,6 +2467,62 @@ def test_a_header_row_is_not_a_person(text):
     assert str(case.redact(text)) == text
 
 
+@pytest.mark.parametrize(
+    "text, out",
+    [
+        (
+            "Applicant: OKAFOR, Kemi\nDirector: Kemi Okafor\nUBO: Kemi OKAFOR",
+            "Applicant: [PERSON-1]\nDirector: [PERSON-1]\nUBO: [PERSON-1]",
+        ),
+        ("Director: Kemi Okafor\nApplicant: OKAFOR, Kemi", "Director: [PERSON-1]\nApplicant: [PERSON-1]"),
+    ],
+)
+def test_a_surname_first_name_is_the_same_person_written_given_name_first(text, out):
+    case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Tamm Holdings OU")
+    assert str(case.redact(text)) == out
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        ("Applicant: OKAFOR, Kemi", "Director: Kemi OKAFOR", "UBO: Kemi Okafor"),
+        ("UBO: Kemi Okafor", "Director: Kemi OKAFOR", "Applicant: OKAFOR, Kemi"),
+        ("Director: Kemi OKAFOR", "Applicant: OKAFOR, Kemi", "Kemi Okafor signed."),
+        ("Contact: Okafor Kemi", "Applicant: OKAFOR, Kemi", "Kemi Okafor signed."),
+        ("Signed: K. Okafor", "Director: Kemi Okafor", "Kemi OKAFOR wrote."),
+        ("Kemi Okafor signed.", "K. Okafor approved.", "Applicant: OKAFOR, Kemi"),
+    ],
+)
+def test_a_persons_name_in_any_order_or_case_is_one_person(order):
+    case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Tamm Holdings OU")
+    out = str(case.redact("\n".join(order)))
+    assert re.findall(r"\[PERSON-\d+\]", out) == ["[PERSON-1]"] * 3, out
+    assert "Kemi" not in out and "kafor" not in out.lower() and "K." not in out
+
+
+@pytest.mark.parametrize(
+    "text, out",
+    [
+        (
+            "Kemi Okafor signed.\nKofi Okafor paid.\nK. Okafor approved.",
+            "[PERSON-1] signed.\n[PERSON-2] paid.\n[PERSON-3] approved.",
+        ),
+        (
+            "Director: Kemi Okafor\nUBO: Kofi Okafor\nSigned: K. Okafor",
+            "Director: [PERSON-1]\nUBO: [PERSON-2]\nSigned: [PERSON-3]",
+        ),
+        # a person known by an initial and a first name isn't a second person with that initial
+        (
+            "Signed: K. Okafor\nDirector: Kemi Okafor\nUBO: Kofi Okafor",
+            "Signed: [PERSON-1]\nDirector: [PERSON-1]\nUBO: [PERSON-2]",
+        ),
+    ],
+)
+def test_an_initial_two_known_people_share_is_its_own_person(text, out):
+    case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Tamm Holdings OU")
+    assert str(case.redact(text)) == out
+
+
 def test_a_label_mid_row_is_a_value_not_a_label():
     case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Tamm Holdings OU")
     out = str(case.redact("| Name | Role | Country |\n| Kwame Asante | Director | Ghana |"))

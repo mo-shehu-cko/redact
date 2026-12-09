@@ -130,6 +130,10 @@ Any callable `(phrase, context) -> (type, confidence)` can be passed as `judge` 
 
 `redact.names` holds an optional index of known merchants. PACT builds one from a Salesforce export with `python -m redact.names build`, and passes it as `global_index`. Without it, only the merchant you pass to `case()` and names found in the text are redacted as merchants.
 
+## Limits
+
+- A case is read in order, so a person's number is set when they're first found. An initial written before the full names it could be ("K. Okafor" before "Kemi Okafor" and "Kofi Okafor") takes the first full name that follows; the second gets its own number. Nothing is left readable.
+
 ## Tests
 
 ```bash

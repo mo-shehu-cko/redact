@@ -1404,11 +1404,24 @@ class Run:
         return out
 
     def find_existing(self, name):
+        """The token of a person already found whose name holds this one's parts ("Okafor" of "Kemi Okafor"), or
+        matches it with an initial for a given name ("K. Okafor" and "Kemi Okafor")."""
+        if _initialled(name):
+            # "K. Okafor" is Kemi Okafor only when no other Okafor with a K is known (Kofi Okafor)
+            found = {tok for tok, names in self.person_names.items() if any(_initial_match(name, n) for n in names)}
+            return found.pop() if len(found) == 1 else None
         parts = {p.lower() for p in name.split() if len(p) >= 3}
+        mine = _given_and_surname(name)
         for tok, names in self.person_names.items():
+            # a person known as "K. Okafor" and "Kemi Okafor" isn't Kofi Okafor
+            others = {
+                g for n in names if (q := _given_and_surname(n)) and len(g := q[0]) > 1 and mine and q[1] == mine[1]
+            }
             for n in names:
                 nparts = {p.lower() for p in n.split()}
                 if name.lower() == n.lower() or (parts and parts <= nparts):
+                    return tok
+                if _initial_match(name, n) and not others - {mine[0]}:
                     return tok
         return None
 
@@ -1460,9 +1473,10 @@ class Run:
         if key.startswith("name:") and not explicit and self._merchant_named(names):
             self.why["person.to_merchant"] += 1
             return None
+        pkey = person_key(key)
         # asked before a phrase joins a person by a shared word too: "Sift Science" isn't "Kemi Science"
         if (
-            key not in self.people
+            pkey not in self.people
             and key.startswith("name:")
             and not explicit
             and not labelled
@@ -1474,11 +1488,11 @@ class Run:
                 phrase = names[0] if names and names[0] else key[5:]
                 self.judge_kept[phrase] = verdict[0]
                 return None
-        if key not in self.people and key.startswith("name:"):
+        if pkey not in self.people and key.startswith("name:"):
             existing = self.find_existing(key[5:])
             if existing:
-                self.people[key] = existing
-        if key not in self.people:
+                self.people[pkey] = existing
+        if pkey not in self.people:
             if domain in OWN_DOMAINS:
                 self.n_checkout += 1
                 tok = f"[CHECKOUT-{self.n_checkout}]"
@@ -1488,12 +1502,12 @@ class Run:
             else:
                 self.n_person += 1
                 tok = f"[PERSON-{self.n_person}]"
-            self.people[key] = tok
+            self.people[pkey] = tok
             self.emitted.add(tok)
             self.person_names[tok] = set()
             self.made_by[tok] = "listed" if explicit else self.rule
             self.why[f"person.new.{self.made_by[tok]}"] += 1
-        tok = self.people[key]
+        tok = self.people[pkey]
         for n in names:
             parts = {p.strip(".,") for p in re.split(r"[\s\-–]+", (n or "").lower()) if p.strip(".,")}
             self.keep -= parts & self.first_words
@@ -3005,8 +3019,33 @@ _MIDDLE_NAME_RE = re.compile(
 )
 
 
+# an initial right before a person's token ("K. [PERSON-1]")
+_INITIAL_BEFORE_RE = re.compile(r"(?<![^\W\d_.])([A-Z])\.[ \t]*(\[(?:PERSON|EXTERNAL|CHECKOUT)-\d+\])")
+
+
 def _join_middle_names(text, run):
-    """ "Grace Kemi Okafor" with "Grace Okafor" known: "[PERSON-1] Kemi [PERSON-1]" becomes "[PERSON-1]"."""
+    """ "Grace Kemi Okafor" with "Grace Okafor" known: "[PERSON-1] Kemi [PERSON-1]" becomes "[PERSON-1]". An initial
+    of the person's first name before their token goes with it ("K. Okafor" with "Kemi Okafor" known)."""
+
+    def initial(m):
+        letter, tok = m.group(1), m.group(2)
+        surnames = {p[1] for n in run.person_names.get(tok, ()) if (p := _given_and_surname(n))}
+        # the people this initial and surname could be: one is that person; two or more (Kemi and Kofi Okafor) and
+        # it's someone of its own
+        fits = {
+            t
+            for t, names in run.person_names.items()
+            for n in names
+            if (p := _given_and_surname(n)) and p[1] in surnames and len(p[0]) > 1 and p[0][0] == letter.casefold()
+        }
+        if fits == {tok}:
+            return tok
+        if len(fits) > 1:
+            own = run.person("name:" + f"{letter}. {sorted(surnames)[0].title()}", [], strong=True, explicit=True)
+            if own:
+                run.trace.append(("person", m.group(0), own))
+                return own
+        return m.group(0)
 
     def join(m):
         words = m.group(2).split()
@@ -3021,7 +3060,7 @@ def _join_middle_names(text, run):
     prev = None
     while prev != text:
         prev, text = text, _MIDDLE_NAME_RE.sub(join, text)
-    return text
+    return _INITIAL_BEFORE_RE.sub(initial, text)
 
 
 MERCHANT_PASSES = 6  # each pass can only reveal a form that touches a token made by the pass before
@@ -3099,6 +3138,44 @@ def _starts_a_field(text, i):
     """The word at `i` is a field's label: a label or column word, then ":" ("Email: ...")."""
     m = re.match(r"([^\W\d_]+)[ \t]*:", text[i:])
     return bool(m) and m.group(1).lower() in _HEADER_WORDS
+
+
+def _given_and_surname(name):
+    """(the given name, the surname) of a two-part name, either order of "OKAFOR, Kemi" or "Kemi Okafor", casefolded
+    and without dots; None for any other name."""
+    if "," in name:
+        surname, _, given = name.partition(",")
+    else:
+        given, _, surname = name.strip().partition(" ")
+    given, surname = given.strip().strip(".").casefold(), surname.strip().strip(".").casefold()
+    if not given or not surname or " " in given or " " in surname:
+        return None
+    return given, surname
+
+
+def _initialled(name):
+    """A name of an initial and a surname ("K. Okafor")."""
+    parts = _given_and_surname(name)
+    return bool(parts) and len(parts[0]) == 1
+
+
+def _initial_match(a, b):
+    """Two names with the same surname, where one gives the other's first name as its initial ("K. Okafor", "Kemi
+    Okafor")."""
+    pa, pb = _given_and_surname(a), _given_and_surname(b)
+    if not pa or not pb or pa[1] != pb[1] or len(pa[1]) < 3:
+        return False
+    (ia, _), (ib, _) = pa, pb
+    return (len(ia) == 1) != (len(ib) == 1) and ia[0] == ib[0]
+
+
+def person_key(key):
+    """A person's key in `Run.people`: for a name, its parts casefolded and in one order, so "OKAFOR, Kemi", "Kemi
+    OKAFOR", and "Kemi Okafor" are one person; any other key (an address) as it is."""
+    if not key.startswith("name:"):
+        return key
+    parts = re.findall(r"[^\W\d_]+(?:['’\-][^\W\d_]+)*|\d+", key[5:].casefold())
+    return "name:" + " ".join(sorted(parts)) if parts else key
 
 
 def residual_candidates(text, run):
