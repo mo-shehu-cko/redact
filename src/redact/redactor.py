@@ -371,6 +371,7 @@ class Redactor:
         institutions=(),
         providers=(),
         regulators=(),
+        sites=(),
     ) -> CaseRedactor:
         """A fresh token map for one case, on these shared settings. `merchant` is the case's own merchant, as the
         case record names it (Salesforce account, folder), so it's always redacted. `aliases` are its other names
@@ -379,7 +380,9 @@ class Redactor:
         its words never make a found company the merchant, since such a line can name another company.
         `institutions`, `providers`, and `regulators` are names the case knows to be of that type: hidden as it when
         the level hides it, readable otherwise, and never taken for a person. `hide`, when given, replaces the shared
-        level for this case. Tokens never carry from one case to another."""
+        level for this case. `sites` are the merchant's own websites and contact emails from the record ("wrenly.ee",
+        "ops@wrenly.ee"): their main label is hidden as the merchant's brand. Tokens never carry from one case to
+        another."""
         aliases = [a.strip() for a in ([aliases] if isinstance(aliases, str) else aliases) if a and a.strip()]
         own = "\n".join(f"merchant: {m}" for m in ([merchant] if merchant else []) + aliases)
         names = "\n".join(x for x in (self.names, own, people) if x)
@@ -397,6 +400,9 @@ class Redactor:
         for name in ([merchant] if merchant else []) + aliases:
             case._run.case_merchant(name)
         case.give_names(institution=institutions, provider=providers, regulator=regulators)
+        for site in [sites] if isinstance(sites, str) else sites:
+            if site and site.strip():
+                case._run.learn_brand(site.strip().rpartition("@")[2])
         return case
 
 
@@ -692,6 +698,13 @@ class CaseRedactor:
             if given:
                 self._hider.listed.setdefault(kind, []).extend(given)
                 self._run.keep |= {" ".join(n.lower().split()) for n in given}
+                # its first word alone too when that word is distinctive: "Barclays" of "Barclays Bank UK PLC" is the
+                # bank, never a person ("First" of "First Direct" is an ordinary word, so it isn't)
+                self._run.keep |= {
+                    n.split()[0].lower().strip(".,")
+                    for n in given
+                    if len(n.split()) >= 2 and len(n.split()[0]) >= 3 and not engine_known(n.split()[0].lower())
+                }
 
     def _known_name(self, phrase: str) -> bool:
         """A phrase the case has already placed: its merchant, a kept or given name, or a person."""

@@ -1589,3 +1589,66 @@ def test_a_name_in_a_line_in_capitals_is_hidden(text):
 )
 def test_a_month_between_two_names_is_a_middle_name(text, out):
     assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == out
+
+
+@pytest.mark.parametrize(
+    "text, kw, stays",
+    [
+        ("From: Tax Office <info@hmrc.gov.uk>\nHMRC wrote.", {"regulators": ["HMRC"]}, "HMRC wrote."),
+        (
+            "From: Ops <ops＠barclays.co.uk>\nBarclays Bank UK PLC replied.",
+            {"institutions": ["Barclays Bank UK PLC"]},
+            "Barclays Bank UK PLC",
+        ),
+        ("From: Help <support@stripe.com>\nStripe replied.", {}, "Stripe replied."),
+        ("From: Desk <desk@harbourbank.ee>\nHarbourbank replied.", {}, "Harbourbank replied."),
+        # a public body with nothing given, and a vendor's domain the app reads
+        ("From: Tax Office <info@hmrc.gov.uk>\nHmrc wrote.", {}, "Hmrc wrote."),
+        ("From: Alerts <alerts@maxmind.com>\nMaxmind flagged it.", {}, "Maxmind flagged it."),
+    ],
+)
+def test_a_third_partys_domain_never_becomes_the_merchant(text, kw, stays):
+    out = str(
+        Redactor(name_model="off", vocabulary=common_words()).case(merchant="Tamm Holdings OU", **kw).redact(text)
+    )
+    assert "[MERCHANT]" not in out and stays in out, out
+
+
+def test_the_brand_comes_from_the_merchants_own_address_or_site_only():
+    red = Redactor(name_model="off", vocabulary=common_words())
+    # a provider written to isn't the brand; the record's own site or contact email is
+    out = str(red.case(merchant="Tamm Holdings OU").redact("To: Help <support@stripe.com>\nStripe Radar is on."))
+    assert "Stripe Radar is on." in out and "[MERCHANT]" not in out, out
+    for site in ["wrenpay.ee", "ops@wrenpay.ee"]:
+        out = str(red.case(merchant="Tamm Holdings OU", sites=[site]).redact("Wren Pay signed."))
+        assert out == "[MERCHANT] signed.", out
+
+
+def test_a_site_cue_counts_only_right_before_the_domain():
+    red = Redactor(name_model="off", vocabulary=common_words())
+    assert "[MERCHANT] signed" in str(red.case().redact("Website: wrenpay.ee\nWren Pay signed."))
+    out = str(red.case().redact("The site audit went to wrenpay.ee today.\nWren Pay signed."))
+    assert "Wren Pay signed." in out, out
+
+
+def test_a_short_domain_label_is_no_brand():
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case(sites=["zkq.ee"]).redact("Zkq signed."))
+    assert out == "Zkq signed.", out
+
+
+def test_a_domain_written_to_gives_no_brand_for_the_company_the_model_finds():
+    docs = ["To: Kadri Saar <kadri@wrenly.ee>\nSee the file.", "Logistics Wrenly shipped it."]
+    case = _brand_case(people="Kadri Saar")
+    case._model = _TagsAllOrgs("Logistics Wrenly")
+    case.prepare(docs)
+    assert str(case.redact(docs[1])) == "Logistics [MERCHANT] shipped it."
+
+
+def test_a_given_names_distinctive_first_word_alone_is_that_name():
+    case = Redactor(name_model="off", vocabulary=common_words()).case(
+        institutions=["Barclays Bank UK PLC", "First Direct"]
+    )
+    case._model = _TagsPattern(r"\bBarclays\b")
+    out = str(case.redact("Barclays confirms it. First, sign here."))
+    assert out == "Barclays confirms it. First, sign here.", out
+    assert "barclays" in case._run.keep and "first" not in case._run.keep

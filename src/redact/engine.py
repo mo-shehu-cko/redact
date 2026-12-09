@@ -713,6 +713,8 @@ CITY_EXONYMS = {
     "al qahirah",
     "dubayy",
 }
+# an email's sender line ("From: Kadri Tamm <kadri@wrenly.ee>"), where the merchant's own address is
+SENDER_LINE_RE = re.compile(r"(?im)^[ \t>*]*(?:from|sender|reply-to)[ \t]*:[^\n]*")
 DISPLAY_NAME_RE = re.compile(r"([A-Z][\w'’\-]+(?:\s+[A-Z][\w'’\-]+){0,3})\s*<[^<>@\s]+@[^<>\s]+>")
 GREETING_RE = re.compile(
     r"^\s*(?i:hi|hello|dear|hey)\s+(?:(?i:mr|mrs|ms|dr|miss)\.?\s+)?([A-Z][a-z'’\-]+(?:\s[A-Z][a-z'’\-]+)?)", re.M
@@ -1400,6 +1402,12 @@ class Run:
             if " " not in t and len(t) >= 4 and t.lower() not in GENERIC_COMPANY_WORDS
         }
 
+    def third_party(self, label):
+        """A domain label that names someone other than the merchant: a given or kept name ("hmrc" with HMRC given,
+        "barclays" with Barclays Bank UK PLC given), a public body, or a bank ("hsbcbank")."""
+        kept = {w for phrase in self.keep for w in phrase.split()}
+        return label in kept or label in PUBLIC_BODIES or "bank" in label
+
     def learn_brand(self, domain):
         """The main label of a domain the merchant writes from or names as its site is its brand ("wrenly" of
         "kadri@wrenly.ee"): hidden as the merchant, spaced too ("Wren Pay" of "wrenpay"), and its words make a
@@ -1407,7 +1415,7 @@ class Run:
         if readable_domain(domain, self.keep):
             return
         label = domain_brand(domain)
-        if label in self.brands or not usable_brand(label, self.vocabulary):
+        if label in self.brands or not usable_brand(label, self.vocabulary) or self.third_party(label):
             return
         self.brands.add(label)
         self.why["merchant.brand_from_domain"] += 1
@@ -1448,7 +1456,7 @@ class Run:
             if (glued or any(w in words for w in parts)) and phrase not in self.merchant_terms:
                 self.add_merchant(phrase)
 
-    def register_address(self, addr, display=""):
+    def register_address(self, addr, display="", own=False):
         if canon_addr(addr) in self.keep:  # a shared mailbox the user listed stays readable
             return None
         local, _, domain = canon_addr(addr).partition("@")
@@ -1458,13 +1466,21 @@ class Run:
         self.private_terms.add(canon_addr(addr))
         if not readable_domain(domain):  # a vendor's domain names a tool, not the merchant
             label = domain.split(".")[0] if "." in domain else domain
-            if label not in GENERIC_DOMAINS and len(label) >= 4:
+            if label not in GENERIC_DOMAINS and len(label) >= 4 and not self.third_party(label):
                 self.merchant_terms.add(label)
-            self.learn_brand(domain)
+            # the brand comes from the merchant's own addresses only: a sender ("From:"), never a bank or a provider
+            # the case writes to
+            if own:
+                self.learn_brand(domain)
         return tok
 
     def harvest(self, text):
         self.context = text
+        senders = [(m.start(), m.end()) for m in SENDER_LINE_RE.finditer(text)]
+
+        def sent(at):
+            return any(a <= at < b for a, b in senders)
+
         for m in DISPLAY_NAME_RE.finditer(text):
             name = m.group(1)
             addr = EMAIL_RE.search(text[m.start() : m.end() + 80])
@@ -1472,9 +1488,9 @@ class Run:
             while words and (words[0].lower() in COMMON_TITLE_WORDS or words[0].lower() in DAYS_AND_LEADERS):
                 words.pop(0)
             if addr and words:
-                self.register_address(addr.group(0), " ".join(words))
+                self.register_address(addr.group(0), " ".join(words), own=sent(m.start()))
         for m in EMAIL_RE.finditer(text):
-            self.register_address(m.group(0))
+            self.register_address(m.group(0), own=sent(m.start()))
         for m in DOMAIN_RE.finditer(text):
             if _SITE_CUE_RE.search(text[max(0, m.start() - 24) : m.start()]):
                 self.learn_brand(m.group(0))
