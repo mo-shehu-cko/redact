@@ -1114,7 +1114,11 @@ PERSON_VERB_RE = re.compile(
 
 def cue_names(cue, value, keep=(), vocabulary=frozenset()):
     """The person after an `ACTION_CUE_RE` cue: what `action_names` finds, else capitalised words followed by a
-    person's verb, else, after a cue only ever followed by a person, a lone word ending the clause."""
+    person's verb, else, after a cue only ever followed by a person, a lone word ending the clause. A kept phrase
+    right after the cue is skipped, so the name after it is read ("Ask Salesforce Service Console Zed Quillfeather")."""
+    spans = [(m.end(), m.group(0).lower().strip(".,'’")) for m in re.finditer(r"[^\s,]+", value)]
+    kept_end = next((spans[j - 1][0] for j in range(len(spans), 0, -1) if " ".join(w for _, w in spans[:j]) in keep), 0)
+    value = value[kept_end:].lstrip(" \t")
     name = action_names(value, keep, vocabulary)
     if name:
         return name
@@ -2128,8 +2132,8 @@ def kept_lead(value, keep=()):
 
 def after_kept_lead(word, text, keep=(), vocabulary=None) -> bool:
     """True when `word` follows a kept word or given name in a capitalised run, alone ("Stripe Owusu", "Northwind Pay
-    Owusu"), or a company the case doesn't give ("Northwind Pay Okafor")."""
-    for m in TITLE_SEQ_RE.finditer(text):
+    Owusu"), or a company the case doesn't give ("Northwind Pay Okafor"); in capitals too ("Stripe OKAFOR")."""
+    for m in (*TITLE_SEQ_RE.finditer(text), *_CAPS_RUN_RE.finditer(text)):
         if word in m.group(0).split():
             # a run is two words or more, so the rest is one word only when a lead was split off
             if _after_company(kept_lead(m.group(0), keep)[1], vocabulary) == word:
@@ -3046,15 +3050,27 @@ def residual_candidates(text, run):
         # Politique"): the rest is checked alone. One that is also a given name stays ("Esta Quillfeather")
         if run_words[0].lower() in _ARTICLES - _NAME_ARTICLES:
             run_words = run_words[1:]
+        # ordinary words before a kept name aren't part of the name after it ("Ask Google Drive Zed Quillfeather",
+        # "Ask Salesforce Zed Quillfeather"): they go, then the kept name is split off
+        lead_at = next(
+            (
+                i
+                for i in range(1, len(run_words) - 1)
+                if kept_lead(" ".join(run_words[i:]), run.keep)[0]
+                and all(known_word(w, run.vocabulary or None) for w in run_words[:i])
+            ),
+            0,
+        )
+        run_words = run_words[lead_at:]
         phrase = kept_lead(" ".join(run_words), run.keep)[1]
         phrase = _after_company(phrase, run.vocabulary or None)
         words = [w.lower() for w in phrase.split()]
-        # one word after a kept lead is a surname ("Stripe Owusu") unless it's an ordinary word, a kept company's
-        # product ("Visa Direct", "Okta Verify")
+        # one word after a kept lead is a surname ("Stripe Owusu", "Stripe OKAFOR") unless it's an ordinary word, a
+        # kept company's product ("Visa Direct", "Okta Verify"), or an acronym the engine knows ("Visa CEO", "Visa EUR")
         if (
             len(words) < len(value.split())
             and len(words) < 2
-            and (not words or known_word(words[0], run.vocabulary or None))
+            and (not words or known_word(words[0], run.vocabulary or None) or _known_acronym(words[0], run.keep, True))
         ):
             continue
         if phrase.lower() in CITIES or phrase.lower() in COUNTRIES:

@@ -2136,6 +2136,43 @@ def test_a_bank_word_before_anything_but_a_region_or_a_currency_may_be_a_name(te
     assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == out
 
 
+@pytest.mark.parametrize(
+    "text, given, out",
+    [
+        ("Stripe OKAFOR approved it.", [], "Stripe [PERSON-1] approved it."),
+        ("Visa OKOH signed.", [], "Visa [PERSON-1] signed."),
+        ("Chase OKOH signed.", ["Chase"], "Chase [PERSON-1] signed."),
+        ("CHASE OKOH signed.", ["Chase"], "CHASE [PERSON-1] signed."),
+        ("Lloyds OKAFOR approved it.", ["Lloyds Bank"], "Lloyds [PERSON-1] approved it."),
+        # an acronym the engine knows after a kept word stays
+        ("Visa CEO approved it.", [], "Visa CEO approved it."),
+        ("Visa EUR settlement.", [], "Visa EUR settlement."),
+    ],
+)
+def test_a_surname_in_capitals_after_a_kept_word_is_hidden_and_the_word_stays(text, given, out):
+    case = Redactor(name_model="off", vocabulary=common_words()).case(institutions=given)
+    assert str(case.redact(text)) == out
+
+
+@pytest.mark.parametrize(
+    "system",
+    [
+        "Salesforce",
+        "Okta",
+        "Google Drive",
+        "Client Admin Tool",
+        "Salesforce Service Console",
+        "Visa Access",
+        "Ops wiki",
+    ],
+)
+def test_a_name_after_a_kept_system_is_hidden_and_the_system_stays(system):
+    redactor = Redactor(name_model="off", keep=system, vocabulary=common_words())
+    out = str(redactor.case(people="").redact(f"Ask {system} Zed Quillfeather to sign off."))
+    assert out == f"Ask {system} [PERSON-1] to sign off."
+    assert str(redactor.case(people="").redact(f"Ask {system} for the report.")) == f"Ask {system} for the report."
+
+
 @pytest.mark.parametrize("kind", ["providers", "institutions", "regulators"])
 def test_a_given_name_written_whole_passes_the_strict_read_back(kind):
     text = "Tessaly Ravenhurst Group sends reports."
