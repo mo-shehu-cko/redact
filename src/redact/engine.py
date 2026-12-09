@@ -2913,12 +2913,13 @@ def _caps_line_names(text, run):
 _NAME_BEFORE_FORM_RE = re.compile(r"(?<![\w&'’-])([A-Z][a-z]+)[ \t]+(?:Ltd|LTD|LLC|Plc|PLC|GmbH|GMBH)(?![\w-])\.?")
 
 
-def _peel(value, run):
-    """What's left of a capitalised run once the parts known not to be a name come off its ends, to be judged as a name
-    alone. From the front: an ordinary word before a day or month at a sentence's start ("Since January Ama Owusu"),
-    an article of another language ("Diese Richtlinie"), ordinary words before a kept name ("Ask Google Drive Zed
-    Quillfeather"), the kept or given names themselves, of any length ("Visa", "Salesforce Service Console"), and a
-    company the case doesn't give ("Northwind Pay Okafor")."""
+def _peel(value, run, written=None):
+    """The (start, end) word indices of what's left of a capitalised run once the parts known not to be a name come
+    off its ends, to be judged as a name alone. From the front: an ordinary word before a day or month at a sentence's
+    start ("Since January Ama Owusu"), an article of another language ("Diese Richtlinie"), ordinary words before a
+    kept name ("Ask Google Drive Zed Quillfeather"), kept or given names of any length ("Visa", "Salesforce Service
+    Console"), and a company the case doesn't give ("Northwind Pay Okafor"). From the back: kept or given names in
+    title case ("Zed Quillfeather Visa")."""
     vocabulary = run.vocabulary or None
     run_words = value.split()
     if len(run_words) >= 4 and run_words[1].lower() in _CALENDAR_WORDS and known_word(run_words[0], vocabulary):
@@ -2934,7 +2935,32 @@ def _peel(value, run):
         ),
         0,
     )
-    return _after_company(kept_lead(" ".join(run_words[lead_at:]), run.keep)[1], vocabulary)
+    words = _after_company(kept_lead(" ".join(run_words[lead_at:]), run.keep)[1], vocabulary).split()
+    start = len(value.split()) - len(words)
+    # from the back, a kept or given name in title case, with any company words after it ("Zed Quillfeather Visa",
+    # "Ifeoma Adeyemi Stripe Payments"), never one in capitals (an acronym after a name: "Kemi SWIFT") or a word of a
+    # listed person's name ("Kemi Owusu" with Owusu Payments Ltd given)
+    as_written = (written or value).split()[-len(value.split()) :][start:]
+    end = len(words)
+    while end >= 2:
+        low = [w.lower().strip(".,'’") for w in words[:end]]
+        tail = end
+        while tail > 1 and low[tail - 1] in GENERIC_COMPANY_WORDS:
+            tail -= 1
+        k = next(
+            (
+                k
+                for k in range(1, tail)
+                if " ".join(low[k:tail]) in run.keep
+                and not any(w.isupper() for w in as_written[k:tail])
+                and not any(run.name_part(w) for w in low[k:tail])
+            ),
+            0,
+        )
+        if not k:
+            break
+        end = k
+    return start, start + end
 
 
 def residual_candidates(text, run):
@@ -3061,7 +3087,8 @@ def residual_candidates(text, run):
         # a name the case gives or keeps, written whole, stays ("Tessaly Ravenhurst Group" of `providers=`)
         if " ".join(value.lower().split()) in run.keep:
             continue
-        phrase = _peel(value, run)
+        start, end = _peel(value, run, written)
+        phrase = " ".join(value.split()[start:end])
         words = [w.lower() for w in phrase.split()]
         # one word after a kept lead is a surname ("Stripe Owusu", "Stripe OKAFOR") unless it's an ordinary word, a
         # kept company's product ("Visa Direct", "Okta Verify"), or an acronym the engine knows ("Visa CEO", "Visa EUR")
@@ -3080,7 +3107,10 @@ def residual_candidates(text, run):
             continue
         if all(w in run.keep for w in words):
             continue
-        found[" ".join(written.split()[-len(words) :])] += 1
+        # counted by its words in the text: a run in capitals is written with any words before the part read
+        written_words = written.split()
+        back = len(value.split()) - end
+        found[" ".join(written_words[len(written_words) - back - len(words) : len(written_words) - back])] += 1
     # one word before a legal ending is a first name with it, at a line's start too ("Signed: Kemi LTD", "Kofi PLC
     # approved it."), when it's in no word list or of 3 letters ("Zed Ltd"); a kept word, a bank, a place, or a longer
     # ordinary word stays ("Stripe Ltd", "Barclays PLC", "Acme Ltd"), and so does a document's name ("Akte GmbH")

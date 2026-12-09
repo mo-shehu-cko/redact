@@ -2173,6 +2173,20 @@ def test_a_name_after_a_kept_system_is_hidden_and_the_system_stays(system):
     assert str(redactor.case(people="").redact(f"Ask {system} for the report.")) == f"Ask {system} for the report."
 
 
+@pytest.mark.parametrize(
+    "text, given, out",
+    [
+        ("Paid to Zed Quillfeather Visa today.", [], "Paid to [PERSON-1] Visa today."),
+        ("Sent by Ifeoma Adeyemi Stripe Payments.", [], "Sent by [PERSON-1] Stripe Payments."),
+        ("Zed Quillfeather Okta approved.", ["Okta"], "[PERSON-1] Okta approved."),
+        ("We use Stripe Payments.", [], "We use Stripe Payments."),
+    ],
+)
+def test_a_name_before_a_kept_word_is_hidden_and_the_word_stays(text, given, out):
+    case = Redactor(name_model="off", vocabulary=common_words()).case(providers=given)
+    assert str(case.redact(text)) == out
+
+
 @pytest.mark.parametrize("kind", ["providers", "institutions", "regulators"])
 def test_a_given_name_written_whole_passes_the_strict_read_back(kind):
     text = "Tessaly Ravenhurst Group sends reports."
