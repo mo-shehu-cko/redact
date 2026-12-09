@@ -1348,10 +1348,8 @@ class Run:
             self.why[f"person.new.{self.made_by[tok]}"] += 1
         tok = self.people[key]
         for n in names:
-            parts = {p.strip(".,") for p in (n or "").lower().split()}
-            if len(parts) >= 2 and parts & self.first_words:
-                self.keep -= parts & self.first_words
-                self.first_words -= parts
+            parts = {p.strip(".,") for p in re.split(r"[\s\-–]+", (n or "").lower()) if p.strip(".,")}
+            self.keep -= parts & self.first_words
             if n and n.lower() not in NOT_NAMES:
                 self.person_names[tok].add(n)
                 (self.cased_terms if plain_name(n) else self.private_terms).add(n)
@@ -1421,21 +1419,23 @@ class Run:
         a given name's first word, kept alone only for the name."""
         return word.lower().strip(".,'’") in self.first_words
 
-    def third_party(self, label):
+    def third_party(self, label, own_site=False):
         """A domain label that names someone other than the merchant: a given or kept name ("hmrc" with HMRC given,
         "barclays" with Barclays Bank UK PLC given), a public body, or a bank ("hsbcbank", "bank-zorvane"), never a
-        brand that only starts with the word ("bankvora")."""
+        brand that only starts with the word ("bankvora"). A site the record gives as the merchant's own is never a
+        bank's by its name alone (`own_site`: "snackbank.ee")."""
         kept = {w for phrase in self.keep for w in phrase.split()}
-        return label in kept or label in PUBLIC_BODIES or bool(re.search(r"bank$|(?:^|[-_])bank(?:[-_]|$)", label))
+        bank = not own_site and bool(re.search(r"bank$|(?:^|[-_])bank(?:[-_]|$)", label))
+        return label in kept or label in PUBLIC_BODIES or bank
 
-    def learn_brand(self, domain):
+    def learn_brand(self, domain, own_site=False):
         """The main label of a domain the merchant writes from or names as its site is its brand ("wrenly" of
         "kadri@wrenly.ee"): hidden as the merchant, spaced too ("Wren Pay" of "wrenpay"), and its words make a
         company the model finds the merchant."""
         if readable_domain(domain, self.keep):
             return
         label = domain_brand(domain)
-        if label in self.brands or not usable_brand(label, self.vocabulary) or self.third_party(label):
+        if label in self.brands or not usable_brand(label, self.vocabulary) or self.third_party(label, own_site):
             return
         self.brands.add(label)
         self.why["merchant.brand_from_domain"] += 1

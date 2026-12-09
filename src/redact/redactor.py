@@ -402,7 +402,7 @@ class Redactor:
         case.give_names(institution=institutions, provider=providers, regulator=regulators)
         for site in [sites] if isinstance(sites, str) else sites:
             if site and site.strip():
-                case._run.learn_brand(site.strip().rpartition("@")[2])
+                case._run.learn_brand(site.strip().rpartition("@")[2], own_site=True)
         return case
 
 
@@ -603,14 +603,13 @@ class CaseRedactor:
                 or (0 < k < len(found) - 1 and m.group(0) in _NAME_PARTICLES)
             ]
             # a kept word leaves the name, but a body's acronym inside a longer name is part of it ("PRA OKAFOR")
-            # and a kept word after a name word is its surname ("Ama Owusu" with Owusu Payments Ltd given)
+            # and a given name's first word is a surname inside one ("Ama Owusu" with Owusu Payments Ltd given); in
+            # front of one it was split off already ("Barclays Zed Quillfeather")
             many = len(words) > 1
             words = [
                 w
-                for k, w in enumerate(words)
-                if not kept_word(w, run.keep)
-                or (many and w.lower() in _ACRONYM_BODIES)
-                or (run.name_part(w) and any(not kept_word(x, run.keep) for x in words[:k]))
+                for w in words
+                if not kept_word(w, run.keep) or (many and w.lower() in _ACRONYM_BODIES) or run.name_part(w)
             ]
             # a role or body led by an article ("The BSA Officer", "Your Account Manager") is no one's name
             if len(words) >= 2 and words[0].lower() in ("the", "our", "your") and not_person(" ".join(words)):
@@ -720,6 +719,14 @@ class CaseRedactor:
                     for n in given
                     if len(n.split()) >= 2 and len(n.split()[0]) >= 3 and not engine_known(n.split()[0].lower())
                 }
+                # never a word of a listed person's name ("Adeyemi" with Kemi Adeyemi listed): the person wins
+                people = {
+                    p
+                    for names in self._run.person_names.values()
+                    for n in names
+                    for p in re.split(r"[\s\-–]+", n.lower().strip(".,"))
+                }
+                first -= people
                 self._run.first_words |= first - self._run.keep
                 self._run.keep |= first
                 # and hidden as that name where the level hides its type ("Barclays" as [INSTITUTION-1])

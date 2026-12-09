@@ -1702,6 +1702,8 @@ def test_a_brand_that_starts_with_bank_is_the_merchants(texts, out):
         ),
         ({"providers": ["Owusu Payments Ltd"]}, "Kemi Owusu signed. Owusu Payments Ltd paid."),
         ({"providers": ["Owusu Payments Ltd"]}, "Grace Owusu signed."),
+        ({"institutions": ["Adeyemi Trust Bank"], "people": "Kemi Adeyemi"}, "Adeyemi signed it. adeyemi agreed."),
+        ({"institutions": ["Adeyemi Trust Bank"]}, "Signed by Ifeoma Adeyemi-Clarke and Adeyemi."),
     ],
 )
 def test_a_person_beats_a_given_names_word_they_share(kw, text):
@@ -1715,6 +1717,20 @@ def test_a_given_names_word_the_model_finds_after_a_first_name_is_the_surname(gi
     case._model = _TagsPattern(r"Ama Owusu")
     out = str(case.redact("Ama Owusu signed."))
     assert out == "[PERSON-1] signed.", out
+
+
+def test_a_given_names_first_word_before_a_name_the_model_finds_stays_out_of_it():
+    case = Redactor(name_model="off", vocabulary=common_words()).case(institutions=["Barclays Bank UK PLC"])
+    case._model = _TagsPattern(r"Barclays Zed Quillfeather")
+    out = str(case.redact("Barclays Zed Quillfeather signed."))
+    assert out == "Barclays [PERSON-1] signed.", out
+
+
+def test_a_site_the_record_gives_is_the_merchants_even_when_it_ends_in_bank():
+    case = Redactor(name_model="off", vocabulary=common_words()).case(
+        merchant="Tamm Holdings OU", sites=["snackbank.ee"]
+    )
+    assert str(case.redact("Snackbank ships on Monday.")) == "[MERCHANT] ships on Monday."
 
 
 def test_a_word_the_caller_keeps_stays_kept_when_a_given_name_starts_with_it():
