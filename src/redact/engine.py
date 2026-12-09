@@ -1081,6 +1081,9 @@ ROLE_NAME_RE = re.compile(
 )
 # Words after a phrase that is usually followed by a person: "Prepared by", "Thanks to", "ask", "approver:".
 # `action_names` decides which of the words that follow are a name.
+# the up to three words a cue's name is read from
+_CUE_VALUE = r"((?:[^\W\d_][^\W\d_'’\-]*)(?:(?:[ \t]+|,[ \t]*|[ \t]*\n[ \t]*)[^\W\d_][^\W\d_'’\-]*){0,2})"
+_CUE_VALUE_RE = re.compile(r"[ \t:,\-]*" + _CUE_VALUE)
 ACTION_CUE_RE = re.compile(
     r"(?i)\b(?:(?:prepared|signed|approved|reviewed|submitted|completed|authored|written|escalated|assigned|"
     r"forwarded|requested|verified|checked|raised|owned|handled)[ \t]+(?:by|to)|thanks[ \t]+to|ask(?:ed)?|"
@@ -1089,8 +1092,7 @@ ACTION_CUE_RE = re.compile(
     r"spoke[ \t]+(?:to|with)|talked[ \t]+to|chat(?:ted)?[ \t]+(?:w/|with)|call[ \t]+with|met[ \t]+with|"
     r"(?:email|e-mail|message|note|call|reply|update|word|letter)[ \t]+from|"
     r"approver|reviewer|preparer|contact|cc|applicant|customer|client|beneficiary|payee|cardholder|"
-    r"account[ \t]+holder|shareholder|guarantor|signer)(?![^\W\d_])[ \t:,\-]*"
-    r"((?:[^\W\d_][^\W\d_'’\-]*)(?:(?:[ \t]+|,[ \t]*|[ \t]*\n[ \t]*)[^\W\d_][^\W\d_'’\-]*){0,2})"
+    r"account[ \t]+holder|shareholder|guarantor|signer)(?![^\W\d_])[ \t:,\-]*" + _CUE_VALUE
 )
 
 
@@ -1659,8 +1661,15 @@ class Run:
             words = value.replace(",", " ").split()
             if 1 <= len(words) <= 4 and not re.search(r"\d|@", value) and value.lower() not in self.keep:
                 self.person("name:" + value.lower(), [value])
+        spans = _kept_spans(text, self)
         for m in ACTION_CUE_RE.finditer(text):
-            name = cue_names(m.group(0), m.group(1), self.keep, self.vocabulary)
+            value = m.group(1)
+            # a kept phrase after the cue, longer than the words it reads, is skipped ("Ask OE Template for SOP Zed")
+            end = next((b for a, b in spans if a <= m.start(1) < b), None)
+            if end is not None:
+                after = _CUE_VALUE_RE.match(text, end)
+                value = after.group(1) if after else ""
+            name = cue_names(m.group(0), value, self.keep, self.vocabulary)
             if name:
                 self.person("name:" + name.lower(), [name])
         for m in ADD_PEOPLE_CUE_RE.finditer(text):
@@ -2971,7 +2980,7 @@ def _a_place(word):
     )
 
 
-def _tag_run(words, run, amount=False):
+def _tag_run(words, run, amount=False, keep=None):
     """One tag for each word of a capitalised run, saying what it is: "kept" (a kept or given name, of any length),
     "bank" (a bank's or payment company's name), "place", "acronym" (one the engine knows, a currency, a region),
     "title" (Mr, Dr), "form" (Ltd, GmbH), "day" (a day or month), "ordinary" (a word in a word list, an article, a
@@ -2980,6 +2989,7 @@ def _tag_run(words, run, amount=False):
     "name" (a word in title case in no word list), "risk" (a country risk rating: High, Prohibited), or "iso" (another
     country's ISO code in capitals: "KEN", "HKG")."""
     vocabulary = run.vocabulary or None
+    keep = run.keep if keep is None else keep
     low = [w.lower().strip(".,'’") for w in words]
     tags = [""] * len(words)
     i = 0
@@ -2989,7 +2999,7 @@ def _tag_run(words, run, amount=False):
             (
                 j
                 for j in range(len(words), i, -1)
-                if " ".join(low[i:j]) in run.keep and not (j - i == 1 and run.name_part(low[i]))
+                if " ".join(low[i:j]) in keep and not (j - i == 1 and run.name_part(low[i]))
             ),
             i,
         )
@@ -3035,7 +3045,7 @@ def _tag_run(words, run, amount=False):
     return tags
 
 
-def _judge_run(words, line, run, amount=False):
+def _judge_run(words, line, run, amount=False, keep=None, inside=()):
     """The (start, end) word spans of a capitalised run on its `line` that are a person: a stretch of "name", "short",
     and "caps" words (`_tag_run`) with a word in capitals of 5 letters or more ("Zed QUILLFEATHER"), a word in title
     case and one in capitals ("Kemi OBI"), two words or more with one in no word list ("the FCA Zed Quillfeather"), or
@@ -3043,7 +3053,11 @@ def _judge_run(words, line, run, amount=False):
     A bank's name next to a person goes with them unless a region or currency follows it ("Chase OKOH"). A title
     ("Politique KYC", "New ATM rollout", "Revolut EU replied") gives none, except a word in capitals of 5 letters or
     more in no word list ("Politique ANTIBLANCHIMENT")."""
-    tags = _tag_run(words, run, amount)
+    tags = _tag_run(words, run, amount, keep)
+    # known words before a kept phrase the line holds whole are ordinary ("Ask IT service portal", "Log HR system")
+    first = next((k for k, x in enumerate(inside) if x), 0)
+    if first and all(t in ("short", "ordinary") for t in tags[:first]):
+        tags[:first] = ["ordinary"] * first
     # a country's code, or a bank's name in capitals, is a surname after a first name ("Ama UAE", "Kemi WISE"); a
     # code is a place anywhere else ("Stripe UK")
     # a country that is also a given name is the country before its own code ("Jordan JOR High")
@@ -3136,36 +3150,38 @@ def _judge_run(words, line, run, amount=False):
 _EN_DETERMINERS = frozenset("the a an this that these those our your their its my".split())
 
 
-def _peel(value, run, written=None):
+def _peel(value, run, written=None, keep=None):
     """The (start, end) word indices of what's left of a capitalised run once the parts known not to be a name come
     off its ends, to be judged as a name alone. From the front: an ordinary word before a day or month at a sentence's
     start ("Since January Ama Owusu"), an article ("Diese Richtlinie", "The Okafor file"), a place before one word
     ("Hong Kong Okafor"), ordinary words before a kept name ("Ask Google Drive Zed Quillfeather"), kept or given names
     of any length ("Visa", "Salesforce Service Console"), and a company the case doesn't give ("Northwind Pay Okafor").
     From the back: kept or given names in title case ("Zed Quillfeather Visa"), and a country risk rating ("Ama Owusu
-    High")."""
+    High"). `keep` is the run's own keep list when given (`_kept_here`)."""
     vocabulary = run.vocabulary or None
+    keep = run.keep if keep is None else keep
     run_words = value.split()
     if len(run_words) >= 4 and run_words[1].lower() in _CALENDAR_WORDS and known_word(run_words[0], vocabulary):
         run_words = run_words[1:]
     # one that is also a given name stays ("Esta Quillfeather")
     if run_words[0].lower() in _ARTICLES - _NAME_ARTICLES:
         run_words = run_words[1:]
-    # an English determiner before a name ("The Hong Kong Okafor team")
-    if len(run_words) > 1 and run_words[0].lower() in _EN_DETERMINERS:
-        run_words = run_words[1:]
-    # a place before one word only: a longer run may be a body's name ("Malta Gaming Board")
-    if len(run_words) > 1 and " ".join(run_words[:-1]).lower() in COUNTRIES | CITIES:
-        run_words = run_words[-1:]
+    # an English determiner, a place, or both before one word ("The Okafor file", "The Hong Kong Okafor team"); a
+    # longer rest may be a body's or a role's name ("Malta Gaming Board", "the Compliance Officer")
+    rest = run_words[1:] if run_words[0].lower() in _EN_DETERMINERS else run_words
+    if len(rest) > 1 and " ".join(rest[:-1]).lower() in COUNTRIES | CITIES:
+        rest = rest[-1:]
+    if len(rest) == 1 < len(run_words):
+        run_words = rest
     lead_at = next(
         (
             i
             for i in range(1, len(run_words) - 1)
-            if kept_lead(" ".join(run_words[i:]), run.keep)[0] and all(known_word(w, vocabulary) for w in run_words[:i])
+            if kept_lead(" ".join(run_words[i:]), keep)[0] and all(known_word(w, vocabulary) for w in run_words[:i])
         ),
         0,
     )
-    words = _after_company(kept_lead(" ".join(run_words[lead_at:]), run.keep)[1], vocabulary).split()
+    words = _after_company(kept_lead(" ".join(run_words[lead_at:]), keep)[1], vocabulary).split()
     start = len(value.split()) - len(words)
     # from the back, a kept or given name in title case, with any company words after it ("Zed Quillfeather Visa",
     # "Ifeoma Adeyemi Stripe Payments"), never one in capitals (an acronym after a name: "Kemi SWIFT") or a word of a
@@ -3185,7 +3201,7 @@ def _peel(value, run, written=None):
             (
                 k
                 for k in range(1, tail)
-                if " ".join(low[k:tail]) in run.keep
+                if " ".join(low[k:tail]) in keep
                 and not any(w.isupper() for w in as_written[k:tail])
                 and not any(run.name_part(w) for w in low[k:tail])
             ),
@@ -3195,6 +3211,45 @@ def _peel(value, run, written=None):
             break
         end = k
     return start, start + end
+
+
+def _kept_phrases_re(phrases) -> re.Pattern | None:
+    """Kept phrases of more than one word, as a text writes them whole: words apart by spaces or tabs, a slash read as
+    a space too ("Prism/Fraud Detection", "Salesforce report: PO Cases with milestones missed")."""
+    parts = [
+        r"[ \t]+".join(re.escape(w).replace("/", "[/ ]") for w in p.split())
+        for p in sorted(phrases, key=len, reverse=True)
+    ]
+    return re.compile(r"(?<![\w])(?:" + "|".join(parts) + r")(?![\w])", re.IGNORECASE) if parts else None
+
+
+@functools.cache
+def _kept_phrases_cached(phrases: frozenset[str]):
+    return _kept_phrases_re(phrases)
+
+
+def _kept_spans(text, run):
+    """Where `text` holds a kept phrase of more than one word, as (start, end) offsets."""
+    rx = _kept_phrases_cached(frozenset(p for p in run.keep if re.search(r"[\s/]", p)))
+    return [(m.start(), m.end()) for m in rx.finditer(text)] if rx else []
+
+
+def _kept_here(start, written, spans, keep):
+    """For a run `written` at offset `start`: `keep` with each stretch of its words that lies in a kept phrase the text
+    holds whole added as one phrase, and a flag for each word saying whether it lies in one."""
+    inside = [
+        any(a <= start + m.start() and start + m.end() <= b for a, b in spans) for m in re.finditer(r"\S+", written)
+    ]
+    if not any(inside):
+        return keep, inside
+    stretches, cur = set(), []
+    for w, x in zip([*written.split(), ""], [*inside, False], strict=True):
+        if x:
+            cur.append(w.lower().strip(".,'’"))
+        elif cur:
+            stretches.add(" ".join(cur))
+            cur = []
+    return keep | stretches, inside
 
 
 def _without_places(text):
@@ -3224,6 +3279,8 @@ def residual_candidates(text, run, judged=None):
     person are added to the set `judged` when one is given, to be registered as they are."""
     found = Counter()
     clean = _without_places(TOKEN_RE.sub(" ", text))
+    # kept phrases the text holds whole, whose words no run alone shows as kept ("IT service portal Zed Quillfeather")
+    spans = _kept_spans(clean, run)
     # a name in capitals in a line that isn't all capitals ("ZED QUILLFEATHER paid.") is read as title case; a
     # heading or a document in capitals is left
     # with a double-barrelled part after it when a day, a month, or a kept word leads ("Monday Rowan-Hale"); a place's
@@ -3234,7 +3291,7 @@ def residual_candidates(text, run, judged=None):
         first = m.group(0).split()[0].lower()
         barrel = _BARREL_AFTER_RE.match(clean, m.end()) if first in _CALENDAR_WORDS or first in kept_words else None
         whole = m.group(0) + (barrel.group(0) if barrel else "")
-        runs.append((whole, whole))
+        runs.append((whole, whole, m.start()))
     for m in _SHORT_FIRST_RE.finditer(clean):
         # not a short word ("It", "No") other than an interjection ("Ok Quillfeather signed it."), a title ("Mr"), or a
         # determiner ("La Politique"), with a surname of 4 letters or more in no word list ("Okoh", "Rowan-Hale"), or
@@ -3251,11 +3308,12 @@ def residual_candidates(text, run, judged=None):
             )
             and last.lower() not in CITIES | _CALENDAR_WORDS
         ):
-            runs.append((m.group(0), m.group(0)))
+            runs.append((m.group(0), m.group(0), m.start()))
     # line edges found once, so a long text without line breaks isn't read again for each run
     breaks = [i for i, ch in enumerate(clean) if ch == "\n"]
     for m in _CAPS_RUN_RE.finditer(clean):
         words = m.group(0).split()
+        keep_here, inside = _kept_here(m.start(), m.group(0), spans, run.keep)
         if not any(re.fullmatch(rf"[{_UP}\-]+", w) for w in words):
             continue  # all in title case: TITLE_SEQ_RE's
         k = bisect.bisect_left(breaks, m.start())
@@ -3289,22 +3347,23 @@ def residual_candidates(text, run, judged=None):
 
         amount = bool(re.match(r"[ \t]*\d", clean[m.end() :]))
         if 2 <= len(words) <= 4 and re.search(r"[a-z]", line):
-            for a, b in _judge_run(words, line, run, amount):
+            for a, b in _judge_run(words, line, run, amount, keep_here, inside[cut:]):
                 span = " ".join(words[a:b])
                 found[span] += 1
                 if judged is not None:
                     judged.add(span)
-    runs += _caps_line_names(clean, run)
+    runs += [(w, v, None) for w, v in _caps_line_names(clean, run)]
     for m in _CAPS_BARREL_RE.finditer(clean):
         parts = m.group(0).split("-")
         # each part in no word list, one of 5 letters or more, so codes ("KYC-AML") stay
         if all(len(p) >= 3 and not known_word(p, run.vocabulary or None) for p in parts) and max(map(len, parts)) >= 5:
-            runs.append((m.group(0), title_case(m.group(0))))
-    for written, value in runs:
+            runs.append((m.group(0), title_case(m.group(0)), m.start()))
+    for written, value, at in runs:
         # a name the case gives or keeps, written whole, stays ("Tessaly Ravenhurst Group" of `providers=`)
         if " ".join(value.lower().split()) in run.keep:
             continue
-        start, end = _peel(value, run, written)
+        keep_here = _kept_here(at, written, spans, run.keep)[0] if at is not None else run.keep
+        start, end = _peel(value, run, written, keep_here)
         phrase = " ".join(value.split()[start:end])
         words = [w.lower() for w in phrase.split()]
         # one word after a kept lead is a surname ("Stripe Owusu", "Stripe OKAFOR") unless it's an ordinary word, a
@@ -3320,9 +3379,9 @@ def residual_candidates(text, run, judged=None):
         # a month with a name is part of it, first or middle ("April Rowan-Hale", "Zed April Quillfeather"), not a
         # common word
         common = [w for w in words if not (len(words) >= 2 and w in _CALENDAR_WORDS)]
-        if phrase.lower() in run.keep or any(w in COMMON_TITLE_WORDS or w in SUSPECT_IGNORE for w in common):
+        if phrase.lower() in keep_here or any(w in COMMON_TITLE_WORDS or w in SUSPECT_IGNORE for w in common):
             continue
-        if all(w in run.keep for w in words):
+        if all(w in keep_here for w in words):
             continue
         # counted by its words in the text: a run in capitals is written with any words before the part read
         written_words = written.split()

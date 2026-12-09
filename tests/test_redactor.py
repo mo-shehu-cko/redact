@@ -96,6 +96,19 @@ def test_with_the_model_and_a_vocabulary_it_finds_people_nobody_listed():
         assert original not in out
 
 
+def test_a_kept_phrase_the_model_marks_a_person_stays_whole(monkeypatch):
+    phrase = "Salesforce report: PO Cases with milestones missed"
+
+    class Sees:
+        def spans(self, text):
+            return [ner.Span(m.start(), m.end(), "person", 0.99) for m in re.finditer(re.escape(phrase), text)]
+
+    monkeypatch.setattr(ner.NameModel, "_loaded", None)
+    monkeypatch.setattr(ner.NameModel, "load", classmethod(lambda cls: Sees()))
+    text = f"Log it in {phrase} today."
+    assert str(Redactor(keep=phrase, vocabulary=common_words()).case(people="").redact(text)) == text
+
+
 @pytest.mark.parametrize(
     "text, word",
     [
@@ -2186,6 +2199,14 @@ def test_a_surname_in_capitals_after_a_kept_word_is_hidden_and_the_word_stays(te
         "Salesforce Service Console",
         "Visa Access",
         "Ops wiki",
+        # kept phrases with words in lower case or a slash, which no capitalised run shows whole
+        "IT service portal",
+        "HR system",
+        "OE Tracker",
+        "OE Template for SOP",
+        "Prism/Fraud Detection",
+        "Mastercard Send Enrollment Request for Transaction Initiators and Senders",
+        "Salesforce report: PO Cases with milestones missed",
     ],
 )
 def test_a_name_after_a_kept_system_is_hidden_and_the_system_stays(system):
