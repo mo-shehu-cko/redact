@@ -26,6 +26,7 @@ from redact import tracing
 from redact.engine import (
     _ACRONYM_BODIES,
     _ANY_DATE_RE,
+    _NAME_BEFORE_FORM_RE,
     CITIES,
     CITY_EXONYMS,
     COMPANY_ENDINGS,
@@ -502,7 +503,12 @@ class CaseRedactor:
                 barrelled = len(words) == 1 and re.fullmatch(
                     r"[A-Z]{3,}(?:-[A-Z]{3,})+|[A-Z][a-z]{2,}(?:-[A-Z][a-z]{2,})+", phrase
                 )
-                if (
+                # a first name before a legal ending was checked when found, and is hidden without the ending ("Zed
+                # Ltd")
+                form = _NAME_BEFORE_FORM_RE.fullmatch(phrase)
+                if form:
+                    run.person("name:" + form.group(1).lower(), [form.group(1)], strong=True)
+                elif (
                     len(words) >= 2 or barrelled or after_kept_lead(phrase, text, run.keep, self.vocabulary or None)
                 ) and not all(ok):
                     # a double-barrelled surname goes with the name ("Ifeoma Adeyemi-Clarke")

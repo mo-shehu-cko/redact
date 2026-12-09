@@ -2901,6 +2901,10 @@ def _caps_line_names(text, run):
     return out
 
 
+# one word in title case right before a legal ending
+_NAME_BEFORE_FORM_RE = re.compile(r"(?<![\w&'’-])([A-Z][a-z]+)[ \t]+(?:Ltd|LTD|LLC|Plc|PLC|GmbH|GMBH)(?![\w-])\.?")
+
+
 def residual_candidates(text, run):
     """Title-case phrases that no layer explained and the keep list does not cover."""
     found = Counter()
@@ -3050,6 +3054,24 @@ def residual_candidates(text, run):
         if all(w in run.keep for w in words):
             continue
         found[" ".join(written.split()[-len(words) :])] += 1
+    # one word before a legal ending is a first name with it, at a line's start too ("Signed: Kemi LTD", "Kofi PLC
+    # approved it."), when it's in no word list or of 3 letters ("Zed Ltd"); a kept word, a bank, a place, or a longer
+    # ordinary word stays ("Stripe Ltd", "Barclays PLC", "Acme Ltd"), and so does a document's name ("Akte GmbH")
+    for m in _NAME_BEFORE_FORM_RE.finditer(clean):
+        word = m.group(1)
+        low = word.lower()
+        # the last word of a longer company name stays ("Zorvane Quillo Ltd", "Wren & Quillo GmbH")
+        prev = re.search(r"([^\W\d_][\w'’-]*|&)[ \t]+$", clean[max(0, m.start() - 40) : m.start()])
+        before = prev.group(1) if prev else ""
+        if before == "&" or before[:1].isupper() and not known_word(before, run.vocabulary or None):
+            continue
+        if not (
+            (len(word) > 3 and known_word(word, run.vocabulary or None))
+            or low in _FINANCE_BRANDS | _DOCUMENT_WORDS | CITIES | COUNTRIES | COMMON_TITLE_WORDS | SUSPECT_IGNORE
+            or run.third_party(low)
+            or word in TITLES
+        ):
+            found[m.group(0)] += 1
     # a single capitalised word in the middle of a sentence may be a first name or a nickname
     kept_words = {w for phrase in run.keep for w in phrase.split()}
     # the words of a place written in more than one word ("Czech Republic", "Åland Islands") aren't names alone

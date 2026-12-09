@@ -2194,7 +2194,9 @@ def test_a_hyphenated_place_after_a_capitalised_word_stays():
         ("Northwind Pay Kemi Okafor sent it.", "Northwind Pay [PERSON-1] sent it."),
         ("Northwind Pay Okafor signed.", "Northwind Pay [PERSON-1] signed."),
         ("Kestrel Capital Tobias Lindqvist called.", "Kestrel Capital [PERSON-1] called."),
-        ("Zorvane Ltd Kemi Okafor signed.", "Zorvane Ltd [PERSON-1] signed."),
+        # a company of one word in no word list reads as a first name before its ending, and is hidden too
+        ("Zorvane Ltd Kemi Okafor signed.", "[PERSON-2] Ltd [PERSON-1] signed."),
+        ("Kestrel Capital Ltd Kemi Okafor signed.", "Kestrel Capital Ltd [PERSON-1] signed."),
         # a first name that is also a word ("Ama")
         ("Northwind Pay Ama Owusu signed.", "Northwind Pay [PERSON-1] signed."),
         # a product, a team, or a region after the company is part of it
@@ -2205,6 +2207,34 @@ def test_a_hyphenated_place_after_a_capitalised_word_stays():
 )
 def test_a_name_after_a_company_the_case_doesnt_give_is_hidden(text, out):
     assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == out
+
+
+@pytest.mark.parametrize(
+    "text, out",
+    [
+        ("Signed: Ama LTD", "Signed: [PERSON-1] LTD"),
+        ("Kofi PLC approved it.", "[PERSON-1] PLC approved it."),
+        ("Name: Ifeoma GMBH", "Name: [PERSON-1] GMBH"),
+        ("Zed LTD", "[PERSON-1] LTD"),
+        ("Signed by Zed GMBH today.", "Signed by [PERSON-1] GMBH today."),
+        ("Contact Zed Ltd on Monday.", "Contact [PERSON-1] Ltd on Monday."),
+        ("Ngozi LLC approved it. Ngozi called.", "[PERSON-1] LLC approved it. [PERSON-1] called."),
+        # a longer company name, an ordinary word, a bank, a document, or a kept word stays
+        ("Zorvane Quillo Ltd approved it.", "Zorvane Quillo Ltd approved it."),
+        ("Wren & Quillo GmbH approved it.", "Wren & Quillo GmbH approved it."),
+        ("Acme Ltd approved it.", "Acme Ltd approved it."),
+        ("Barclays PLC approved it.", "Barclays PLC approved it."),
+        ("Zorvbank PLC approved it.", "Zorvbank PLC approved it."),
+        ("Akte GmbH\nDie Akte gilt.", "Akte GmbH\nDie Akte gilt."),
+    ],
+)
+def test_a_first_name_before_a_legal_ending_is_hidden_and_the_ending_stays(text, out):
+    assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == out
+
+
+def test_a_given_provider_before_a_legal_ending_stays():
+    text = "Quillo Ltd approved it."
+    assert str(Redactor(name_model="off", vocabulary=common_words()).case(providers=["Quillo"]).redact(text)) == text
 
 
 @pytest.mark.parametrize(
