@@ -2107,6 +2107,13 @@ def test_a_long_name_with_a_short_surname_in_capitals_is_hidden(text):
         "KYC AML checks are done.",
         "PEP LIST attached.",
         "Voir la Politique KYC du groupe.",
+        "Per HMRC guidance, we act.",
+        "Per FCA rules, we act.",
+        "Revolut EU replied.",
+        "Barclays UK confirmed it.",
+        "New ATM opened.",
+        "The Lagos ATM failed.",
+        "Wise EUR account opened.",
     ],
 )
 def test_a_title_with_an_acronym_the_engine_knows_stays(text):
@@ -2241,3 +2248,10 @@ def test_a_platform_is_never_the_merchant_and_a_token_stops_at_a_sentence_end(si
 def test_a_shop_on_a_platform_is_the_merchant_without_its_name(site):
     got = str(Redactor(name_model="off", vocabulary=common_words()).case(sites=[site]).redact("Wrenly signed."))
     assert got == "[MERCHANT] signed."
+
+
+@pytest.mark.parametrize("kw", [{"keep": "Zorvane"}, {}])
+def test_a_kept_name_before_an_acronym_stays(kw):
+    redactor = Redactor(name_model="off", vocabulary=common_words(), **kw)
+    case = redactor.case(providers=["Zorvane"]) if not kw else redactor.case()
+    assert str(case.redact("Zorvane UK replied.")) == "Zorvane UK replied."

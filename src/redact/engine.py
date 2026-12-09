@@ -2270,6 +2270,16 @@ _DOCUMENT_WORDS = frozenset(
 )
 
 
+# short words before an acronym that are never a first name ("Per FCA rules", "New ATM opened", "Our KYC file")
+_BEFORE_ACRONYM = frozenset("per new via for from with under our top old all any each every non no".split())
+# banks and payment companies a region or currency code follows ("Barclays UK", "Revolut EU", "Wise EUR")
+_FINANCE_BRANDS = frozenset(
+    "barclays hsbc lloyds natwest santander halifax nationwide monzo starling revolut wise n26 bunq klarna payoneer "
+    "skrill neteller airwallex citi citibank jpmorgan chase ing abn rabobank bnp societe deutsche commerzbank "
+    "unicredit intesa bbva caixabank".split()
+)
+
+
 @functools.cache
 def _currency_codes():
     from redact.hide import _CODES, _CRYPTO_CODES  # hide reads this module, so not at the top
@@ -2965,11 +2975,14 @@ def residual_candidates(text, run):
             return any(len(p) >= 5 and not known_word(p, run.vocabulary or None) for p in w.split("-"))
 
         titled = [w for w in words if not re.fullmatch(rf"[{_UP}\-]+", w)]
-        # a title, or document nouns or ordinary words of 5 letters or more before the acronyms ("Politique KYC du
-        # groupe", "Rapport FCA annuel", "Policy AML applies"), never a name; a currency code before an amount
-        # ("Zahlung EUR 500")
+        # a title, or words before the acronyms that are never a name ("Politique KYC du groupe", "Rapport FCA
+        # annuel", "Per HMRC guidance", "Revolut EU replied", "The Lagos ATM"): document nouns, ordinary words of 5
+        # letters or more, short words said before an acronym, banks and payment companies, and places (a kept name
+        # in front is split off later); a currency code before an amount ("Zahlung EUR 500")
         title = _a_title(words, line, run.vocabulary or None) or all(
-            w.lower() in _DOCUMENT_WORDS or (len(w) >= 5 and known_word(w, run.vocabulary or None)) for w in titled
+            w.lower() in _DOCUMENT_WORDS | _BEFORE_ACRONYM | _FINANCE_BRANDS | CITIES | COUNTRIES
+            or (len(w) >= 5 and known_word(w, run.vocabulary or None))
+            for w in titled
         )
         amount = bool(re.match(r"[ \t]*\d", clean[m.end() :]))
         long_word = any(
