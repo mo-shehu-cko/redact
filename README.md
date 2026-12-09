@@ -16,7 +16,7 @@ out.report.suspected  # name-like phrases it left in and couldn't classify
 ```
 
 - Within one case, the same person gets the same token in every text. Tokens never carry from one case to the next. The map from tokens to originals stays in memory and isn't returned.
-- `redact()` raises `RedactionRefused` and returns nothing when its read-back finds something it should have replaced. With `strict=True` it also refuses when name-like phrases are left.
+- `redact()` raises `RedactionRefused` and returns nothing when its read-back finds something it should have replaced, or a placeholder inside another's brackets (`broken_placeholder`, such as "[[MERCHANT]-12]"). With `strict=True` it also refuses when name-like phrases are left.
 - `case.document(path)` reads a file (email, Word, Excel, PDF, text) and redacts it segment by segment.
 - Pass a vocabulary, such as `common_words()` or your app's own word set. Without one, the rule that redacts unexplained capitalised phrases is off, and the model alone can miss part of a name.
 

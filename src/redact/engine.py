@@ -1342,10 +1342,11 @@ class Run:
         if self.global_index is not None:
             spans += self.global_index.find(text)
         out = []
+        cuts = token_cuts(text)
         for a, b in sorted(spans, key=lambda x: (x[0], -(x[1] - x[0]))):
             if out and a < out[-1][1]:
                 continue
-            if text[a:b].lower() in self.keep:
+            if cuts(a, b) or text[a:b].lower() in self.keep:
                 continue
             out.append((a, b))
         return out
@@ -2423,8 +2424,30 @@ def redact_headers(text, run):
     return "\n".join(out)
 
 
+def token_cuts(text):
+    """A test of whether a span cuts into a placeholder already in `text` ("PERSON" in "[PERSON-1]"): a span that
+    starts or ends inside one. A span holding a whole placeholder doesn't."""
+    inner = [(m.start() + 1, m.end() - 1) for m in TOKEN_RE.finditer(text)]
+    if not inner:
+        return lambda a, b: False
+    starts = [x for x, _ in inner]
+
+    def cuts(a, b):
+        for p in (a, b):
+            i = bisect.bisect_right(starts, p) - 1
+            if i >= 0 and inner[i][0] <= p <= inner[i][1]:
+                return True
+        return False
+
+    return cuts
+
+
 def sub_count(pattern, repl, text, run, label, flags=0):
+    cuts = token_cuts(text)
+
     def fn(m):
+        if cuts(*m.span()):
+            return m.group(0)  # never inside a placeholder already made
         out = repl(m) if callable(repl) else repl
         if out != m.group(0):
             run.counts[label] += 1
@@ -3126,9 +3149,17 @@ def residual_candidates(text, run):
     return found
 
 
+# a placeholder a later pass cut into, so it's now inside another's brackets ("[[MERCHANT]-12]", "[ACT[PHONE]]");
+# one in the text's own brackets is fine ("[[MERCHANT]](https://…)")
+BROKEN_TOKEN_RE = re.compile(r"\[[A-Z_-]+\[[A-Z]+(?:-\d+)?\][A-Z\d_-]*\]|\[[A-Z_-]*\[[A-Z]+(?:-\d+)?\][A-Z\d_-]+\]")
+
+
 def read_back(text, run):
-    """Return the kinds of identifier still present (counts only)."""
+    """Return the kinds of identifier still present (counts only), and any placeholder broken by a later pass."""
     problems = Counter()
+    problems["broken_placeholder"] += len(BROKEN_TOKEN_RE.findall(text))
+    if not problems["broken_placeholder"]:
+        del problems["broken_placeholder"]
     for pat, label in (
         (EMAIL_RE, "email"),
         (URL_RE, "url"),
@@ -3173,17 +3204,23 @@ def read_back(text, run):
     problems["merchant_name"] += len(run.merchant_spans(text))
     if not problems["merchant_name"]:
         del problems["merchant_name"]
+    # a term inside a placeholder ("Person" in "[PERSON-1]") is no name left
+    cuts = token_cuts(text)
+
+    def left(rx):
+        return any(not cuts(*m.span()) for m in rx.finditer(text))
+
     for term in run.private_terms:
-        if len(term) >= 3 and not kept_word(term, run.keep) and name_regex(term).search(text):
+        if len(term) >= 3 and not kept_word(term, run.keep) and left(name_regex(term)):
             problems["known_name_or_address"] += 1
     for term in run.cased_terms:
-        if not kept_word(term, run.keep) and _cased_regex(term).search(text):
+        if not kept_word(term, run.keep) and left(_cased_regex(term)):
             problems["known_name_or_address"] += 1
     for term in run.part_terms:
-        if not kept_word(term, run.keep) and _cased_regex(term, mid_sentence=True).search(text):
+        if not kept_word(term, run.keep) and left(_cased_regex(term, mid_sentence=True)):
             problems["known_name_or_address"] += 1
     for term, tok in run.listed_part_terms:
-        if not kept_word(term, run.keep) and _cased_regex(term, verb_start=True, tok=tok).search(text):
+        if not kept_word(term, run.keep) and left(_cased_regex(term, verb_start=True, tok=tok)):
             problems["known_name_or_address"] += 1
     return problems
 

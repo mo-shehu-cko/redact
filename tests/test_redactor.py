@@ -2309,3 +2309,32 @@ def test_a_kept_name_before_an_acronym_stays(kw):
     redactor = Redactor(name_model="off", vocabulary=common_words(), **kw)
     case = redactor.case(providers=["Zorvane"]) if not kw else redactor.case()
     assert str(case.redact("Zorvane UK replied.")) == "Zorvane UK replied."
+
+
+@pytest.mark.parametrize(
+    "word, text, out",
+    [
+        # a merchant word that is also a placeholder's label never cuts into one already made
+        ("Person", "Kemi Okafor signed. The Person in charge.", "[PERSON-1] signed. The [MERCHANT] in charge."),
+        ("Phone Act", "Call 020 7946 0123 under the Phone Act.", "Call [PHONE] under the [MERCHANT]."),
+        ("Number", "Account 12345678 here. Number one.", "Account [NUMBER] here. [MERCHANT] one."),
+    ],
+)
+def test_a_merchant_word_never_cuts_into_a_placeholder(word, text, out):
+    case = Redactor(name_model="off", vocabulary=common_words()).case(
+        merchant="Zorvane Ltd", people="merchant: " + word
+    )
+    assert str(case.redact(text)) == out
+
+
+@pytest.mark.parametrize("text", ["[[MERCHANT]-12] paid.", "Call [ACT[PHONE]].", "[[PERSON-1]-3] signed."])
+def test_the_read_back_refuses_a_broken_placeholder(text):
+    from redact.engine import read_back
+
+    run = Redactor(name_model="off", vocabulary=common_words()).case()._run
+    assert read_back(text, run)["broken_placeholder"] == 1
+
+
+def test_a_placeholder_in_the_texts_own_brackets_is_fine():
+    case = Redactor(name_model="off", vocabulary=common_words()).case(merchant="Zorvane Ltd")
+    assert str(case.redact("See [Zorvane Ltd](https://example.org).")).startswith("See [[MERCHANT]]")
