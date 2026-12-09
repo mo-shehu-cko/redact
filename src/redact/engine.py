@@ -1955,6 +1955,13 @@ _ROLE_WORDS = {
 }
 
 
+# articles and determiners of other languages that start a sentence; never a name particle ("de", "la", "van", "das")
+_ARTICLES = frozenset(
+    "der die den dem des ein eine einer eines einen diese dieser dieses diesem diesen unser unsere ihre jede jeder "
+    "les une ce cet cette ces notre nos votre chaque los las este esta estos estas nuestro nuestra cada il lo gli "
+    "questo questa ogni het een dit deze onze elke os um uma".split()
+)
+
 # the days and months the date reader knows, written out; a day is never a first name, a month can be ("April")
 _DAY_WORDS = frozenset("monday tuesday wednesday thursday friday saturday sunday".split())
 _CALENDAR_WORDS = frozenset(
@@ -2007,8 +2014,10 @@ def role_line_names(line):
         return [label, rest]
     if any(w.lower().strip(".,") in _LABEL_WORDS for w in label.split()):
         return [rest]
-    if not re.search(r"[A-Z]", right):
+    if not re.search(r"[A-Z]", right) and len(right.split()) <= 1:
         return [label]  # a note: "Okafor: approved", "Kemi: 30%"
+    if not re.search(r"[A-Z]", right):
+        return [label, rest]  # a name in lower case, or a note: "Introducer: rowan summers"
     if len(label.split()) == 1 and len(right.split()) >= 2:
         return [rest]  # "Introducer: Rowan Summers"
     if len(right.split()) == 1 and len(label.split()) >= 2:
@@ -2814,6 +2823,10 @@ def residual_candidates(text, run):
             and known_word(run_words[0], run.vocabulary or None)
         ):
             run_words = run_words[1:]
+        # an article or determiner of another language in front isn't part of a name ("Diese Richtlinie", "Cette
+        # Politique"): the rest is checked alone
+        if run_words[0].lower() in _ARTICLES:
+            run_words = run_words[1:]
         phrase = kept_lead(" ".join(run_words), run.keep)[1]
         phrase = _after_company(phrase, run.vocabulary or None)
         words = [w.lower() for w in phrase.split()]
@@ -2846,12 +2859,14 @@ def residual_candidates(text, run):
         for w in place.split()
     }
     for m in SINGLE_CAP_RE.finditer(clean):
-        # the text just before it, not all of it, so a long text isn't copied for each word
-        before = clean[max(0, m.start() - 200) : m.start()].rstrip(" \t")
+        # the character before it past spaces and tabs, found without copying the text before it
+        j = m.start()
+        while j and clean[j - 1] in " \t":
+            j -= 1
         word = m.group(0)
         if (
-            not before
-            or before[-1] in ".!?:\n\"'("
+            not j
+            or clean[j - 1] in ".!?:\n\"'("
             or word.lower() in CITIES
             or word.lower() in COUNTRIES
             or word.lower() in COMMON_TITLE_WORDS

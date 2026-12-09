@@ -11,7 +11,7 @@ import sys
 import pytest
 
 from redact import CaseRedactor, Redacted, Redactor, ner
-from redact.engine import common_words, name_words
+from redact.engine import common_words, name_words, residual_candidates
 
 needs_model = pytest.mark.skipif(not ner.ready(), reason="the name model isn't on this machine")
 
@@ -1575,7 +1575,8 @@ def test_a_line_with_a_name_on_either_side_of_a_colon_lists_both():
     assert role_line_names("Rowan Summers: UK resident") == ["Rowan Summers", "UK resident"]
     assert role_line_names("Zed Quillfeather: Ama Owusu") == ["Zed Quillfeather", "Ama Owusu"]
     assert role_line_names("Rowan Summers: Lagos") == ["Rowan Summers"]
-    assert role_line_names("Rowan Summers: final approval") == ["Rowan Summers"]
+    assert role_line_names("Rowan Summers: final approval") == ["Rowan Summers", "final approval"]
+    assert role_line_names("Introducer: rowan summers") == ["Introducer", "rowan summers"]
     assert role_line_names("Ama Owusu - Mensah") == ["Ama Owusu", "Mensah"]
     assert role_line_names("Rowan Summers - Lagos") == ["Rowan Summers", "Lagos"]
     assert role_line_names("Okafor: Lagos") == ["Okafor", "Lagos"]
@@ -1590,6 +1591,8 @@ def test_a_line_with_a_name_on_either_side_of_a_colon_lists_both():
         ("Okafor: approved", "Okafor signed. okafor agreed."),
         ("Ama Owusu - Mensah", "Ama Mensah signed. Ama Owusu agreed."),
         ("Zed Quillfeather: Ama Owusu", "ama owusu signed. Zed Quillfeather agreed."),
+        ("Introducer: rowan summers", "rowan summers signed."),
+        ("Guarantor: kemi okafor", "kemi okafor signed. Kemi Okafor agreed."),
     ],
 )
 def test_every_name_in_a_people_line_is_hidden(people, text):
@@ -1856,10 +1859,35 @@ def test_a_bodys_acronym_before_a_name_stays_out_of_it(text, out):
         "Manuale AML\nIl manuale descrive.",
         "Politique KYC\nLa politique KYC décrit.",
         "Rapport LCB-FT annuel\nLe rapport décrit.",
+        "Richtlinie GwG\nDiese Richtlinie gilt.",
+        "Richtlinie GwG-KYC\nDiese Richtlinie beschreibt das Verfahren.",
+        "Cette Politique s'applique. Questo Manuale descrive.",
     ],
 )
 def test_a_title_and_its_acronym_stay(text):
     assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == text
+
+
+def test_an_article_of_another_language_before_a_name_stays_out_of_it():
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact("Diese Kemi Okafor kam."))
+    assert out == "Diese [PERSON-1] kam.", out
+
+
+def test_a_heading_in_capitals_after_a_line_in_lower_case_is_read_alone():
+    run = Redactor(name_model="off", vocabulary=common_words()).case()._run
+    assert not residual_candidates("Paid today.\nMONDAY QUILLCODE", run)
+
+
+def test_a_word_after_a_full_stop_and_many_spaces_still_starts_a_sentence():
+    run = Redactor(name_model="off", vocabulary=common_words()).case()._run
+    gap = " " * 300
+    assert not residual_candidates(f"We paid.{gap}Kemi signed.", run)
+
+
+def test_an_article_of_another_language_and_one_word_is_no_name():
+    run = Redactor(name_model="off", vocabulary=common_words()).case()._run
+    # only the lone capitalised word, as for any word mid-sentence, never a two-word name or a second count
+    assert dict(residual_candidates("Diese Richtlinie gilt.", run)) == {"Richtlinie": 1}
 
 
 def test_a_first_name_that_is_a_word_before_a_surname_in_capitals_is_hidden_with_it():
