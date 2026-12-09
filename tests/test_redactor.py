@@ -96,6 +96,27 @@ def test_with_the_model_and_a_vocabulary_it_finds_people_nobody_listed():
         assert original not in out
 
 
+@pytest.mark.parametrize(
+    "text, word",
+    [
+        ("Okafor confirmed it.", "Okafor"),
+        ("We spoke to Quillfeather today.", "Quillfeather"),
+        ("Kenya KEN High\nOkafor confirmed it.", "Okafor"),
+    ],
+)
+def test_a_lone_word_the_model_marks_a_person_is_hidden_with_no_neighbour(monkeypatch, text, word):
+    # the model's person spans stay an input: the rules settle a name's edges, never whether the model saw one
+    class Sees:
+        def spans(self, text):
+            return [ner.Span(m.start(), m.end(), "person", 0.98) for m in re.finditer(word, text)]
+
+    monkeypatch.setattr(ner.NameModel, "_loaded", None)
+    monkeypatch.setattr(ner.NameModel, "load", classmethod(lambda cls: Sees()))
+    out = str(Redactor(vocabulary=common_words()).case().redact(text))
+    assert word not in out
+    assert "[PERSON-1]" in out
+
+
 def test_a_merchant_list_inside_a_src_folder_is_refused(tmp_path):
     from pathlib import Path
 
