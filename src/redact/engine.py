@@ -6,6 +6,7 @@ replaced so the page can show it, which makes the result as sensitive as the pas
 
 from __future__ import annotations
 
+import bisect
 import functools
 import re
 import unicodedata
@@ -1986,8 +1987,8 @@ def role_line_name(line):
 
 def role_line_names(line):
     """The people in a role line (`role_line_name`). With no role on either side of a colon, a label leads the name
-    ("Name:", "Introducer:", "Account holder:"), a note follows it ("Ifeoma Okafor: approved", "Rowan Summers: 30%"),
-    and both sides are listed when neither reads as one."""
+    ("Name:", "Introducer:", "Account holder:"), a note follows it ("Okafor: approved", "Rowan Summers: 30%"), and
+    both sides are listed when neither reads as one; both sides of a dash are listed."""
     parts = _ROLE_SPLIT_RE.split(line.strip(), maxsplit=1)
     if len(parts) != 2:
         # a role in brackets after the name ("Ama Owusu (UBO, 30%)")
@@ -1998,13 +1999,20 @@ def role_line_names(line):
         return [" ".join(right.split())]
     if left and right and _is_role(right) and not _is_role(left):
         return [" ".join(left.split())]
-    label, colon, rest = (" ".join(p.split()) for p in line.partition(":"))
-    if not (colon and label and rest) or (_is_role(left) and _is_role(right)):
+    label, rest = (" ".join(p.split()) for p in parts)
+    if not (label and rest) or (_is_role(left) and _is_role(right)):
         return [line]
-    if len(label.split()) == 1 or any(w.lower().strip(".,") in _LABEL_WORDS for w in label.split()):
+    # with a dash, both sides ("Ama Owusu - Mensah", "Rowan Summers - Lagos")
+    if ":" not in _ROLE_SPLIT_RE.search(line.strip()).group(0):
+        return [label, rest]
+    if any(w.lower().strip(".,") in _LABEL_WORDS for w in label.split()):
         return [rest]
-    if len(right.split()) <= 1 or not re.search(r"[A-Z]", right):
-        return [label]
+    if not re.search(r"[A-Z]", right):
+        return [label]  # a note: "Okafor: approved", "Kemi: 30%"
+    if len(label.split()) == 1 and len(right.split()) >= 2:
+        return [rest]  # "Introducer: Rowan Summers"
+    if len(right.split()) == 1 and len(label.split()) >= 2:
+        return [label]  # "Rowan Summers: Lagos"
     return [label, rest]
 
 
@@ -2743,12 +2751,18 @@ def residual_candidates(text, run):
         barrel = _BARREL_AFTER_RE.match(clean, m.end()) if first in _CALENDAR_WORDS or first in kept_words else None
         whole = m.group(0) + (barrel.group(0) if barrel else "")
         runs.append((whole, whole))
+    # line edges found once, so a long text without line breaks isn't read again for each run
+    breaks = [i for i, ch in enumerate(clean) if ch == "\n"]
     for m in _CAPS_RUN_RE.finditer(clean):
-        line = clean[clean.rfind("\n", 0, m.start()) + 1 : (clean.find("\n", m.end()) + 1 or len(clean) + 1) - 1]
         words = m.group(0).split()
+        if not any(re.fullmatch(r"[A-Z\-]+", w) for w in words):
+            continue  # all in title case: TITLE_SEQ_RE's
+        k = bisect.bisect_left(breaks, m.start())
+        line = clean[breaks[k - 1] + 1 if k else 0 : breaks[k] if k < len(breaks) else len(clean)]
         # an ordinary word in title case in front isn't part of a name ("The PRA OKAFOR file"), and neither is a
-        # body's acronym before a name in title case ("the FCA Zed Quillfeather", "Per HMRC Ama Owusu"); a name in
-        # capitals after it is ("PRA OKAFOR"), and a kept word in front is split off later (`kept_lead`)
+        # body's acronym before a name in title case or of two words ("the FCA Zed Quillfeather", "Per HMRC KEMI
+        # OKAFOR"); one word in capitals after it is a name with it ("PRA OKAFOR"), and a kept word in front is split
+        # off later (`kept_lead`)
         lead = 0
         while (
             lead < len(words) - 1
@@ -2768,20 +2782,17 @@ def residual_candidates(text, run):
                     for i in range(len(words) - 1)
                     if re.fullmatch(r"[A-Z]{2,}", words[i])
                     and words[i].lower() in _ACRONYM_BODIES
-                    and not re.fullmatch(r"[A-Z\-]+", words[i + 1])
+                    and (not re.fullmatch(r"[A-Z\-]+", words[i + 1]) or len(words) - i > 2)
                 ),
             ]
         )
-        written = m.group(0)[[w.start() for w in re.finditer(r"\S+", m.group(0))][cut] :] if cut else m.group(0)
         words = words[cut:]
-        if len(words) < 2:
-            continue
-        if not any(re.fullmatch(r"[A-Z\-]+", w) for w in words):
-            continue  # all in title case: TITLE_SEQ_RE's
+        if len(words) < 2 or not any(re.fullmatch(r"[A-Z\-]+", w) for w in words):
+            continue  # what's left is all in title case: TITLE_SEQ_RE's
         # with a word of 5 letters or more in no word list, so codes and acronyms ("AWS EKS", "GBP EUR") stay
         long_word = any(len(w) >= 5 and not known_word(w, run.vocabulary or None) for w in words)
         if 2 <= len(words) <= 4 and long_word and re.search(r"[a-z]", line):
-            runs.append((written, " ".join(title_case(w) for w in words)))
+            runs.append((m.group(0), " ".join(title_case(w) for w in words)))  # counted by its last words
     runs += _caps_line_names(clean, run)
     for m in _CAPS_BARREL_RE.finditer(clean):
         parts = m.group(0).split("-")
@@ -2830,7 +2841,8 @@ def residual_candidates(text, run):
         for w in place.split()
     }
     for m in SINGLE_CAP_RE.finditer(clean):
-        before = clean[: m.start()].rstrip(" \t")
+        # the text just before it, not all of it, so a long text isn't copied for each word
+        before = clean[max(0, m.start() - 200) : m.start()].rstrip(" \t")
         word = m.group(0)
         if (
             not before

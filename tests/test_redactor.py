@@ -1550,7 +1550,9 @@ def test_a_name_in_capitals_is_suspected_as_written_and_ordinary_words_in_capita
         ("Name: Rowan Summers", "Rowan Summers"),
         ("Account holder: Rowan Summers", "Rowan Summers"),
         ("Main contact: Ama Owusu", "Ama Owusu"),
-        ("Ama Owusu - Mensah", "Ama Owusu - Mensah"),
+        ("Ama Owusu - Mensah", "Ama Owusu"),
+        ("Okafor: approved", "Okafor"),
+        ("Kemi: 30%", "Kemi"),
         ("Ifeoma Okafor: approved", "Ifeoma Okafor"),
         ("Rowan Summers: uk resident", "Rowan Summers"),
         ("Introducer: Rowan Summers", "Rowan Summers"),
@@ -1574,6 +1576,26 @@ def test_a_line_with_a_name_on_either_side_of_a_colon_lists_both():
     assert role_line_names("Zed Quillfeather: Ama Owusu") == ["Zed Quillfeather", "Ama Owusu"]
     assert role_line_names("Rowan Summers: Lagos") == ["Rowan Summers"]
     assert role_line_names("Rowan Summers: final approval") == ["Rowan Summers"]
+    assert role_line_names("Ama Owusu - Mensah") == ["Ama Owusu", "Mensah"]
+    assert role_line_names("Rowan Summers - Lagos") == ["Rowan Summers", "Lagos"]
+    assert role_line_names("Okafor: Lagos") == ["Okafor", "Lagos"]
+    assert role_line_names("Okafor: approved") == ["Okafor"]
+
+
+@pytest.mark.parametrize(
+    "people, text",
+    [
+        ("Rowan Summers: UK resident", "rowan summers lives in the UK. Rowan Summers signed."),
+        ("Rowan Summers - Lagos", "Rowan Summers moved. rowan summers signed."),
+        ("Okafor: approved", "Okafor signed. okafor agreed."),
+        ("Ama Owusu - Mensah", "Ama Mensah signed. Ama Owusu agreed."),
+        ("Zed Quillfeather: Ama Owusu", "ama owusu signed. Zed Quillfeather agreed."),
+    ],
+)
+def test_every_name_in_a_people_line_is_hidden(people, text):
+    case = Redactor(name_model="off", vocabulary=common_words()).case(people=people)
+    out = str(case.redact(text))
+    assert not any(w in out.lower() for w in ("rowan", "summers", "okafor", "owusu", "mensah")), out
 
 
 @pytest.mark.parametrize("people", ["Rowan Summers: director", "UBO (25%): Rowan Summers", "Rowan Summers (UBO, 30%)"])
@@ -1816,6 +1838,8 @@ def test_a_listed_word_after_a_hyphen_takes_the_part_before_it_too():
         ("We wrote to the FCA Zed Quillfeather about it.", "We wrote to the FCA [PERSON-1] about it."),
         ("Per HMRC Ama Owusu signed.", "Per HMRC [PERSON-1] signed."),
         ("The PRA OKAFOR file.", "The [PERSON-1] file."),
+        ("Per HMRC KEMI OKAFOR signed.", "Per HMRC [PERSON-1] signed."),
+        ("We wrote to the FCA Zed QUILLFEATHER today.", "We wrote to the FCA [PERSON-1] today."),
     ],
 )
 def test_a_bodys_acronym_before_a_name_stays_out_of_it(text, out):
