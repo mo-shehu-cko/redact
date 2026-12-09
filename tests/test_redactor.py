@@ -1996,12 +1996,34 @@ def test_a_title_stays_out_of_a_name_after_it():
 
 
 @pytest.mark.parametrize(
+    "text, out",
+    [
+        ("Ms OBI signed.", "Ms [PERSON-1] signed."),
+        ("Mr OKOH signed.", "Mr [PERSON-1] signed."),
+        ("Dear Ms OBI, thanks.", "Dear Ms [PERSON-1], thanks."),
+        ("Dear Ms QUILLFEATHER, thanks.", "Dear Ms [PERSON-1], thanks."),
+        ("Dr ADEYEMI-CLARKE signed.", "Dr [PERSON-1] signed."),
+        ("Ms MAS wrote. MAS regulates.", "[PERSON-1] wrote. MAS regulates."),
+    ],
+)
+def test_a_surname_in_capitals_after_a_title_is_hidden(text, out):
+    assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == out
+
+
+@pytest.mark.parametrize("text", ["Ok Zorvane confirmed.", "Ok Lagos it is.", "Oh Monday then."])
+def test_an_interjection_before_a_word_without_a_comma_stays(text):
+    assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == text
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "Chukwuemeka OBI approved it.",
         "We met Chukwuemeka OBI today.",
         "Signed by Adaeze NG and Kemi Okafor.",
         "Chukwuemeka OBI KYC approved it.",
+        "Zed OBI approved it.",
+        "Signed by Ama EZE today.",
     ],
 )
 def test_a_long_name_with_a_short_surname_in_capitals_is_hidden(text):
@@ -2022,6 +2044,10 @@ def test_a_long_name_with_a_short_surname_in_capitals_is_hidden(text):
         "Procedura PLD\nLa procedura vale.",
         "Politique CNIL\nLa politique décrit.",
         "Richtlinie DSGVO\nDiese Richtlinie gilt.",
+        "Anlage IBAN\nDie Anlage gilt.",
+        "Bericht BIC\nDer Bericht gilt.",
+        "Annexe UBO\nL'annexe décrit.",
+        "Kbis SARL\nLe Kbis décrit.",
     ],
 )
 def test_a_title_with_an_acronym_the_engine_knows_stays(text):
@@ -2033,7 +2059,9 @@ def test_a_short_name_in_no_word_list_with_a_short_surname_in_capitals_is_hidden
     assert out == "[PERSON-1] approved it.", out
 
 
-@pytest.mark.parametrize("text", ["New ATM opened.", "Top UK banks.", "Den Haag office opened."])
+@pytest.mark.parametrize(
+    "text", ["New ATM opened.", "Top UK banks.", "Den Haag office opened.", "Our XQZ team met.", "The XQZ file."]
+)
 def test_an_ordinary_word_or_a_city_before_capitals_stays(text):
     assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == text
 

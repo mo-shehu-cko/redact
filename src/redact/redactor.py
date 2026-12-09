@@ -43,6 +43,7 @@ from redact.engine import (
     TOKEN_RE,
     Result,
     Run,
+    _known_acronym,
     after_kept_lead,
     ascii_fold,
     common_words,
@@ -481,8 +482,17 @@ class CaseRedactor:
                 words = phrase.split()
                 # a first name that is also a word ("Win", "Rose") counts as a word after the first position, so
                 # "Lucky Reel Bingo" is a brand while "Will Smith" is still checked
+                # a short word in capitals after one in title case counts as a word only if it's an acronym the
+                # engine knows, so "Zed OBI" is checked while "New ATM" isn't
+                mixed = any(not w.isupper() for w in words)
                 ok = [
-                    w.lower() in kept or known_word(w, self.vocabulary) or (i > 0 and w.lower() in name_words())
+                    (
+                        _known_acronym(w, run.keep)
+                        if mixed and re.fullmatch(r"[A-Z]{2,4}", w)
+                        else w.lower() in kept
+                        or known_word(w, self.vocabulary)
+                        or (i > 0 and w.lower() in name_words())
+                    )
                     for i, w in enumerate(words)
                 ]
                 # one word counts after a kept lead ("Northwind Pay Owusu"), never alone

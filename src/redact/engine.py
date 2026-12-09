@@ -651,6 +651,8 @@ PATH_URL_RE = re.compile(
 )
 TITLE_NAME_RE = re.compile(r"\b(?:Mr|Mrs|Ms|Miss|Dr)\.?\s+([A-Z][a-z'’\-]+)")
 TITLE_ACRONYM_RE = re.compile(r"\b(?:Mr|Mrs|Ms|Miss|Dr|MR|MRS|MS|MISS|DR)\.?[ \t]+([A-Z]{2,5})\b")
+# a surname in capitals after a title in title case ("Ms OBI", "Mr QUILLFEATHER", "Dr ADEYEMI-CLARKE")
+TITLE_CAPS_RE = re.compile(r"\b(?:Mr|Mrs|Ms|Miss|Dr)\.?[ \t]+([A-Z]{2,}(?:-[A-Z]{2,})*)(?![\w-])")
 CASEREF_RE = re.compile(r"\b0\d{7}\b")
 LONGNUM_RE = re.compile(r"(?<!\d\.)\b\d{7,}\b")  # not the fraction of a decimal
 AMOUNT_CUE_RE = re.compile(r"(?:[$€£¥]|\b(?:USD|EUR|GBP|AED|SGD|HKD|AUD|CAD|CHF|JPY|ILS)\b)\s*$", re.I)
@@ -718,7 +720,9 @@ CITY_EXONYMS = {
 SENDER_LINE_RE = re.compile(r"(?im)^[ \t>*]*(?:from|sender|reply-to)[ \t]*:[^\n]*")
 DISPLAY_NAME_RE = re.compile(r"([A-Z][\w'’\-]+(?:\s+[A-Z][\w'’\-]+){0,3})\s*<[^<>@\s]+@[^<>\s]+>")
 GREETING_RE = re.compile(
-    r"^\s*(?i:hi|hello|dear|hey)\s+(?:(?i:mr|mrs|ms|dr|miss)\.?\s+)?([A-Z][a-z'’\-]+(?:\s[A-Z][a-z'’\-]+)?)", re.M
+    r"^\s*(?i:hi|hello|dear|hey)\s+(?:(?i:mr|mrs|ms|dr|miss)\.?\s+)?(?!(?:Mr|Mrs|Ms|Dr|Miss)\b)"
+    r"([A-Z][a-z'’\-]+(?:\s[A-Z][a-z'’\-]+)?)",
+    re.M,
 )
 TITLE_SEQ_RE = re.compile(r"\b[A-Z][a-z]{2,}(?:[ \t]+[A-Z][a-z]{2,})+\b")
 # a run of two words or more in capitals, a word in title case among them, with any part after a hyphen
@@ -1531,6 +1535,9 @@ class Run:
         for m in TITLE_ACRONYM_RE.finditer(text):
             if m.group(1).lower() in _ACRONYM_BODIES:
                 self.person("name:" + m.group(0).lower(), [m.group(0)], strong=True)
+        # any other word in capitals after a title in title case is a surname ("Ms OBI", "Mr QUILLFEATHER")
+        for m in TITLE_CAPS_RE.finditer(text):
+            self.person("name:" + m.group(1).lower(), [m.group(1)], strong=True)
         for m in LABEL_PERSON_RE.finditer(text):
             value = m.group(1).strip()
             if 1 <= len(value.split()) <= 4 and all(w[:1].isupper() for w in value.split()):
@@ -2180,14 +2187,20 @@ _LAW_ACRONYMS = frozenset(
     "lcb lbc ft lcft lbcft wwft pld pbc pbcft cnil rgpd gdpr dsgvo gwg bafin cft ctf cdd edd pep peps sar str mlr "
     "amld".split()
 )
+# acronyms of banking, company forms, and everyday business a title or a sentence names ("Anlage IBAN", "Kbis SARL",
+# "New ATM rollout")
+_BUSINESS_ACRONYMS = frozenset(
+    "iban bic swift ubo sepa bacs chaps sarl sas srl spa gmbh ag bv nv llc ltd plc atm uk us usa eu uae un pdf faq ceo "
+    "cfo coo cto cco mlro api url sms otp crm erp pos vat hr it id qr pin cvv sme ipo kpi sla".split()
+)
 
 
 @functools.cache
 def _acronyms():
-    """Currency codes and the law acronyms, lower-cased; public bodies are in the keep list already."""
+    """Currency codes and the law and business acronyms, lower-cased; public bodies are in the keep list already."""
     from redact.hide import _CODES, _CRYPTO_CODES  # hide reads this module, so not at the top
 
-    return frozenset(c.lower() for c in _CODES + _CRYPTO_CODES) | _LAW_ACRONYMS
+    return frozenset(c.lower() for c in _CODES + _CRYPTO_CODES) | _LAW_ACRONYMS | _BUSINESS_ACRONYMS
 
 
 def _known_acronym(word, keep):
@@ -2795,11 +2808,13 @@ def residual_candidates(text, run):
         whole = m.group(0) + (barrel.group(0) if barrel else "")
         runs.append((whole, whole))
     for m in _SHORT_FIRST_RE.finditer(clean):
-        # not a short word ("It", "No") other than an interjection ("Ok Quillfeather, thanks"), a title ("Mr"), or a
-        # determiner ("La Politique"), with a surname of 4 letters or more in no word list ("Okoh", "Rowan-Hale")
+        # not a short word ("It", "No"), a title ("Mr"), or a determiner ("La Politique"), with a surname of 4 letters
+        # or more in no word list ("Okoh", "Rowan-Hale"); an interjection only before a name and a comma ("Ok
+        # Quillfeather, thanks"), so "Ok Zorvane confirmed." stays
         first, last = m.group(1), m.group(2)
         if (
             first.lower() not in (SHORT_WORDS - _INTERJECTIONS) | (_DETERMINERS - _NAME_ARTICLES)
+            and (first.lower() not in _INTERJECTIONS or clean[m.end() : m.end() + 1] == ",")
             and first not in TITLES
             and len(last) >= 4
             and not known_word(last, run.vocabulary or None)
@@ -2852,12 +2867,12 @@ def residual_candidates(text, run):
             for w in words
             if not titled or re.fullmatch(r"[A-Z\-]+", w)
         )
-        # or a word in title case in no word list with a short surname in capitals ("Chukwuemeka OBI", "Kemi OBI"),
-        # unless each word in capitals is an acronym the engine knows ("Politique AML", "Zahlung EUR"); an ordinary
-        # word before one stays ("New ATM", "Top UK")
+        # or a word in title case in no word list, or one of 3 or 4 letters, with a short surname in capitals
+        # ("Chukwuemeka OBI", "Kemi OBI", "Zed OBI", "Ama EZE"), unless each word in capitals is an acronym the engine
+        # knows ("Politique AML", "Zahlung EUR", "New ATM"); a longer ordinary word before one stays ("Policy XQZ")
         caps = [w for w in words if re.fullmatch(r"[A-Z\-]+", w)]
         long_word = long_word or (
-            any(not known_word(w, run.vocabulary or None) for w in titled)
+            any(not known_word(w, run.vocabulary or None) or len(w) in (3, 4) for w in titled)
             and all(re.fullmatch(r"[A-Z]{2,4}", w) for w in caps)
             and not all(_known_acronym(w, run.keep) for w in caps)
         )
