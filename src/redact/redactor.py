@@ -722,6 +722,11 @@ class CaseRedactor:
                 }
                 self._run.first_words |= first - self._run.keep
                 self._run.keep |= first
+                # and hidden as that name where the level hides its type ("Barclays" as [INSTITUTION-1])
+                for n in given:
+                    word = n.split()[0].lower().strip(".,")
+                    if word in self._run.first_words:
+                        self._hider.aliases.setdefault(word, (kind, n))
 
     def _known_name(self, phrase: str) -> bool:
         """A phrase the case has already placed: its merchant, a kept or given name, or a person."""

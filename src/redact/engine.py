@@ -1210,7 +1210,7 @@ class Run:
             if n.lower().startswith("merchant:"):
                 self.add_merchant(n.split(":", 1)[1].strip(), explicit=True)
             else:
-                self.pending_people.append(role_line_name(n))
+                self.pending_people.extend(role_line_names(n))
 
     def add_merchant(self, name, explicit=False):
         """A company name, without its legal ending, and its first word when that word is distinctive."""
@@ -1966,6 +1966,13 @@ _ROLE_SPLIT_RE = re.compile(r"\s*(?::|\s[-–—]\s)\s*")
 _ROLES_RE = re.compile(rf"(?i)\b(?:{_ROLES})\b")
 
 
+# a word that makes the side before a colon a label, so the name is after it
+_LABEL_WORDS = frozenset(
+    "name names contact contacts holder person persons signatory signatories representative attention attn customer "
+    "client applicant member by from to cc for".split()
+)
+
+
 def _is_role(side):
     return bool(_ROLES_RE.search(side)) or any(w.lower().strip(".,") in _ROLE_WORDS for w in side.split())
 
@@ -1973,22 +1980,32 @@ def _is_role(side):
 def role_line_name(line):
     """The person in a role line: "director: Rowan Summers", "Rowan Summers: director", "UBO (25%): Rowan Summers",
     "Owner - Rowan Summers", "Rowan Summers (UBO, 30%)". A line without a role on one side is the name as written
-    ("Rowan Summers")."""
+    ("Rowan Summers"). The first of `role_line_names`."""
+    return role_line_names(line)[0]
+
+
+def role_line_names(line):
+    """The people in a role line (`role_line_name`). With no role on either side of a colon, a label leads the name
+    ("Name:", "Introducer:", "Account holder:"), a note follows it ("Ifeoma Okafor: approved", "Rowan Summers: 30%"),
+    and both sides are listed when neither reads as one."""
     parts = _ROLE_SPLIT_RE.split(line.strip(), maxsplit=1)
     if len(parts) != 2:
         # a role in brackets after the name ("Ama Owusu (UBO, 30%)")
         m = re.fullmatch(r"\s*([^()]+?)\s*\(([^)]*)\)\s*", line)
-        return " ".join(m.group(1).split()) if m and _is_role(m.group(2)) and not _is_role(m.group(1)) else line
+        return [" ".join(m.group(1).split()) if m and _is_role(m.group(2)) and not _is_role(m.group(1)) else line]
     left, right = (re.sub(r"\([^)]*\)|[\d%]+", " ", p).strip(" ,.") for p in parts)
     if left and right and _is_role(left) and not _is_role(right):
-        return " ".join(right.split())
+        return [" ".join(right.split())]
     if left and right and _is_role(right) and not _is_role(left):
-        return " ".join(left.split())
-    # neither side a role: a short label before a colon ("Name:", "Contact:", "Account holder:") leads the name
-    label, colon, rest = line.partition(":")
-    if colon and rest.strip() and re.fullmatch(r"[^\W\d_][\w .'’&/()%-]{0,40}", label.strip()) and not _is_role(right):
-        return " ".join(rest.split())
-    return line
+        return [" ".join(left.split())]
+    label, colon, rest = (" ".join(p.split()) for p in line.partition(":"))
+    if not (colon and label and rest) or (_is_role(left) and _is_role(right)):
+        return [line]
+    if len(label.split()) == 1 or any(w.lower().strip(".,") in _LABEL_WORDS for w in label.split()):
+        return [rest]
+    if len(right.split()) <= 1 or not re.search(r"[A-Z]", right):
+        return [label]
+    return [label, rest]
 
 
 def kept_lead(value, keep=()):
@@ -2670,7 +2687,8 @@ def _after_company(phrase, vocabulary=None):
     the phrase otherwise ("Northwind Pay Checkout")."""
     words = phrase.split()
     for j in range(len(words) - 2, 0, -1):
-        if words[j].lower() in _COMPANY_WORDS:
+        # a legal ending counts too ("Zorvane Ltd Kemi Okafor")
+        if words[j].lower() in _COMPANY_WORDS or words[j].lower().strip(".") in LEGAL_ONLY:
             rest = words[j + 1 :]
             low = rest[0].lower()
             # a place or region after the company is part of its name ("Global Payments Europe")
@@ -2728,12 +2746,42 @@ def residual_candidates(text, run):
     for m in _CAPS_RUN_RE.finditer(clean):
         line = clean[clean.rfind("\n", 0, m.start()) + 1 : (clean.find("\n", m.end()) + 1 or len(clean) + 1) - 1]
         words = m.group(0).split()
+        # an ordinary word in title case in front isn't part of a name ("The PRA OKAFOR file"), and neither is a
+        # body's acronym before a name in title case ("the FCA Zed Quillfeather", "Per HMRC Ama Owusu"); a name in
+        # capitals after it is ("PRA OKAFOR"), and a kept word in front is split off later (`kept_lead`)
+        lead = 0
+        while (
+            lead < len(words) - 1
+            and not re.fullmatch(r"[A-Z\-]+", words[lead])
+            and (
+                words[lead].lower() in COMMON_TITLE_WORDS
+                or words[lead].lower() in SHORT_WORDS
+                or known_word(words[lead], run.vocabulary or None)
+            )
+        ):
+            lead += 1
+        cut = max(
+            [
+                lead,
+                *(
+                    i + 1
+                    for i in range(len(words) - 1)
+                    if re.fullmatch(r"[A-Z]{2,}", words[i])
+                    and words[i].lower() in _ACRONYM_BODIES
+                    and not re.fullmatch(r"[A-Z\-]+", words[i + 1])
+                ),
+            ]
+        )
+        written = m.group(0)[[w.start() for w in re.finditer(r"\S+", m.group(0))][cut] :] if cut else m.group(0)
+        words = words[cut:]
+        if len(words) < 2:
+            continue
         if not any(re.fullmatch(r"[A-Z\-]+", w) for w in words):
             continue  # all in title case: TITLE_SEQ_RE's
         # with a word of 5 letters or more in no word list, so codes and acronyms ("AWS EKS", "GBP EUR") stay
         long_word = any(len(w) >= 5 and not known_word(w, run.vocabulary or None) for w in words)
         if 2 <= len(words) <= 4 and long_word and re.search(r"[a-z]", line):
-            runs.append((m.group(0), " ".join(title_case(w) for w in m.group(0).split())))
+            runs.append((written, " ".join(title_case(w) for w in words)))
     runs += _caps_line_names(clean, run)
     for m in _CAPS_BARREL_RE.finditer(clean):
         parts = m.group(0).split("-")

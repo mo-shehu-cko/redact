@@ -247,12 +247,16 @@ class Hider:
         self.numbers: Counter = Counter()
         self.judged = {} if judged is None else judged  # phrase -> keep type the judge gave it
         self.listed: dict[str, list[str]] = {}  # type -> names the case gave as that type
+        # a given name's distinctive first word -> (type, the name): "barclays" -> ("institution", "Barclays Bank UK
+        # PLC"), hidden as the name's placeholder
+        self.aliases: dict[str, tuple[str, str]] = {}
         self._kind = ""  # the type being hidden now
 
     def token(self, kind: str, phrase: str) -> str:
         if kind in _FIXED:
             return _FIXED[kind]
-        key = (kind, _key(kind, phrase))
+        alias = self.aliases.get(phrase.lower())
+        key = (kind, _key(kind, alias[1] if alias and alias[0] == kind else phrase))
         if key not in self.tokens:
             self.numbers[kind] += 1
             self.tokens[key] = f"[{PLACEHOLDERS[kind]}-{self.numbers[kind]}]"
@@ -268,6 +272,8 @@ class Hider:
         passes = [
             ("date", _DATE_RE, self._date),
             *((kind, name_regex(name), None) for name, kind in given),
+            # then each one's first word alone, never inside an address ("ops@barclays.co.uk")
+            *((kind, name_regex(word), self._alias) for word, (kind, _) in sorted(self.aliases.items())),
             ("checkout", _CHECKOUT_RE, None),  # before bodies, so "Checkout Frames and the X Board" isn't one body
             ("regulator", _REGULATOR_LIST_RE, self._listed_body),
             ("regulator", _REGULATOR_NAME_RE, self._body_name),
@@ -306,6 +312,12 @@ class Hider:
             pos = end
         out.append(text[pos:])
         return "".join(out)
+
+    @staticmethod
+    def _alias(text, m):
+        if text[m.start() - 1 : m.start()] in ("@", ".") or re.match(r"[.@][^\W_]", text[m.end() : m.end() + 2]):
+            return None
+        return m.start(), m.end()
 
     @staticmethod
     def _listed_body(text, m):

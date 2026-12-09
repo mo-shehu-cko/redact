@@ -1551,6 +1551,12 @@ def test_a_name_in_capitals_is_suspected_as_written_and_ordinary_words_in_capita
         ("Account holder: Rowan Summers", "Rowan Summers"),
         ("Main contact: Ama Owusu", "Ama Owusu"),
         ("Ama Owusu - Mensah", "Ama Owusu - Mensah"),
+        ("Ifeoma Okafor: approved", "Ifeoma Okafor"),
+        ("Rowan Summers: uk resident", "Rowan Summers"),
+        ("Introducer: Rowan Summers", "Rowan Summers"),
+        ("Rowan Summers: Lagos", "Rowan Summers"),
+        ("Rowan Summers: 30%", "Rowan Summers"),
+        ("Signed by: Ama Owusu", "Ama Owusu"),
         ("Ama Owusu (née Mensah)", "Ama Owusu (née Mensah)"),
         ("Rowan Summers", "Rowan Summers"),
     ],
@@ -1559,6 +1565,15 @@ def test_a_role_line_lists_the_side_that_isnt_a_role(line, name):
     from redact.engine import role_line_name
 
     assert role_line_name(line) == name
+
+
+def test_a_line_with_a_name_on_either_side_of_a_colon_lists_both():
+    from redact.engine import role_line_names
+
+    assert role_line_names("Rowan Summers: UK resident") == ["Rowan Summers", "UK resident"]
+    assert role_line_names("Zed Quillfeather: Ama Owusu") == ["Zed Quillfeather", "Ama Owusu"]
+    assert role_line_names("Rowan Summers: Lagos") == ["Rowan Summers"]
+    assert role_line_names("Rowan Summers: final approval") == ["Rowan Summers"]
 
 
 @pytest.mark.parametrize("people", ["Rowan Summers: director", "UBO (25%): Rowan Summers", "Rowan Summers (UBO, 30%)"])
@@ -1708,6 +1723,19 @@ def test_a_word_the_caller_keeps_stays_kept_when_a_given_name_starts_with_it():
     assert out.endswith(" Zorvane wrote."), out
 
 
+def test_a_given_names_first_word_hides_as_that_name_where_its_type_is_hidden():
+    r = Redactor(name_model="off", vocabulary=common_words())
+    text = "Barclays Bank UK PLC holds it. Barclays wrote. BARCLAYS agreed. First, sign. See barclays.co.uk now."
+    given = {"institutions": ["Barclays Bank UK PLC", "First Direct"]}
+    out = str(r.case(hide="institution", **given).redact(text))
+    assert out.startswith("[INSTITUTION-1] holds it. [INSTITUTION-1] wrote. [INSTITUTION-1] agreed. First, sign."), out
+    assert "[INSTITUTION-1].co.uk" not in out, out
+    assert str(r.case(**given).redact(text)).startswith(text.split(" See")[0]), out
+    kept = Redactor(name_model="off", vocabulary=common_words(), keep="barclays.co.uk")
+    out = str(kept.case(hide="institution", **given).redact("See barclays.co.uk. Barclays wrote."))
+    assert out == "See barclays.co.uk. [INSTITUTION-1] wrote.", out
+
+
 def test_a_given_name_after_an_ordinary_word_stays():
     case = Redactor(name_model="off", vocabulary=common_words()).case(institutions=["Barclays Bank UK PLC"])
     text = "Ask Barclays. Contact Barclays Bank. Barclays wrote."
@@ -1753,6 +1781,29 @@ def test_a_listed_word_inside_a_double_barrelled_name_takes_all_of_it():
     assert "Hale" not in out and "Rowan" not in out and "]-" not in out, out
 
 
+def test_a_listed_word_after_a_hyphen_takes_the_part_before_it_too():
+    case = Redactor(name_model="off", vocabulary=common_words()).case(people="Rowan Summers")
+    out = str(case.redact("Rowan Summers asked. Then Hale-Rowan answered."))
+    assert "Hale" not in out and "Rowan" not in out and "-[" not in out, out
+
+
+@pytest.mark.parametrize(
+    "text, out",
+    [
+        ("We wrote to the FCA Zed Quillfeather about it.", "We wrote to the FCA [PERSON-1] about it."),
+        ("Per HMRC Ama Owusu signed.", "Per HMRC [PERSON-1] signed."),
+        ("The PRA OKAFOR file.", "The [PERSON-1] file."),
+    ],
+)
+def test_a_bodys_acronym_before_a_name_stays_out_of_it(text, out):
+    assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == out
+
+
+def test_a_kept_word_in_capitals_before_a_name_stays_out_of_it():
+    case = Redactor(name_model="off", vocabulary=common_words(), keep="KESTREL").case()
+    assert str(case.redact("Paid via KESTREL Zed Quillfeather today.")) == "Paid via KESTREL [PERSON-1] today."
+
+
 def test_a_hyphenated_place_after_a_capitalised_word_stays():
     text = "Payouts to North Rhine-Westphalia are slow."
     assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == text
@@ -1764,6 +1815,9 @@ def test_a_hyphenated_place_after_a_capitalised_word_stays():
         ("Northwind Pay Kemi Okafor sent it.", "Northwind Pay [PERSON-1] sent it."),
         ("Northwind Pay Okafor signed.", "Northwind Pay [PERSON-1] signed."),
         ("Kestrel Capital Tobias Lindqvist called.", "Kestrel Capital [PERSON-1] called."),
+        ("Zorvane Ltd Kemi Okafor signed.", "Zorvane Ltd [PERSON-1] signed."),
+        # a first name that is also a word ("Ama")
+        ("Northwind Pay Ama Owusu signed.", "Northwind Pay [PERSON-1] signed."),
         # a product, a team, or a region after the company is part of it
         ("We use Northwind Pay Plus now.", "We use Northwind Pay Plus now."),
         ("The Acme Payments Team Lead agreed.", "The Acme Payments Team Lead agreed."),
