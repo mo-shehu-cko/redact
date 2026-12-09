@@ -727,6 +727,9 @@ _CAPS_WORD = r"(?:[A-Z]{2,}|[A-Z][a-z]{2,})(?:-(?:[A-Z]{2,}|[A-Z][a-z]{2,}))*"
 _CAPS_RUN_RE = re.compile(rf"\b{_CAPS_WORD}(?:[ \t]+{_CAPS_WORD})+\b")
 # the rest of a double-barrelled surname after a word ("-Hale" of "Rowan-Hale")
 _BARREL_AFTER_RE = re.compile(r"(?:-[A-Z][a-z]{2,})+(?![^\W\d_])")
+# a first name of two letters before a word in title case ("Lo Quillfeather", "Al Vandermeer"), not at the start of a
+# longer phrase ("De Nederlandsche Bank")
+_SHORT_FIRST_RE = re.compile(r"\b([A-Z][a-z])[ \t]+([A-Z][a-z]{2,}(?:-[A-Z][a-z]{2,})*)\b(?![ \t]+[A-Z])")
 # a double-barrelled surname alone in capitals ("ADEYEMI-CLARKE")
 _CAPS_BARREL_RE = re.compile(r"\b[A-Z]{3,}(?:-[A-Z]{3,})+\b")
 CITIES = {
@@ -1962,6 +1965,8 @@ _ARTICLES = frozenset(
     "les une ce cet cette ces notre nos votre chaque los las este esta estos estas nuestro nuestra cada il lo gli "
     "questo questa ogni het een dit deze onze elke os um uma".split()
 )
+# articles that are also given names ("Esta", "Elke", "Des", "Les", "Lo", "Uma", "Den"): never split off a name
+_NAME_ARTICLES = frozenset("esta elke des les lo uma den".split())
 
 # the days and months the date reader knows, written out; a day is never a first name, a month can be ("April")
 _DAY_WORDS = frozenset("monday tuesday wednesday thursday friday saturday sunday".split())
@@ -2789,6 +2794,17 @@ def residual_candidates(text, run):
         barrel = _BARREL_AFTER_RE.match(clean, m.end()) if first in _CALENDAR_WORDS or first in kept_words else None
         whole = m.group(0) + (barrel.group(0) if barrel else "")
         runs.append((whole, whole))
+    for m in _SHORT_FIRST_RE.finditer(clean):
+        # not a short word ("It", "No"), a title ("Mr"), or a determiner ("La Politique"), with a surname of 5
+        # letters or more in no word list ("Quillfeather", "Rowan-Hale")
+        first, last = m.group(1), m.group(2)
+        if (
+            first.lower() not in SHORT_WORDS | (_DETERMINERS - _NAME_ARTICLES)
+            and first not in TITLES
+            and len(last) >= 5
+            and not known_word(last, run.vocabulary or None)
+        ):
+            runs.append((m.group(0), m.group(0)))
     # line edges found once, so a long text without line breaks isn't read again for each run
     breaks = [i for i, ch in enumerate(clean) if ch == "\n"]
     for m in _CAPS_RUN_RE.finditer(clean):
@@ -2851,8 +2867,8 @@ def residual_candidates(text, run):
         ):
             run_words = run_words[1:]
         # an article or determiner of another language in front isn't part of a name ("Diese Richtlinie", "Cette
-        # Politique"): the rest is checked alone
-        if run_words[0].lower() in _ARTICLES:
+        # Politique"): the rest is checked alone. One that is also a given name stays ("Esta Quillfeather")
+        if run_words[0].lower() in _ARTICLES - _NAME_ARTICLES:
             run_words = run_words[1:]
         phrase = kept_lead(" ".join(run_words), run.keep)[1]
         phrase = _after_company(phrase, run.vocabulary or None)

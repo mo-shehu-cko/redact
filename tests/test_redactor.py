@@ -1898,6 +1898,63 @@ def test_a_listed_name_still_goes_in_lower_case_after_a_determiner():
     assert "uillfeather" not in out and "Zed" not in out, out
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Esta Quillfeather signed it.",
+        "Elke Vandermeer signed it.",
+        "Des Okonkwo signed it.",
+        "Les Quillfeather signed it.",
+        "Uma Vandermeer signed it.",
+        "Den Okonkwo signed it.",
+        "Lo Quillfeather signed it.",
+        "We met Esta Quillfeather today.",
+    ],
+)
+def test_an_article_that_is_also_a_given_name_stays_with_the_name(text):
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text))
+    assert text.split()[-3] not in out and "[PERSON-1]" in out, out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Lo Quillfeather signed it.",
+        "Al Vandermeer signed it.",
+        "Jo Okonkwo signed it.",
+        "We met Ed Rowan-Hale today.",
+        "Da Quillfeather signed it.",
+        "Ed Rowan-Hale signed it.",
+    ],
+)
+def test_a_first_name_of_two_letters_goes_with_its_surname(text):
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text))
+    words = text.split()
+    surname = next(w for w in words if len(w) > 4 and w[0].isupper())
+    first = words[words.index(surname) - 1]
+    assert surname not in out and not re.search(rf"\b{first}\b", out), out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Go Cardless paid.",
+        "It Quillfeather.",
+        "La Politique décrit.",
+        "Il Manuale descrive.",
+        "Al Rowan signed.",
+        "Regulators: BaFin, De Nederlandsche Bank.",
+    ],
+)
+def test_two_letters_before_a_word_that_is_no_name_stay(text):
+    assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == text
+
+
+def test_a_title_stays_out_of_a_name_after_it():
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact("Mr Quillfeather signed."))
+    assert out == "Mr [PERSON-1] signed.", out
+
+
 def test_an_article_of_another_language_before_a_name_stays_out_of_it():
     out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact("Diese Kemi Okafor kam."))
     assert out == "Diese [PERSON-1] kam.", out
@@ -1912,6 +1969,7 @@ def test_a_word_after_a_full_stop_and_many_spaces_still_starts_a_sentence():
     run = Redactor(name_model="off", vocabulary=common_words()).case()._run
     gap = " " * 300
     assert not residual_candidates(f"We paid.{gap}Kemi signed.", run)
+    assert not residual_candidates("We paid.\t \tKemi signed.", run)
 
 
 def test_an_article_of_another_language_and_one_word_is_no_name():
