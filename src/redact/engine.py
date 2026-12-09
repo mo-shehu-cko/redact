@@ -2280,6 +2280,10 @@ _FINANCE_BRANDS = frozenset(
 )
 
 
+# a region or country said after a company's name ("Barclays UK", "Revolut EU")
+_REGION_CODES = frozenset("uk us eu eea emea apac gb".split())
+
+
 @functools.cache
 def _currency_codes():
     from redact.hide import _CODES, _CRYPTO_CODES  # hide reads this module, so not at the top
@@ -2979,13 +2983,17 @@ def residual_candidates(text, run):
             return any(len(p) >= 5 and not known_word(p, run.vocabulary or None) for p in w.split("-"))
 
         titled = [w for w in words if not re.fullmatch(rf"[{_UP}\-]+", w)]
+        caps = [w for w in words if re.fullmatch(rf"[{_UP}\-]+", w)]
+        # a bank's name is one only before a region or a currency ("Barclays UK", "Wise EUR"); before anything else it
+        # may be a first name ("Chase OKOH", "Chase CEO")
+        bank = all(w.lower() in _REGION_CODES | _currency_codes() | _FINANCE_BRANDS for w in caps)
         # a title, or words before the acronyms that are never a name ("Politique KYC du groupe", "Rapport FCA
         # annuel", "Per HMRC guidance", "Revolut EU replied", "The Lagos ATM"): document nouns, ordinary words of 5
         # letters or more, short words said before an acronym, banks and payment companies, and places (a kept name
         # in front is split off later); a currency code before an amount ("Zahlung EUR 500")
         title = _a_title(words, line, run.vocabulary or None) or all(
-            w.lower() in _DOCUMENT_WORDS | _BEFORE_ACRONYM | _FINANCE_BRANDS | CITIES | COUNTRIES
-            or (len(w) >= 5 and known_word(w, run.vocabulary or None))
+            w.lower() in _DOCUMENT_WORDS | _BEFORE_ACRONYM | CITIES | COUNTRIES
+            or (bank if w.lower() in _FINANCE_BRANDS else len(w) >= 5 and known_word(w, run.vocabulary or None))
             for w in titled
         )
         amount = bool(re.match(r"[ \t]*\d", clean[m.end() :]))
@@ -2997,9 +3005,11 @@ def residual_candidates(text, run):
         # or a word in title case in no word list, or one of 3 or 4 letters, with a short surname in capitals
         # ("Chukwuemeka OBI", "Kemi OBI", "Zed OBI", "Ama EZE"), unless each word in capitals is an acronym the engine
         # knows ("Politique AML", "Zahlung EUR", "New ATM"); a longer ordinary word before one stays ("Policy XQZ")
-        caps = [w for w in words if re.fullmatch(rf"[{_UP}\-]+", w)]
         long_word = long_word or (
-            any(not known_word(w, run.vocabulary or None) or len(w) in (3, 4) for w in titled)
+            any(
+                not known_word(w, run.vocabulary or None) or len(w) in (3, 4) or w.lower() in _FINANCE_BRANDS
+                for w in titled
+            )
             and all(re.fullmatch(rf"[{_UP}]{{2,4}}", w) or _known_acronym(w, run.keep, True) for w in caps)
             and not all(_known_acronym(w, run.keep, title, amount) for w in caps)
         )
@@ -3008,7 +3018,7 @@ def residual_candidates(text, run):
         long_word = long_word or (
             not titled
             and len(words) == 2
-            and _known_acronym(words[0], run.keep, True)
+            and (_known_acronym(words[0], run.keep, True) or (words[0].lower() in _FINANCE_BRANDS and not bank))
             and not known_word(words[1], run.vocabulary or None)
         )
         if 2 <= len(words) <= 4 and long_word and re.search(r"[a-z]", line):

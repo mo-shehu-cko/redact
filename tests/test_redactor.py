@@ -2114,10 +2114,26 @@ def test_a_long_name_with_a_short_surname_in_capitals_is_hidden(text):
         "New ATM opened.",
         "The Lagos ATM failed.",
         "Wise EUR account opened.",
+        "Chase UK replied.",
+        "Chase EU fees rose.",
+        "CHASE UK replied.",
     ],
 )
 def test_a_title_with_an_acronym_the_engine_knows_stays(text):
     assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == text
+
+
+@pytest.mark.parametrize(
+    "text, out",
+    [
+        ("Chase OKOH signed.", "[PERSON-1] signed."),
+        ("Chase CEO approved it.", "[PERSON-1] approved it."),
+        ("CHASE OKOH signed.", "[PERSON-1] signed."),
+        ("Lloyds OKAFOR approved it.", "[PERSON-1] approved it."),
+    ],
+)
+def test_a_bank_word_before_anything_but_a_region_or_a_currency_may_be_a_name(text, out):
+    assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == out
 
 
 @pytest.mark.parametrize("text", ["VAT RETURN filed.", "KYC AML checks are done.", "CEO MESSAGE\nThe year went well."])
