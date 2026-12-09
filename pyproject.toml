@@ -1,7 +1,7 @@
 [project]
 name = "redact"
 version = "0.1.0"
-description = "Redaction of personal and merchant-identifying text before a model call, shared by PACT and PATH"
+description = "Redaction of personal and merchant-identifying text before a model call, used by PACT"
 requires-python = ">=3.13"
 dependencies = [
     "numpy>=2.2",

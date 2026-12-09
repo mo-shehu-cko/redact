@@ -1,4 +1,4 @@
-"""The old name of `redact`, kept so PACT and PATH run unchanged until they import `redact`. Every `oe_redact.X`
+"""The old name of `redact`, kept so PACT runs unchanged until it imports `redact`. Every `oe_redact.X`
 is `redact.X`, the same module object, and `python -m oe_redact.ner setup` runs `redact.ner`."""
 
 from __future__ import annotations

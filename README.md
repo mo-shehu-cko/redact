@@ -1,6 +1,6 @@
 # redact
 
-Redaction of people's names, contact details, street addresses, references and merchant names before text goes to a model. PACT and PATH both use it. Import it as `redact`. The old name, `oe_redact`, still imports the same modules.
+Redaction of people's names, contact details, street addresses, references and merchant names before text goes to a model. PACT uses it. Import it as `redact`. The old name, `oe_redact`, still imports the same modules.
 
 ## Use
 
