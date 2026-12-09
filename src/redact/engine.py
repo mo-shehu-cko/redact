@@ -2175,6 +2175,18 @@ _BEFORE_A_MONTH = (
 _DETERMINERS = _ARTICLES | frozenset("the a an this that these those our your their its my la le el il un".split())
 
 
+@functools.cache
+def _acronyms():
+    """Currency codes, lower-cased; public bodies are in the keep list already."""
+    from redact.hide import _CODES, _CRYPTO_CODES  # hide reads this module, so not at the top
+
+    return frozenset(c.lower() for c in _CODES + _CRYPTO_CODES)
+
+
+def _known_acronym(word, keep):
+    return word.lower() in keep or word.lower() in _acronyms()
+
+
 def alone_on_line(phrase, text):
     """Whether every place `phrase` is written in `text` fills its line, as a heading does ("Politique
     ANTIBLANCHIMENT"), so a name the phrase gave was never seen in a sentence."""
@@ -2867,6 +2879,14 @@ def residual_candidates(text, run):
 
         titled = [w for w in words if not re.fullmatch(r"[A-Z\-]+", w)]
         long_word = any(long_unknown(w) for w in words if not titled or re.fullmatch(r"[A-Z\-]+", w))
+        # or a long word in title case in no word list with a short surname in capitals ("Chukwuemeka OBI"), unless
+        # each word in capitals is an acronym the engine knows ("Politique AML", "Zahlung EUR")
+        caps = [w for w in words if re.fullmatch(r"[A-Z\-]+", w)]
+        long_word = long_word or (
+            any(long_unknown(w) for w in titled)
+            and all(re.fullmatch(r"[A-Z]{2,4}", w) for w in caps)
+            and not all(_known_acronym(w, run.keep) for w in caps)
+        )
         if 2 <= len(words) <= 4 and long_word and re.search(r"[a-z]", line):
             runs.append((m.group(0), " ".join(title_case(w) for w in words)))  # counted by its last words
     runs += _caps_line_names(clean, run)

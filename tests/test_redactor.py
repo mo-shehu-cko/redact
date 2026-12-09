@@ -1986,6 +1986,39 @@ def test_a_title_stays_out_of_a_name_after_it():
     assert out == "Mr [PERSON-1] signed.", out
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Chukwuemeka OBI approved it.",
+        "We met Chukwuemeka OBI today.",
+        "Signed by Adaeze NG and Kemi Okafor.",
+        "Chukwuemeka OBI KYC approved it.",
+    ],
+)
+def test_a_long_name_with_a_short_surname_in_capitals_is_hidden(text):
+    out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text))
+    assert "OBI" not in out and "Chukwuemeka" not in out and "Adaeze" not in out and " NG" not in out, out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Politique AML\nLa politique décrit.",
+        "Leitfaden KYC",
+        "Zahlung EUR 500 erhalten.",
+        "Rapport FCA annuel.",
+        "Politique AML-KYC\nLa politique décrit.",
+    ],
+)
+def test_a_title_with_an_acronym_the_engine_knows_stays(text):
+    assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == text
+
+
+def test_a_title_with_an_acronym_the_caller_keeps_stays():
+    text = "Politique RGPD\nLa politique décrit."
+    assert str(Redactor(name_model="off", vocabulary=common_words(), keep="RGPD").case().redact(text)) == text
+
+
 def test_an_article_of_another_language_before_a_name_stays_out_of_it():
     out = str(Redactor(name_model="off", vocabulary=common_words()).case().redact("Diese Kemi Okafor kam."))
     assert out == "Diese [PERSON-1] kam.", out
