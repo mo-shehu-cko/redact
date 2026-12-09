@@ -20,6 +20,36 @@ out.report.suspected  # name-like phrases it left in and couldn't classify
 - `case.document(path)` reads a file (email, Word, Excel, PDF, text) and redacts it segment by segment.
 - Pass a vocabulary, such as `common_words()` or your app's own word set. Without one, the rule that redacts unexplained capitalised phrases is off, and the model alone can miss part of a name.
 
+## What a case can give
+
+| `case()` argument | Effect |
+|---|---|
+| `merchant` | The case's merchant. Always hidden as `[MERCHANT]`, also by initials, reordered words, misspellings, and run-together forms. |
+| `aliases` | Its trading names, DBA, and brands. Hidden as `[MERCHANT]`. |
+| `people` | People the record names, one per line, optionally with a role (`director: Zed Quillfeather`). Hidden in any letter case and word order. A `merchant: Name` line is hidden as a company. |
+| `sites` | The merchant's websites and contact emails. Their main label is hidden as the merchant's brand. |
+| `institutions`, `providers`, `regulators` | Names of that type. Hidden as the type when the level hides it, readable otherwise, never taken for a person. |
+| `hide` | This case's level, replacing the shared one. |
+
+The brand is also learned from the merchant's own sender addresses and "Website:" lines. Free mailboxes, dictionary words, and hosting platforms (Shopify, Wix, and similar) never become the brand. For a hosted shop, the shop's own label is used ("wrenly.myshopify.com" gives "wrenly").
+
+## Built-in name lists
+
+The engine carries short lists of well-known names so they aren't read as people. Mo approves each list.
+
+| List | Examples | Kept readable |
+|---|---|---|
+| Banks and payment companies | Barclays, Revolut, Wise | Before a region or currency code ("Barclays UK") |
+| Law and data-protection acronyms | AML, KYC, GDPR, RGPD, DSGVO | In a title ("Politique AML") |
+| Banking, company-form, and register acronyms | IBAN, SARL, GmbH, KVK | On a heading line only, since some are surnames |
+| Business acronyms | ATM, UK, CEO, VAT | After an ordinary word ("New ATM") |
+
+A listed person or the case's merchant is always hidden, whatever list a word is on.
+
+## Web addresses
+
+Addresses with `http`, `www`, or an `@` are always hidden. A bare domain ("wrenpay.ee", "WrenPay.co.uk") is hidden when it ends in a common ending or any two-letter country code. Longer new endings ("wrenpay.shop") aren't caught yet.
+
 ## Name model
 
 The redactor runs a local name model (Davlan/xlm-roberta-base-ner-hrl, about 1 GB) on CPU with ONNX Runtime. With the default `name_model="required"`, it refuses to redact without the model. `name_model="off"` runs the rules only.
