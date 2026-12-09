@@ -2203,6 +2203,9 @@ def test_a_name_before_a_kept_word_is_hidden_and_the_word_stays(text, given, out
         ("Kemi KEN High", "[PERSON-1] High"),
         ("Ama Owusu High", "[PERSON-1] High"),
         ("Jordan Okafor signed.", "[PERSON-1] signed."),
+        # a sanctions list's acronym is never a surname, after a kept body or a first name
+        ("Screened against OFAC SDN.", "Screened against OFAC SDN."),
+        ("FCA OBI approved it.", "[PERSON-1] approved it."),
     ],
 )
 def test_a_country_table_row_is_readable_and_a_code_after_a_first_name_is_hidden(text, out):

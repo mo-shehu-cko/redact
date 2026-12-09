@@ -2328,6 +2328,8 @@ _FINANCE_BRANDS = frozenset(
 
 # a region or country said after a company's name ("Barclays UK", "Revolut EU")
 _REGION_CODES = frozenset("uk us eu eea emea apac gb".split())
+# sanctions lists' acronyms, never a surname ("OFAC SDN", "SDGT designation")
+_SANCTIONS_ACRONYMS = frozenset("sdn ssi sdgt fto ofsi".split())
 
 
 @functools.cache
@@ -3012,7 +3014,7 @@ def _tag_run(words, run, amount=False):
         # a form of two letters in capitals reads as a surname after a first name ("Joao SA"), as an acronym does
         elif lw in LEGAL_ONLY and not (upper and len(lw) <= 2):
             tags[i] = "form"
-        elif upper and (_known_acronym(w, run.keep, True, amount) or lw in _REGION_CODES):
+        elif upper and (_known_acronym(w, run.keep, True, amount) or lw in _REGION_CODES | _SANCTIONS_ACRONYMS):
             tags[i] = "acronym"
         elif upper and len(lw) in (2, 3) and lw in ISO_CODES:
             tags[i] = "iso"
