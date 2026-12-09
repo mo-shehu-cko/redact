@@ -785,7 +785,8 @@ TITLE_SEQ_RE = re.compile(r"\b[A-Z][a-z]{2,}(?:[ \t]+[A-Z][a-z]{2,})+\b")
 # ("IFEOMA ADEYEMI-CLARKE", "Ifeoma ADEYEMI-CLARKE"); a run with no word in capitals is TITLE_SEQ_RE's
 # capitals with an accent count ("SÁ", "MÜLLER")
 _UP = "A-ZÀ-ÖØ-Þ"
-_CAPS_WORD = rf"(?:[A-Z][{_UP}]+|[A-Z][a-z]{{2,}})(?:-(?:[A-Z][{_UP}]+|[A-Z][a-z]{{2,}}))*"
+# a brand written in camel case counts as one word ("PayPal OWUSU")
+_CAPS_WORD = rf"(?:[A-Z][{_UP}]+|[A-Z][a-z]+(?:[A-Z][a-z]+)+|[A-Z][a-z]{{2,}})(?:-(?:[A-Z][{_UP}]+|[A-Z][a-z]{{2,}}))*"
 _CAPS_RUN_RE = re.compile(rf"\b{_CAPS_WORD}(?:[ \t]+{_CAPS_WORD})+\b")
 # the rest of a double-barrelled surname after a word ("-Hale" of "Rowan-Hale")
 _BARREL_AFTER_RE = re.compile(r"(?:-[A-Z][a-z]{2,})+(?![^\W\d_])")
@@ -2987,9 +2988,14 @@ def _judge_run(words, line, run, amount=False):
     ("Politique KYC", "New ATM rollout", "Revolut EU replied") gives none, except a word in capitals of 5 letters or
     more in no word list ("Politique ANTIBLANCHIMENT")."""
     tags = _tag_run(words, run, amount)
-    # a country's code is a surname after a first name ("Ama UAE"), and a place anywhere else ("Stripe UK")
+    # a country's code, or a bank's name in capitals, is a surname after a first name ("Ama UAE", "Kemi WISE"); a
+    # code is a place anywhere else ("Stripe UK")
     tags = [
-        ("caps" if k and tags[k - 1] in ("name", "short") else "place") if t == "code" else t
+        "caps"
+        if (t == "code" or t == "bank" and words[k].isupper()) and k and tags[k - 1] in ("name", "short")
+        else "place"
+        if t == "code"
+        else t
         for k, t in enumerate(tags)
     ]
     vocabulary = run.vocabulary or None
@@ -3229,7 +3235,8 @@ def residual_candidates(text, run, judged=None):
             continue
         if not (
             (len(word) > 3 and known_word(word, run.vocabulary or None))
-            or low in _FINANCE_BRANDS | _DOCUMENT_WORDS | CITIES | COUNTRIES | COMMON_TITLE_WORDS | SUSPECT_IGNORE
+            or low in _FINANCE_BRANDS | _DOCUMENT_WORDS | CITIES | COUNTRIES | _REGION_WORDS | COMMON_TITLE_WORDS
+            or low in SUSPECT_IGNORE
             or run.third_party(low)
             or word in TITLES
         ):

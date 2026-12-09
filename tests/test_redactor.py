@@ -2188,6 +2188,27 @@ def test_a_name_before_a_kept_word_is_hidden_and_the_word_stays(text, given, out
     assert str(case.redact(text)) == out
 
 
+@pytest.mark.parametrize(
+    "text, out",
+    [
+        ("Ama UAE approved it.", "[PERSON-1] approved it."),
+        ("Ngozi UK approved it.", "[PERSON-1] approved it."),
+        ("Kemi WISE approved it.", "[PERSON-1] approved it."),
+        ("Kofi HALIFAX signed.", "[PERSON-1] signed."),
+        ("Mastercard OBI replied.", "Mastercard [PERSON-1] replied."),
+        ("PayPal OWUSU signed.", "PayPal [PERSON-1] signed."),
+        # after a kept name, a country's code is its region; a region before a company form is part of the company
+        ("Stripe UK replied.", "Stripe UK replied."),
+        ("WISE UK replied.", "WISE UK replied."),
+        ("Visa Europe Ltd agreed.", "Visa Europe Ltd agreed."),
+        ("Stripe Payments Europe Ltd agreed.", "Stripe Payments Europe Ltd agreed."),
+        ("We use PayPal Checkout.", "We use PayPal Checkout."),
+    ],
+)
+def test_a_code_or_a_bank_in_capitals_after_a_first_name_is_a_surname(text, out):
+    assert str(Redactor(name_model="off", vocabulary=common_words()).case().redact(text)) == out
+
+
 @pytest.mark.parametrize("kind", ["providers", "institutions", "regulators"])
 def test_a_given_name_written_whole_passes_the_strict_read_back(kind):
     text = "Tessaly Ravenhurst Group sends reports."
