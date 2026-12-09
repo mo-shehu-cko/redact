@@ -2913,6 +2913,30 @@ def _caps_line_names(text, run):
 _NAME_BEFORE_FORM_RE = re.compile(r"(?<![\w&'’-])([A-Z][a-z]+)[ \t]+(?:Ltd|LTD|LLC|Plc|PLC|GmbH|GMBH)(?![\w-])\.?")
 
 
+def _peel(value, run):
+    """What's left of a capitalised run once the parts known not to be a name come off its ends, to be judged as a name
+    alone. From the front: an ordinary word before a day or month at a sentence's start ("Since January Ama Owusu"),
+    an article of another language ("Diese Richtlinie"), ordinary words before a kept name ("Ask Google Drive Zed
+    Quillfeather"), the kept or given names themselves, of any length ("Visa", "Salesforce Service Console"), and a
+    company the case doesn't give ("Northwind Pay Okafor")."""
+    vocabulary = run.vocabulary or None
+    run_words = value.split()
+    if len(run_words) >= 4 and run_words[1].lower() in _CALENDAR_WORDS and known_word(run_words[0], vocabulary):
+        run_words = run_words[1:]
+    # one that is also a given name stays ("Esta Quillfeather")
+    if run_words[0].lower() in _ARTICLES - _NAME_ARTICLES:
+        run_words = run_words[1:]
+    lead_at = next(
+        (
+            i
+            for i in range(1, len(run_words) - 1)
+            if kept_lead(" ".join(run_words[i:]), run.keep)[0] and all(known_word(w, vocabulary) for w in run_words[:i])
+        ),
+        0,
+    )
+    return _after_company(kept_lead(" ".join(run_words[lead_at:]), run.keep)[1], vocabulary)
+
+
 def residual_candidates(text, run):
     """Title-case phrases that no layer explained and the keep list does not cover."""
     found = Counter()
@@ -3037,33 +3061,7 @@ def residual_candidates(text, run):
         # a name the case gives or keeps, written whole, stays ("Tessaly Ravenhurst Group" of `providers=`)
         if " ".join(value.lower().split()) in run.keep:
             continue
-        # a kept word in front ("Visa Zed Quillfeather") is split off, and the rest is checked alone
-        run_words = value.split()
-        # an ordinary word before a day or month at the start of a sentence goes with it ("Since January Ama Owusu")
-        if (
-            len(run_words) >= 4
-            and run_words[1].lower() in _CALENDAR_WORDS
-            and known_word(run_words[0], run.vocabulary or None)
-        ):
-            run_words = run_words[1:]
-        # an article or determiner of another language in front isn't part of a name ("Diese Richtlinie", "Cette
-        # Politique"): the rest is checked alone. One that is also a given name stays ("Esta Quillfeather")
-        if run_words[0].lower() in _ARTICLES - _NAME_ARTICLES:
-            run_words = run_words[1:]
-        # ordinary words before a kept name aren't part of the name after it ("Ask Google Drive Zed Quillfeather",
-        # "Ask Salesforce Zed Quillfeather"): they go, then the kept name is split off
-        lead_at = next(
-            (
-                i
-                for i in range(1, len(run_words) - 1)
-                if kept_lead(" ".join(run_words[i:]), run.keep)[0]
-                and all(known_word(w, run.vocabulary or None) for w in run_words[:i])
-            ),
-            0,
-        )
-        run_words = run_words[lead_at:]
-        phrase = kept_lead(" ".join(run_words), run.keep)[1]
-        phrase = _after_company(phrase, run.vocabulary or None)
+        phrase = _peel(value, run)
         words = [w.lower() for w in phrase.split()]
         # one word after a kept lead is a surname ("Stripe Owusu", "Stripe OKAFOR") unless it's an ordinary word, a
         # kept company's product ("Visa Direct", "Okta Verify"), or an acronym the engine knows ("Visa CEO", "Visa EUR")
